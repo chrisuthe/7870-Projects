@@ -38,8 +38,11 @@ class ProfilesTest {
         assertFalse(run.getValue("cts_l").expects(1573243))
         assertTrue(run.getValue("cts_h").expects(1573243))
         assertFalse(run.getValue("cts_h").expects(1507707))
+        for (id in listOf(1573243, 379, 25, 0, -1)) assertFalse(run.getValue("cts_l").expects(id))
         assertTrue(run.getValue("xp").expects(25))
         assertTrue(run.getValue("xp").expects(131097))
+        assertTrue(run.getValue("xp").expects(589849))
         assertFalse(run.getValue("xp").expects(1507707))
+        assertFalse(run.getValue("xp").expects(26))
     }
 }

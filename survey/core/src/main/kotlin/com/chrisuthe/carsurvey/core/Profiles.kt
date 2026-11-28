@@ -12,9 +12,13 @@ enum class StopReason { POWER, DEFROST, AUTO, WRONG_WAY }
 
 enum class Confirm { PARKED, ENGINE_RUNNING, CLIMATE_ON, AUTO_OFF, FAN_MIDDLE, TEMP_MIDDLE }
 
-/** A set of CAN settings the tester is asked to capture. [base] is its first setting, if it has one. */
+/**
+ * A set of CAN settings the tester is asked to capture. A run expects an id if it is in [ids], or if
+ * [base] is set and the id carries it in the low 16 bits (a FYT CAN id is the base in the low 16 bits
+ * and the variant in the high 16, on every car).
+ */
 data class SuggestedRun(val key: String, val title: String, val ids: Set<Int>, val base: Int?) {
-    fun expects(id: Int): Boolean = id in ids
+    fun expects(id: Int): Boolean = id in ids || (base != null && (id and 0xFFFF) == base)
 }
 
 data class CarProfile(
@@ -76,7 +80,7 @@ object Profiles {
         runs = listOf(
             SuggestedRun("cts_l", "CTS_L (BNR)", setOf(1507707), null),
             SuggestedRun("cts_h", "CTS_H (BNR)", setOf(1573243), null),
-            SuggestedRun("xp", "XP", setOf(25, 131097), 25),
+            SuggestedRun("xp", "XP", emptySet(), 25),
         ),
     )
 

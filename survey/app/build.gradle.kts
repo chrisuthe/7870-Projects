@@ -42,6 +42,7 @@ val allowedPermissions = setOf(
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.POST_NOTIFICATIONS",
     "android.permission.ACCESS_FINE_LOCATION",
+    "android.permission.ACCESS_COARSE_LOCATION",
     "android.permission.PACKAGE_USAGE_STATS",
     "android.permission.QUERY_ALL_PACKAGES",
 )
