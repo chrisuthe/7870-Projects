@@ -1,6 +1,6 @@
 # Car Survey: a guided capture app for someone else's car
 
-**Status:** draft, awaiting the owner's approval.
+**Status:** reviewed (builder check done), awaiting the owner's approval.
 
 "The owner" below is the repo owner. "The tester" is the person whose car it is.
 
@@ -92,7 +92,17 @@ Read from code unless marked. Nothing here has been tried on a CTS.
 - XP GM (base 25, `k0.y`) has no code 10 and no version frame, but publishes 37,
   a temperature unit flag. The vendor's XP climate screen sends code 1, which
   other vendor screens use for car *settings*. Hence read-only.
-- Box frame type `0x08` carries a phone number on `k0.jc` (published as code 115).
+- Box frame type `0x08` carries a phone number on both `k0.jc` and `k0.y`
+  (published as code 115). `k0.jc` publishes one more string, code 202.
+- Registering the same callback and code twice is harmless: the service keeps one
+  entry per callback with a bit per code (`o1.y.m`).
+- A CAN id change is handled inside the running service (`rt.K`): no restart or
+  reboot. It **resets every module-7 value below 1000 to 0**, so a 0 does not mean
+  the car reported 0.
+- Raw bytes arrive on 1019 in two shapes, depending on the MCU path: chunks of
+  `2E type len payload ck` (seen on the WK2), or one whole message starting at the
+  type byte, `type len payload`, with bytes as signed ints and no checksum. A third
+  MCU message publishes raw bytes on code 1052.
 
 ## Approaches
 
@@ -154,21 +164,42 @@ Read from code unless marked. Nothing here has been tried on a CTS.
 | 15 AMP | 0-60 |
 
 Each registration has its own try/catch; a failure is recorded and the rest go
-on. Never bound: 2 BT, 3 DVD, 5 IPOD, 9 DVR, 10 STEER, 14 CanUp, and everything else.
-When code 1000 changes, the change is recorded and all module-7 codes are
-registered again, because the handler was replaced. Registration is paced at 100
+on. Never bound: 2 BT, 3 DVD, 5 IPOD, 9 DVR, 10 STEER, 14 CanUp, and everything
+else. When code 1000 changes, the change is recorded and module-7 codes below 1000
+are registered again with the same callback, to get the new handler's snapshot.
+1019 and 1052 are registered once per connection. Registration is paced at 100
 codes per 100 ms.
+
+A value counts as **live** only once it has changed, or arrived non-zero, since the
+last id change or connection.
+
+**When it records.** A recording starts when the tester starts a section and ends
+when they finish or stop it, so it covers going to the CAN settings and back. It
+stops by itself after 30 minutes without a tap. It does not resume by itself after
+the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
 
 ## Privacy filter (core, applied before anything is written)
 
+- Before a run, the screen asks the tester to turn Bluetooth off on their phone.
 - Module 7 codes 115 and 202: dropped. Every other module-7 string except 1005
   becomes `<string N chars>`. Radio strings (RDS text) likewise.
-- Module 7 code 1019 raw chunks are reassembled into `2E type len payload ck`
-  frames (wiki page 15) and written as frames. For type `0x08`, and for any frame
-  whose payload has 8 or more consecutive printable ASCII characters, only type
-  and length are written. Type `0x30`, the box version, is kept whole. Bytes that
-  never form a valid frame are counted, not written. If nothing reassembles
-  within 30 s, only counts and a histogram of leading bytes are written.
+- Raw bytes (1019 and 1052) are parsed into frames before anything is written:
+  first as `2E type len payload ck` with the checksum verified (wiki page 15),
+  reassembling across chunks. A chunk that does not start with or continue such a
+  frame is accepted as `type len payload` only if `len` matches its length exactly.
+  The shape is decided per id and per connection, by whichever has parsed 20 frames
+  first; until then chunks are held in memory, at most 64 KB. Bytes that fit neither
+  are counted, with a histogram of leading bytes, and not written.
+- **Known handlers** (bases 379 and 25): frames are written whole, except type
+  `0x08` and `0x64` (code 202's text), which keep type and length only. Type `0x30`
+  (box version) is always kept whole.
+- **Any other id:** only frame type, length, count and whether the payload changed
+  are written, and value codes with more than 4 ints have their values masked. A
+  tick on the run's first screen, off by default, says "include full raw data for this
+  setting; it could contain phone or media text" and writes frames whole except
+  `0x08`.
+- In every case, a payload with 8 or more consecutive printable ASCII or UTF-16
+  characters keeps type and length only.
 - GPS: speed and accuracy only. Coordinates, bearing and altitude are never
   written.
 - No account, Wi-Fi, Bluetooth, contact, VIN or serial data is read. System
@@ -189,10 +220,13 @@ optional permission with its reason.
 
 A run starts by showing the live CAN id. Runs 2-4 first ask the tester to write
 down or photograph the current entry, then to choose the named entry in the head
-unit's own CAN settings and come back. The app waits for code 1000 to change. If
-the id is not the expected one, it says so, records what it is, and offers to
-carry on read-only. The end of runs 2-4 asks them to put the original entry back
-and checks the id matches the one first seen.
+unit's own CAN settings and come back. The app goes on as soon as code 1000 is the
+expected id, including when it already is. If it is another id, the app says so,
+records what it is, and offers to carry on read-only.
+
+The **original id** is the first one ever seen after install, kept across restarts.
+The end of runs 2-4, and EXPORT, ask them to put the original entry back and check
+that code 1000 matches it.
 
 Run 4 (XP) accepts any id with base 25, and any other id the tester says is the
 XP entry they mean; they type its name as the unit shows it.
@@ -238,30 +272,54 @@ Order as listed. Each is offered once and can be repeated.
   exception is the recovery release below), repeats on hold, or runs as a batch.
 - **Gate, checked at the tap and again in the sender:**
   - connected, and the id reported in this connection is exactly 1507707 or 1573243;
-  - a three-part confirmation (in Park with the brake on; engine running; climate
-    on) given within 10 minutes, and since the last id change or disconnect;
-  - GPS speed below 3 mph if there is a fix under 5 s old, and code 1031 below 5 if
-    it has been reported in this run;
-  - 2 s since the last press; no press open; N in the table.
-- **Release guarantee:** the release is scheduled before the press is sent, on a
-  dedicated thread that does not depend on the screen, and is sent even if the
-  press threw. A release that throws is retried every 100 ms for 2 s. A clean
-  shutdown sends a pending release first. A journal line is synced to disk before
-  the press and after the release. If the app starts and finds an open press, it
-  sends that release only (same N, value 0, and only if the id still matches) and
-  records it; otherwise it sends nothing and shows "switch the car off and on before
-  continuing".
+  - a six-part confirmation: in Park with the brake on; engine running; climate on;
+    AUTO off, set with the car's own button; fan in the middle of its range;
+    temperature in the middle of its range. Given within 10 minutes, and since the
+    last id change or disconnect. AUTO, fan and temperature are there so that a fan
+    press cannot drop AUTO or switch the climate off;
+  - live signals can only veto: code 49 (AUTO) is 0; 21 (fan) is 2 to 5; 27 is 180
+    to 280 and not a sentinel; 10 (power) is 1. A signal that is not live does not
+    veto, since a box with no feedback may still take commands;
+  - GPS speed below 3 mph if there is a fix under 5 s old, and 1031 below 5 if live;
+  - 2 s since the last press; no press open; not locked out; N in the table.
+- **Release guarantee.** Press and release go out in order from one dedicated
+  thread that does not depend on the screen:
+  1. A journal line (N, id, boot count, time) is synced to disk.
+  2. The press is sent as a blocking call.
+  3. 100 ms after it returns or throws, the release is sent. A release that throws
+     is retried every 100 ms for 2 s.
+  4. If the press has not returned after 1 s, a second thread sends a release
+     anyway, and step 3 still sends its own when the press returns, so the last
+     message to the box is always a release.
+  5. After a release returns without throwing, the journal line is closed and synced.
+  A clean shutdown waits for this sequence to finish.
+- **Recovery.** If a press is open (retries ran out, `com.syu.ms` died, or the
+  process was killed), the release alone is sent as soon as there is a connection
+  whose id equals the journal's. It skips the confirmation, motion and spacing
+  checks and never expires, because a release of a button that is not held does
+  nothing we know of, and a held button is worse. The service is sticky while a
+  press is open, so a killed process restarts by itself to do this.
+- **Lockout.** If the id differs, or 10 s after connecting the release has not gone
+  out, nothing more is sent, touch tests are locked, and the screen says "switch
+  the car off and on before continuing". Any of these clears it: the release goes
+  out; the boot count changes; MAIN 50 goes 0 to 1; or the tester taps "I switched the
+  car off and on".
 - After a press: watch 5 s, show the signal before and after, and ask "Did the
   car actually change?" YES / NO / NOT SURE, because a box can echo a change the
   car never made. Offer UNDO if the signal moved or they said YES. Undo is the
-  press in the table, through the same gate.
-- If the expected code moves the wrong way, or code 10, 15, 16 or 65 changes,
-  touch tests stop for this run and the screen says to use the car's own controls.
+  press in the table.
+- **Stop rule**, judged only in the 5 s after a press: code 10, 15, 16, 49 or 65
+  changed; or 27 or 21 moved the wrong way between two non-sentinel values. A/C and
+  recirculation have no wrong way. A stop ends touch tests for this run and says to
+  use the car's own controls. One UNDO of that press is still offered, through the
+  same gate, unless code 10 changed.
 - After two tests in a row with no signal change and an answer of NO, offer to stop.
 
 ### Audio
 
-The app plays short tones itself, starting quiet, with the level theirs to raise:
+First they say how it is wired, with NOT SURE always offered: factory Bose amp or
+other; which RCA outputs are connected and to what; where the sub lead goes; whether
+the sub plays from another source. The app plays short tones itself, starting quiet, with the level theirs to raise:
 left only and right only at 400 Hz, and both at 40 Hz for the sub. They set fade
 and balance on the head unit's own screen (centre, full front, full rear, full
 left, full right) and tap where they heard it (FL FR RL RR SUB NONE). The app
@@ -308,15 +366,17 @@ default, is ticked. Also our own process exit reasons, boot time and uptime.
 ## Permissions
 
 `FOREGROUND_SERVICE`, `POST_NOTIFICATIONS`, `ACCESS_FINE_LOCATION` (speed only,
-optional), `PACKAGE_USAGE_STATS` (optional). `<queries>` for the vendor packages.
+optional), `PACKAGE_USAGE_STATS` (optional), `QUERY_ALL_PACKAGES` (to find `com.syu.*` and
+`com.fyt.*` packages we do not know about; no other package name is recorded by it).
 No INTERNET, RECORD_AUDIO, CAMERA, contacts or phone.
 
 ## Verification
 
 - `:core` unit tests: the gate refuses every wrong id, unknown N, stale or missing
-  confirmation, motion, and too-soon press; the release always follows the press,
-  including when either throws and on shutdown; journal recovery; every privacy filter rule;
-  step resume.
+  confirmation, motion, veto signal, lockout and too-soon press; the last message is
+  always a release when the press blocks, either call throws, or on shutdown; journal
+  recovery and lockout, including an id change and a dead service; the stop rule; both
+  raw frame shapes and every privacy rule; step resume.
 - A build check: one place in the app sends `cmd`, and the merged manifest has no
   INTERNET permission and one exported component.
 - Emulator at 768x1024, 1080x1920 and 1024x600 with FakeBus: every screen, kill
