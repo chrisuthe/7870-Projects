@@ -21,10 +21,10 @@ class TouchWatch(
     private var moved = false
     private var stop: StopReason? = null
     private var powerChanged = false
-    private var settled: Result? = null
+    private var reported = false
 
     fun onValue(code: Int, value: Int, nowMs: Long) {
-        if (settled != null || nowMs - startMs !in 0..WINDOW_MS) return
+        if (nowMs - startMs !in 0..WINDOW_MS) return
         val prev = last[code]
         val changed = prev != null && prev != value
         val reason = profile.stopCodes[code]
@@ -43,12 +43,15 @@ class TouchWatch(
         last[code] = value
     }
 
-    /** Null until the window has run out, or a stop was seen; after that, always the same answer. */
+    /**
+     * Null until a stop was seen or the window has run out; from then on never null again, and it reflects
+     * everything counted so far (nothing counts after the window, so it is fixed from [WINDOW_MS] on).
+     */
     fun result(nowMs: Long): Result? {
-        settled?.let { return it }
-        if (stop == null && nowMs - startMs < WINDOW_MS) return null
+        if (!reported && stop == null && nowMs - startMs < WINDOW_MS) return null
+        reported = true
         val undoAllowed = stop != StopReason.POWER && !powerChanged
-        return Result(pressBefore, after, moved, stop, undoAllowed).also { settled = it }
+        return Result(pressBefore, after, moved, stop, undoAllowed)
     }
 
     private companion object {

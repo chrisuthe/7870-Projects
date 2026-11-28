@@ -147,11 +147,40 @@ class TouchWatchTest {
         assertNull(w.result(start - 1))
         val atFive = w.result(start + 5000)!!
         assertEquals(atFive, w.result(start + 9000))
-        val stopped = watch("ac", mapOf(10 to 1, 15 to 0))
-        stopped.onValue(10, 0, start + 100)
-        val early = stopped.result(start + 200)!!
-        stopped.onValue(15, 1, start + 300)
-        assertEquals(early, stopped.result(start + 6000))
+    }
+
+    @Test fun `a later power change still withdraws the undo after an early stop`() {
+        val w = watch("ac", mapOf(15 to 0, 10 to 1))
+        w.onValue(15, 1, start + 1000)
+        val early = w.result(start + 1000)!!
+        assertEquals(StopReason.DEFROST, early.stop)
+        assertTrue(early.undoAllowed)
+        w.onValue(10, 0, start + 2000)
+        val later = w.result(start + 2000)!!
+        assertEquals(StopReason.DEFROST, later.stop)
+        assertFalse(later.undoAllowed)
+    }
+
+    @Test fun `after and moved keep updating after an early result`() {
+        val w = watch("ac", mapOf(15 to 0, 11 to 1))
+        w.onValue(15, 1, start + 1000)
+        val early = w.result(start + 1000)!!
+        assertFalse(early.moved)
+        assertNull(early.after)
+        w.onValue(11, 0, start + 2000)
+        val later = w.result(start + 2000)!!
+        assertTrue(later.moved)
+        assertEquals(0, later.after)
+    }
+
+    @Test fun `a result does not go back to null when asked with an earlier time`() {
+        val w = watch("ac", mapOf(15 to 0))
+        w.onValue(15, 1, start + 1000)
+        assertTrue(w.result(start + 1000) != null)
+        assertTrue(w.result(start - 5) != null)
+        val plain = watch("ac", mapOf(10 to 1))
+        assertTrue(plain.result(start + 5000) != null)
+        assertTrue(plain.result(start + 10) != null)
     }
 
     @Test fun `after is the last report and before is the value at the press`() {
