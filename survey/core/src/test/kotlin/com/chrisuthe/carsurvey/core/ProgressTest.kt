@@ -1,0 +1,302 @@
+package com.chrisuthe.carsurvey.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+class ProgressTest {
+    private val tmp = TemporaryFolder()
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(tmp).around(Timeout.seconds(30))
+
+    private val run = SectionId.CURRENT
+    private val file get() = File(tmp.root, "progress.txt")
+    private val bak get() = File(tmp.root, "progress.txt.bak")
+    private val part get() = File(tmp.root, "progress.txt.tmp")
+
+    private fun step(vararg ids: String) = ids.map { Step.PhysicalButton(it) }
+
+    /** Bytes of the saved file after marking the given step ids done, one at a time. */
+    private fun versions(vararg ids: String): List<ByteArray> {
+        val dir = tmp.newFolder()
+        val f = File(dir, "p")
+        val p = Progress(f)
+        return ids.map { p.mark(run, "button:$it", Outcome.DONE, mapOf("k" to it)); f.readBytes() }
+    }
+
+    private fun loaded() = Progress(file)
+    private fun done(p: Progress) = step("a", "b").filter { p.outcome(run, it.id) != null }.map { it.name }
+
+    @Test fun `progress survives a new instance`() {
+        val p = Progress(file)
+        p.mark(run, "snapshot", Outcome.DONE, mapOf(AnswerKeys.NOTE to "hi"))
+        p.mark(SectionId.AUDIO, "x", Outcome.NOT_FITTED, emptyMap())
+        p.originalId = 1507707; p.profileKey = "cts-bnr"
+        p.rawIncluded = setOf(run, SectionId.run("xp")); p.addedRuns = listOf("Second car", "Third")
+        p.seenId(run, 5); p.seenId(run, 7); p.seenId(run, 5); p.seenId(run, 0); p.seenId(run, -3)
+        p.setRestored(run, Restored.VERIFIED)
+        val q = loaded()
+        assertEquals(Outcome.DONE, q.outcome(run, "snapshot"))
+        assertEquals(mapOf("note" to "hi"), q.answers(run, "snapshot"))
+        assertEquals(Outcome.NOT_FITTED, q.outcome(SectionId.AUDIO, "x"))
+        assertEquals(1507707, q.originalId); assertEquals("cts-bnr", q.profileKey)
+        assertEquals(setOf(run, SectionId.run("xp")), q.rawIncluded)
+        assertEquals(listOf("Second car", "Third"), q.addedRuns)
+        assertEquals(listOf(5, 7), q.idsSeen(run)); assertEquals(emptyList<Int>(), q.idsSeen(SectionId.AUDIO))
+        assertEquals(Restored.VERIFIED, q.restored(run)); assertNull(q.restored(SectionId.AUDIO))
+        assertEquals(emptyList<String>(), q.problems)
+    }
+
+    @Test fun `a fresh start has nothing and no problem`() {
+        val p = Progress(file)
+        assertNull(p.outcome(run, "snapshot")); assertEquals(emptyMap<String, String>(), p.answers(run, "snapshot"))
+        assertNull(p.originalId); assertNull(p.profileKey)
+        assertEquals(emptySet<SectionId>(), p.rawIncluded); assertEquals(emptyList<String>(), p.addedRuns)
+        assertEquals(emptyList<String>(), p.problems)
+    }
+
+    @Test fun `next skips done, skipped and not fitted`() {
+        val p = Progress(file)
+        val steps = step("a", "b", "c", "d")
+        assertEquals(steps[0], p.next(run, steps))
+        p.mark(run, "button:a", Outcome.DONE, emptyMap())
+        p.mark(run, "button:b", Outcome.SKIPPED, emptyMap())
+        p.mark(run, "button:c", Outcome.NOT_FITTED, emptyMap())
+        assertEquals(steps[3], p.next(run, steps))
+        p.mark(run, "button:d", Outcome.DONE, emptyMap())
+        assertNull(p.next(run, steps))
+        assertEquals(steps[0], p.next(SectionId.AUDIO, steps))
+    }
+
+    @Test fun `marking a step again replaces its outcome and answers`() {
+        val p = Progress(file)
+        p.mark(run, "s", Outcome.DONE, mapOf("a" to "1", "b" to "2"))
+        p.mark(run, "s", Outcome.SKIPPED, mapOf("c" to "3"))
+        val q = loaded()
+        assertEquals(Outcome.SKIPPED, q.outcome(run, "s")); assertEquals(mapOf("c" to "3"), q.answers(run, "s"))
+    }
+
+    @Test fun `answers with newlines, equals, tabs, backslashes and non-ASCII round trip`() {
+        val nasty = mapOf(
+            "changed" to "21:3>4\n27:200>205\r\n\ttab",
+            "a=b" to "x=y=z",
+            "back\\slash" to "C:\\dir\\n not a newline \\t either \\\\",
+            "note" to "caf\u00e9 \u2603 \uD83D\uDE97 \u00b0F",
+            "" to "",
+            "empty" to "",
+        )
+        Progress(file).mark(run, "s", Outcome.DONE, nasty)
+        assertEquals(nasty, loaded().answers(run, "s"))
+    }
+
+    @Test fun `added run names with odd characters round trip`() {
+        val names = listOf("a\tb", "line\none", "\\n", "caf\u00e9", "")
+        Progress(file).apply { addedRuns = names }
+        assertEquals(names, loaded().addedRuns)
+    }
+
+    @Test fun `originalId is set once and ignores zero and negatives`() {
+        val p = Progress(file)
+        p.originalId = 0; assertNull(p.originalId)
+        p.originalId = -4; assertNull(p.originalId)
+        p.originalId = null; assertNull(p.originalId)
+        p.originalId = 1507707
+        p.originalId = 1573243; assertEquals(1507707, p.originalId)
+        p.originalId = null; assertEquals(1507707, p.originalId)
+        assertEquals(1507707, loaded().originalId)
+    }
+
+    @Test fun `profileKey can be set and changed`() {
+        val p = Progress(file)
+        p.profileKey = "other"; p.profileKey = "cts-bnr"
+        assertEquals("cts-bnr", loaded().profileKey)
+    }
+
+    @Test fun `getters return copies`() {
+        val p = Progress(file)
+        p.mark(run, "s", Outcome.DONE, mapOf("a" to "1"))
+        p.seenId(run, 3)
+        val ans = p.answers(run, "s"); val ids = p.idsSeen(run)
+        p.mark(run, "s", Outcome.DONE, mapOf("z" to "9")); p.seenId(run, 4)
+        assertEquals(mapOf("a" to "1"), ans); assertEquals(listOf(3), ids)
+        val given = mutableMapOf("a" to "1")
+        p.mark(run, "t", Outcome.DONE, given); given["b"] = "2"
+        assertEquals(mapOf("a" to "1"), p.answers(run, "t"))
+    }
+
+    // ---- the file moves: every place a kill can land ----
+
+    @Test fun `a save leaves the new file and keeps the previous one as bak`() {
+        val (v1, v2) = versions("a", "b")
+        val p = Progress(file)
+        p.mark(run, "button:a", Outcome.DONE, mapOf("k" to "a"))
+        p.mark(run, "button:b", Outcome.DONE, mapOf("k" to "b"))
+        assertTrue(v1.isNotEmpty()); assertEquals(v2.toList(), file.readBytes().toList())
+        assertEquals(v1.toList(), bak.readBytes().toList()); assertFalse(part.exists())
+    }
+
+    @Test fun `killed while the temp file is being written leaves the current file in charge`() {
+        val (v1, v2) = versions("a", "b")
+        file.writeBytes(v1); part.writeBytes(v2.copyOf(v2.size / 2))
+        val q = loaded()
+        assertEquals(listOf("a"), done(q)); assertEquals(emptyList<String>(), q.problems)
+    }
+
+    @Test fun `killed after the temp file is complete but before any move`() {
+        val (v1, v2) = versions("a", "b")
+        file.writeBytes(v1); part.writeBytes(v2)
+        val q = loaded()
+        assertEquals(listOf("a"), done(q)); assertEquals(emptyList<String>(), q.problems)
+    }
+
+    @Test fun `killed after the current file moved to bak and before the temp moved in`() {
+        val (v1, v2) = versions("a", "b")
+        bak.writeBytes(v1); part.writeBytes(v2)
+        val q = loaded()
+        assertEquals(listOf("a"), done(q)); assertEquals(listOf("progress: restored the previous copy"), q.problems)
+    }
+
+    @Test fun `killed in that gap with the temp file half written`() {
+        val (v1, v2) = versions("a", "b")
+        bak.writeBytes(v1); part.writeBytes(v2.copyOf(v2.size / 2))
+        val q = loaded()
+        assertEquals(listOf("a"), done(q)); assertEquals(listOf("progress: restored the previous copy"), q.problems)
+    }
+
+    @Test fun `killed during the very first save leaves only a half temp file and a fresh start`() {
+        val (_, v2) = versions("a", "b")
+        part.writeBytes(v2.copyOf(v2.size / 2))
+        val q = loaded()
+        assertEquals(emptyList<String>(), done(q)); assertEquals(emptyList<String>(), q.problems)
+    }
+
+    @Test fun `killed after the last move`() {
+        val (v1, v2) = versions("a", "b")
+        bak.writeBytes(v1); file.writeBytes(v2)
+        val q = loaded()
+        assertEquals(listOf("a", "b"), done(q)); assertEquals(emptyList<String>(), q.problems)
+    }
+
+    @Test fun `a half-written file falls back to the previous one`() {
+        val (v1, v2) = versions("a", "b")
+        bak.writeBytes(v1); file.writeBytes(v2.copyOf(v2.size / 2))
+        val q = loaded()
+        assertEquals(listOf("a"), done(q)); assertEquals(listOf("progress: restored the previous copy"), q.problems)
+    }
+
+    @Test fun `a file with a wrong checksum is not trusted`() {
+        val (v1, v2) = versions("a", "b")
+        val bad = String(v2, Charsets.UTF_8).replace("button:b", "button:c").toByteArray()
+        bak.writeBytes(v1); file.writeBytes(bad)
+        val q = loaded()
+        assertEquals(listOf("a"), done(q)); assertNull(q.outcome(run, "button:c"))
+        assertEquals(listOf("progress: restored the previous copy"), q.problems)
+    }
+
+    @Test fun `with a bad file and a bad bak a right temp file is used`() {
+        val (v1, v2) = versions("a", "b")
+        file.writeBytes(v1.copyOf(5)); bak.writeBytes(v1.copyOf(9)); part.writeBytes(v2)
+        val q = loaded()
+        assertEquals(listOf("a", "b"), done(q)); assertEquals(listOf("progress: restored the previous copy"), q.problems)
+    }
+
+    @Test fun `with nothing readable it starts empty and says so`() {
+        val (v1, _) = versions("a", "b")
+        file.writeBytes(v1.copyOf(7)); bak.writeBytes(byteArrayOf(1, 2, 3))
+        val q = loaded()
+        assertEquals(emptyList<String>(), done(q)); assertEquals(listOf("progress: could not be read"), q.problems)
+        q.mark(run, "button:a", Outcome.DONE, emptyMap())
+        assertEquals(Outcome.DONE, loaded().outcome(run, "button:a"))
+    }
+
+    @Test fun `a header that is not ours is not trusted`() {
+        file.writeText("hello\nworld\n")
+        assertEquals(listOf("progress: could not be read"), loaded().problems)
+        file.writeText("")
+        assertEquals(listOf("progress: could not be read"), loaded().problems)
+    }
+
+    @Test fun `unknown line kinds and a newer version are ignored but the rest loads`() {
+        val body = "future\tx\ty\nm\trun:current\tsnapshot\tDONE\n\ngarbage\nm\trun:current\tbad\tMAYBE\nm\ttoo-short\n" +
+            "orig\tnotanumber\nseen\taudio\tx\nrestored\taudio\tNOPE\norig\t42\nfuture2\n"
+        val crc = java.util.zip.CRC32().apply { update(body.toByteArray(Charsets.UTF_8)) }.value
+        file.writeText("carsurvey-progress 2 ${crc.toString(16)}\n$body")
+        val q = loaded()
+        assertEquals(Outcome.DONE, q.outcome(run, "snapshot")); assertNull(q.outcome(run, "bad"))
+        assertEquals(42, q.originalId); assertEquals(emptyList<Int>(), q.idsSeen(SectionId.AUDIO))
+        assertNull(q.restored(SectionId.AUDIO)); assertEquals(emptyList<String>(), q.problems)
+    }
+
+    @Test fun `the file is plain text with the checksum on the first line`() {
+        Progress(file).mark(run, "s", Outcome.DONE, mapOf("k" to "a\tb"))
+        val text = file.readText(Charsets.UTF_8)
+        val (head, rest) = text.split("\n", limit = 2)
+        val crc = java.util.zip.CRC32().apply { update(rest.toByteArray(Charsets.UTF_8)) }.value
+        assertEquals("carsurvey-progress 1 ${crc.toString(16)}", head)
+        assertTrue(rest.contains("a\\tb"))
+    }
+
+    // ---- never throws ----
+
+    @Test fun `a save that cannot be written keeps the change and adds one problem`() {
+        part.mkdir() // the temp file's name is taken by a directory
+        val p = Progress(file)
+        p.mark(run, "s", Outcome.DONE, mapOf("k" to "v"))
+        p.mark(run, "t", Outcome.DONE, emptyMap())
+        assertEquals(Outcome.DONE, p.outcome(run, "s")); assertEquals(Outcome.DONE, p.outcome(run, "t"))
+        assertEquals(p.problems.toString(), 1, p.problems.size)
+        assertTrue(p.problems[0], p.problems[0].matches(Regex("progress: \\w+")))
+        assertFalse(p.problems[0].contains(tmp.root.name))
+    }
+
+    @Test fun `the progress path being a directory does not throw`() {
+        file.mkdir(); File(file, "x").writeText("x")
+        val p = Progress(file)
+        p.mark(run, "s", Outcome.DONE, emptyMap()); p.originalId = 5
+        assertEquals(Outcome.DONE, p.outcome(run, "s")); assertEquals(5, p.originalId)
+        assertTrue(p.problems.isNotEmpty())
+        assertTrue(p.problems.all { it.startsWith("progress: ") && !it.contains(tmp.root.name) })
+        assertEquals(p.problems.size, p.problems.toSet().size)
+    }
+
+    @Test fun `problems is a copy`() {
+        val p = Progress(file)
+        (p.problems as? MutableList<String>)?.add("x")
+        assertEquals(emptyList<String>(), p.problems)
+    }
+
+    // ---- threads ----
+
+    @Test fun `two threads marking at once lose nothing and leave a readable file`() {
+        val p = Progress(file)
+        val go = CountDownLatch(1)
+        val errors = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val ts = (0 until 2).map { t ->
+            thread {
+                try { go.await(); for (i in 0 until 40) p.mark(run, "t$t-$i", Outcome.DONE, mapOf("i" to "$i")) }
+                catch (e: Throwable) { errors.add(e) }
+            }
+        }
+        go.countDown(); ts.forEach { it.join(20_000) }
+        assertEquals(emptyList<Throwable>(), errors.toList())
+        val q = loaded()
+        for (t in 0 until 2) for (i in 0 until 40) assertEquals("t$t-$i", Outcome.DONE, q.outcome(run, "t$t-$i"))
+        assertEquals(emptyList<String>(), q.problems); assertEquals(emptyList<String>(), p.problems)
+    }
+
+    @Test fun `answer keys are the agreed strings`() {
+        assertEquals(
+            listOf("changed", "followed", "note", "sent", "before", "after", "moved", "stop", "answer", "undo", "undoMoved", "heard", "camera"),
+            with(AnswerKeys) { listOf(CHANGED, FOLLOWED, NOTE, SENT, BEFORE, AFTER, MOVED, STOP, ANSWER, UNDO, UNDO_MOVED, HEARD, CAMERA) },
+        )
+    }
+}

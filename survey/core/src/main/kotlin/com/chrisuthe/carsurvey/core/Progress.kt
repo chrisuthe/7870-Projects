@@ -1,0 +1,235 @@
+package com.chrisuthe.carsurvey.core
+
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.util.zip.CRC32
+
+/** The keys other tasks put in a step's answers. Yes/no values are the names of [Answer]; booleans are "true"/"false". */
+object AnswerKeys {
+    const val CHANGED = "changed"
+    const val FOLLOWED = "followed"
+    const val NOTE = "note"
+    const val SENT = "sent"
+    const val BEFORE = "before"
+    const val AFTER = "after"
+    const val MOVED = "moved"
+    const val STOP = "stop"
+    const val ANSWER = "answer"
+    const val UNDO = "undo"
+    const val UNDO_MOVED = "undoMoved"
+    const val HEARD = "heard"
+    const val CAMERA = "camera"
+}
+
+/** How the tester put a setting back after a run that changed it. */
+enum class Restored { VERIFIED, SAID_SO }
+
+/**
+ * The tester's saved progress, kept in [file] as text: a header line with a CRC-32 of the rest, then one
+ * tab-separated line per fact. Every change writes a temp file, then moves the old file to ".bak" and the
+ * temp file into place, so a kill at any point leaves a copy that loads. Nothing here throws: a failed save
+ * keeps the change in memory and adds a problem.
+ */
+class Progress(private val file: File) {
+    private class Entry(val outcome: Outcome, val answers: Map<String, String>)
+
+    private val lock = Any()
+    private val bak = File(file.path + ".bak")
+    private val part = File(file.path + ".tmp")
+
+    private val entries = LinkedHashMap<Pair<String, String>, Entry>()
+    private val seen = LinkedHashMap<String, LinkedHashSet<Int>>()
+    private val restoredBy = LinkedHashMap<String, Restored>()
+    private val problemSet = LinkedHashSet<String>()
+    private var original: Int? = null
+    private var profile: String? = null
+    private var raw: Set<SectionId> = emptySet()
+    private var added: List<String> = emptyList()
+
+    init {
+        synchronized(lock) { load() }
+    }
+
+    val problems: List<String> get() = synchronized(lock) { problemSet.toList() }
+
+    fun mark(section: SectionId, stepId: String, outcome: Outcome, answers: Map<String, String>) = changed {
+        entries[section.value to stepId] = Entry(outcome, LinkedHashMap(answers))
+    }
+
+    fun outcome(section: SectionId, stepId: String): Outcome? =
+        synchronized(lock) { entries[section.value to stepId]?.outcome }
+
+    fun answers(section: SectionId, stepId: String): Map<String, String> =
+        synchronized(lock) { LinkedHashMap(entries[section.value to stepId]?.answers ?: emptyMap()) }
+
+    /** The first of [steps] that has no outcome yet, or null when all have one. */
+    fun next(section: SectionId, steps: List<Step>): Step? =
+        synchronized(lock) { steps.firstOrNull { entries[section.value to it.id] == null } }
+
+    /** The id first reported, set once; later values and values of 0 or less are ignored. */
+    var originalId: Int?
+        get() = synchronized(lock) { original }
+        set(value) {
+            synchronized(lock) {
+                if (original == null && value != null && value > 0) { original = value; save() }
+            }
+        }
+
+    var profileKey: String?
+        get() = synchronized(lock) { profile }
+        set(value) = changed { profile = value }
+
+    var rawIncluded: Set<SectionId>
+        get() = synchronized(lock) { raw.toSet() }
+        set(value) = changed { raw = value.toSet() }
+
+    var addedRuns: List<String>
+        get() = synchronized(lock) { added.toList() }
+        set(value) = changed { added = value.toList() }
+
+    fun seenId(section: SectionId, id: Int) {
+        synchronized(lock) {
+            if (id > 0 && seen.getOrPut(section.value) { LinkedHashSet() }.add(id)) save()
+        }
+    }
+
+    fun idsSeen(section: SectionId): List<Int> = synchronized(lock) { seen[section.value]?.toList() ?: emptyList() }
+
+    fun setRestored(section: SectionId, how: Restored) = changed { restoredBy[section.value] = how }
+
+    fun restored(section: SectionId): Restored? = synchronized(lock) { restoredBy[section.value] }
+
+    private fun changed(change: () -> Unit) {
+        synchronized(lock) { change(); save() }
+    }
+
+    // ---- writing ----
+
+    private fun save() {
+        try {
+            val body = serialize().toByteArray(Charsets.UTF_8)
+            val crc = CRC32().apply { update(body) }.value
+            val bytes = "$MAGIC $VERSION ${crc.toString(16)}\n".toByteArray(Charsets.UTF_8) + body
+            FileOutputStream(part).use { it.write(bytes); it.fd.sync() }
+            if (file.exists()) Files.move(file.toPath(), bak.toPath(), REPLACE_EXISTING)
+            try {
+                Files.move(part.toPath(), file.toPath(), ATOMIC_MOVE)
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(part.toPath(), file.toPath(), REPLACE_EXISTING)
+            }
+        } catch (t: Throwable) {
+            problemSet.add("progress: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun serialize(): String {
+        val sb = StringBuilder()
+        fun line(vararg fields: String) { sb.append(fields.joinToString("\t") { esc(it) }).append('\n') }
+        for ((key, e) in entries) {
+            line("m", key.first, key.second, e.outcome.name, *e.answers.flatMap { listOf(it.key, it.value) }.toTypedArray())
+        }
+        original?.let { line("orig", it.toString()) }
+        profile?.let { line("profile", it) }
+        raw.forEach { line("raw", it.value) }
+        added.forEach { line("added", it) }
+        for ((s, ids) in seen) ids.forEach { line("seen", s, it.toString()) }
+        for ((s, how) in restoredBy) line("restored", s, how.name)
+        return sb.toString()
+    }
+
+    // ---- reading ----
+
+    private fun load() {
+        var existed = false
+        for ((i, f) in listOf(file, bak, part).withIndex()) {
+            if (!f.exists()) continue
+            if (i < 2) existed = true // a bad temp file alone is only an interrupted first save
+            val body = try { checkedBody(f.readBytes()) } catch (t: Throwable) { null }
+            if (body != null) {
+                absorb(body)
+                if (i > 0) problemSet.add("progress: restored the previous copy")
+                return
+            }
+        }
+        if (existed) problemSet.add("progress: could not be read")
+    }
+
+    /** The text after the header line, or null when the header or checksum is wrong. */
+    private fun checkedBody(bytes: ByteArray): String? {
+        val nl = bytes.indexOf('\n'.code.toByte())
+        if (nl < 0) return null
+        val head = String(bytes, 0, nl, Charsets.UTF_8).split(' ')
+        if (head.size != 3 || head[0] != MAGIC || head[1].toIntOrNull() == null) return null
+        val rest = bytes.copyOfRange(nl + 1, bytes.size)
+        if (head[2].toLongOrNull(16) != CRC32().apply { update(rest) }.value) return null
+        return String(rest, Charsets.UTF_8)
+    }
+
+    private fun absorb(body: String) {
+        val rawSet = LinkedHashSet<SectionId>()
+        val addedList = ArrayList<String>()
+        for (text in body.split('\n')) {
+            if (text.isEmpty()) continue
+            val f = text.split('\t').map { unesc(it) }
+            when (f[0]) {
+                "m" -> {
+                    val outcome = f.getOrNull(3)?.let { n -> Outcome.entries.firstOrNull { it.name == n } }
+                    if (f.size >= 4 && outcome != null && (f.size - 4) % 2 == 0) {
+                        val answers = LinkedHashMap<String, String>()
+                        for (j in 4 until f.size step 2) answers[f[j]] = f[j + 1]
+                        entries[f[1] to f[2]] = Entry(outcome, answers)
+                    }
+                }
+                "orig" -> f.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { original = it }
+                "profile" -> f.getOrNull(1)?.let { profile = it }
+                "raw" -> f.getOrNull(1)?.let { rawSet.add(SectionId(it)) }
+                "added" -> f.getOrNull(1)?.let { addedList.add(it) }
+                "seen" -> {
+                    val id = f.getOrNull(2)?.toIntOrNull()
+                    if (id != null && id > 0) seen.getOrPut(f[1]) { LinkedHashSet() }.add(id)
+                }
+                "restored" -> {
+                    val how = f.getOrNull(2)?.let { n -> Restored.entries.firstOrNull { it.name == n } }
+                    if (how != null) restoredBy[f[1]] = how
+                }
+            }
+        }
+        raw = rawSet; added = addedList
+    }
+
+    private fun esc(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (c in s) when (c) {
+            '\\' -> sb.append("\\\\")
+            '\t' -> sb.append("\\t")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            else -> sb.append(c)
+        }
+        return sb.toString()
+    }
+
+    private fun unesc(s: String): String {
+        if ('\\' !in s) return s
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c == '\\' && i + 1 < s.length) {
+                i++
+                sb.append(when (s[i]) { 't' -> '\t'; 'n' -> '\n'; 'r' -> '\r'; else -> s[i] })
+            } else sb.append(c)
+            i++
+        }
+        return sb.toString()
+    }
+
+    private companion object {
+        const val MAGIC = "carsurvey-progress"
+        const val VERSION = 1
+    }
+}
