@@ -456,6 +456,23 @@ class EventLogTest {
         assertEquals(listOf(2000L), rows.map { it["t"] })
     }
 
+    @Test fun `values lost to a failed flush are written again`() {
+        val broken = AtomicBoolean(false)
+        val l = EventLog(dir, plenty, 1L shl 40, 0) { f -> Flaky(f, broken) }
+        l.event(value(code = 1, at = 1), 1, 1)
+        l.event(value(code = 2, at = 2), 2, 2)
+        broken.set(true)
+        l.flush(10)
+        broken.set(false)
+        l.event(value(code = 1, at = 2000), 2000, 2000) // same value as the lost one
+        l.event(value(code = 2, at = 2001), 2001, 2001)
+        l.event(value(code = 2, at = 2002), 2002, 2002) // a true repeat is still suppressed
+        l.close()
+        val rows = lines("events.jsonl").mapNotNull { runCatching { StrictJson.parse(it) as Map<*, *> }.getOrNull() }
+        // the failed flush may have let part of the buffer through; what counts is what came after it
+        assertEquals(listOf(2000L, 2001L), rows.map { it["t"] as Long }.filter { it >= 2000 })
+    }
+
     // --- flushing, closing, threads ---------------------------------------------------------------
 
     @Test fun `steps reach the file on every line and events on flush`() {

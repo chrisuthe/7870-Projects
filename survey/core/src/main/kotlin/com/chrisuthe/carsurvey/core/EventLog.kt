@@ -211,6 +211,8 @@ class EventLog internal constructor(
             report(e)
             closeQuietly()
             failedAtMs = elapsedMs
+            // The buffer is lost, and with it values already counted as written: report each again.
+            if (this === events) lastValues.clear()
         }
 
         private fun closeQuietly() {
