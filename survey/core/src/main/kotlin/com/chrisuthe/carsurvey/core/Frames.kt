@@ -1,13 +1,16 @@
 package com.chrisuthe.carsurvey.core
 
-/** One box frame. [payload] is this frame's own copy; equality compares its contents. */
-data class Frame(val type: Int, val payload: IntArray) {
+/**
+ * One box frame. [payload] is this frame's own copy; equality compares its contents.
+ * [atMs] is when the chunk that completed it arrived; it is not part of equality.
+ */
+data class Frame(val type: Int, val payload: IntArray, val atMs: Long) {
     override fun equals(other: Any?): Boolean =
         other is Frame && type == other.type && payload.contentEquals(other.payload)
 
     override fun hashCode(): Int = 31 * type + payload.contentHashCode()
 
-    override fun toString(): String = "Frame(type=$type, payload=${payload.contentToString()})"
+    override fun toString(): String = "Frame(type=$type, payload=${payload.contentToString()}, atMs=$atMs)"
 }
 
 enum class Shape { UNDECIDED, BOX_2E, TYPE_LEN }
@@ -41,34 +44,40 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
         shape = Shape.UNDECIDED
     }
 
-    fun onChunk(ints: IntArray): List<Frame> {
+    fun onChunk(ints: IntArray, nowMs: Long): List<Frame> {
         if (ints.isEmpty()) return emptyList()
         val chunk = IntArray(ints.size) { ints[it] and 0xFF }
         winner?.let { w ->
             val out = ArrayList<Frame>()
-            w.feed(chunk, out)
+            w.feed(chunk, out, nowMs)
             return out
         }
-        val boxHeld = hold(boxLane, chunk)
-        val typeLenHeld = hold(typeLenLane, chunk)
+        val boxHeld = hold(boxLane, chunk, nowMs)
+        val typeLenHeld = hold(typeLenLane, chunk, nowMs)
         when {
-            box.frames >= DECIDE_AFTER -> {
-                winner = box
-                shape = Shape.BOX_2E
+            box.frames >= BOX_DECIDE_AFTER -> {
+                decide(Shape.BOX_2E, won = box, lost = typeLen)
                 return boxHeld
             }
-            typeLen.frames >= DECIDE_AFTER -> {
-                winner = typeLen
-                shape = Shape.TYPE_LEN
+            typeLen.frames >= TYPE_LEN_DECIDE_AFTER -> {
+                decide(Shape.TYPE_LEN, won = typeLen, lost = box)
                 return typeLenHeld
             }
         }
         return emptyList()
     }
 
-    private fun hold(lane: Lane, chunk: IntArray): List<Frame> {
+    private fun decide(s: Shape, won: Framer, lost: Framer) {
+        shape = s
+        winner = won
+        lost.reset()
+        boxLane = Lane(box)
+        typeLenLane = Lane(typeLen)
+    }
+
+    private fun hold(lane: Lane, chunk: IntArray, nowMs: Long): List<Frame> {
         val out = ArrayList<Frame>()
-        lane.framer.feed(chunk, out)
+        lane.framer.feed(chunk, out, nowMs)
         for (f in out) {
             lane.held.addLast(f)
             lane.heldBytes += f.payload.size
@@ -90,7 +99,7 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
         val leading = HashMap<Int, Int>()
         open val bufferedBytes: Int get() = 0
 
-        abstract fun feed(chunk: IntArray, out: MutableList<Frame>)
+        abstract fun feed(chunk: IntArray, out: MutableList<Frame>, nowMs: Long)
 
         open fun reset() {
             unparsed = 0
@@ -111,7 +120,7 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
             inRun = false
         }
 
-        override fun feed(chunk: IntArray, out: MutableList<Frame>) {
+        override fun feed(chunk: IntArray, out: MutableList<Frame>, nowMs: Long) {
             val data = buf + chunk
             var pos = 0
             while (pos < data.size) {
@@ -127,7 +136,7 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
                 var sum = data[pos + 1] + len
                 for (i in 0 until len) sum += data[pos + 3 + i]
                 if (((sum xor 0xFF) and 0xFF) == data[pos + 3 + len]) {
-                    out.add(Frame(data[pos + 1], data.copyOfRange(pos + 3, pos + 3 + len)))
+                    out.add(Frame(data[pos + 1], data.copyOfRange(pos + 3, pos + 3 + len), nowMs))
                     frames++
                     inRun = false
                     pos += total
@@ -148,9 +157,9 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
 
     /** One chunk is one frame: `type len payload`, accepted only when len matches. */
     private class TypeLenFramer : Framer() {
-        override fun feed(chunk: IntArray, out: MutableList<Frame>) {
+        override fun feed(chunk: IntArray, out: MutableList<Frame>, nowMs: Long) {
             if (chunk.size >= 2 && chunk.size - 2 == chunk[1]) {
-                out.add(Frame(chunk[0], chunk.copyOfRange(2, chunk.size)))
+                out.add(Frame(chunk[0], chunk.copyOfRange(2, chunk.size), nowMs))
                 frames++
             } else {
                 unparsed += chunk.size
@@ -160,7 +169,8 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
     }
 
     private companion object {
-        const val DECIDE_AFTER = 20L
+        const val BOX_DECIDE_AFTER = 3L
+        const val TYPE_LEN_DECIDE_AFTER = 8L
         const val MAX_HELD_BYTES = 65_536
     }
 }
