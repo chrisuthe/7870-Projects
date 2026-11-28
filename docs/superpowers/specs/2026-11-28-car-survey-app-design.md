@@ -216,7 +216,7 @@ the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
   at the end of a section.
 - **Known handlers** (bases 379 and 25): frames are written whole, except type
   `0x08` and `0x64` (code 202's text), which keep type and length only. Type `0x30`
-  (box version) is always kept whole.
+  (box version) is kept whole on these handlers even though it is text.
 - **Any other id:** only frame type, length, count and whether the payload changed
   are written, and value codes with more than 4 ints have their values masked. A
   tick on the run's first screen, off by default, says "include full raw data for this
