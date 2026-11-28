@@ -229,11 +229,17 @@ public class MainActivity extends Activity {
             int code = it.getIntExtra("code", -1);
             int v0   = it.getIntExtra("v0", 1);
             int v1   = it.getIntExtra("v1", 0);
-            int n    = it.getIntExtra("n", 2);        // array length: 1 or 2
+            int v2   = it.getIntExtra("v2", 0);
+            int v3   = it.getIntExtra("v3", 0);
+            int n    = it.getIntExtra("n", 2);        // array length: 1, 2 or 4
             if (code < 0)      { line("CMD rejected: no code extra"); return; }
             IBinder target = modules.get(mod);
             if (target == null) { line("CMD rejected: module " + mod + " not bound"); return; }
-            int[] vals = (n == 1) ? new int[]{ v0 } : new int[]{ v0, v1 };
+            // 4 is for car-handler commands that read four values, e.g. the
+            // canbox data request (command 25 -> box command 0x90).
+            int[] vals = (n == 1) ? new int[]{ v0 }
+                       : (n == 4) ? new int[]{ v0, v1, v2, v3 }
+                       : new int[]{ v0, v1 };
             try {
                 cmd(target, code, vals);
                 line(">>> CMD mod=" + mod + " code=" + code
