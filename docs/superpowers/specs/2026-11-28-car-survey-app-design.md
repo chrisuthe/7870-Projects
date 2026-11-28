@@ -325,6 +325,9 @@ Order as listed. Each is offered once and can be repeated.
   the car off and on before continuing". Any of these clears it: the release goes
   out; the boot count changes; MAIN 50 goes 0 to 1; or the tester taps "I switched the
   car off and on".
+  A signal that comes while a send is still running waits for it to end. If that send
+  was a press that returned after the signal and no release went out, the signal is
+  dropped and the lockout stays: the box may have taken the press after the power cycle.
 - After a press: watch 5 s, show the signal before and after, and ask "Did the
   car actually change?" YES / NO / NOT SURE, because a box can echo a change the
   car never made. Offer UNDO if the signal moved or they said YES. Undo is the
