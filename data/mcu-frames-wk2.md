@@ -1,26 +1,35 @@
 # MCU frame reference — Jeep Grand Cherokee WK2
 
-Frames observed on `U_CANBUS_FRAME_TO_UI` (module 7, code 1019). This is the
-raw MCU serial stream surfaced at the app layer — no root, no access to
-`/dev/ttyS*` required.
+Frames observed on `U_CANBUS_FRAME_TO_UI` (module 7, code 1019): the canbus
+decoder box's serial stream, forwarded by the MCU and surfaced at the app layer
+— no root, no access to `/dev/ttyS*` required.
 
-**Vehicle-specific.** Message ids and payload layouts will differ on another car.
+**These are not CAN frames.** They are the decoder box's own protocol, with
+translated values. The vendor's parser for this box (`k0.ec` in `com.syu.ms`)
+is written up on the wiki:
+[The Decoder Box Protocol](https://github.com/chrisuthe/7870-Projects/wiki/15-The-Decoder-Box-Protocol).
+
+**Vehicle-specific.** Frame types and payload layouts depend on the box and the
+canbus selection (here 2687350: base 374, variant 41).
 
 ## Frame format
 
 ```
-2E <id> <len> <payload…> <cksum>
-│   │     │                └── checksum: byte sum is constant modulo 256
-│   │     └── payload length in bytes
-│   └── message id
+2E <type> <len> <payload…> <cksum>
+│    │      │                └── (type + len + payload) XOR 0xFF, low 8 bits
+│    │      └── payload length in bytes
+│    └── the box's message type
 └── 0x2E start marker
 ```
 
-The checksum is **mod 256**, not a fixed total. Message `2E29` produced sums of
-468, 212 and 724 across a capture — all ≡ 212 (mod 256). An early read of
-"constant sum" was a small-sample artifact.
+Every frame type follows that one rule (421/421 frames in a 20 s capture). The
+earlier "payload + checksum ≡ 212 (mod 256)" for `2E29` is the same rule:
+255 − `0x29` − `0x02` = 212.
 
-Not every delivered array starts with `0x2E`; see [open questions](#open-questions).
+**One 1019 array is one MCU message, not one frame.** A frame can be split
+across two arrays (a 27-byte `2E52` arrives as 18 + 9 bytes). Append arrays to a
+buffer, cut frames at `2E`, wait for `len + 4` bytes, check the checksum, and
+on failure drop one byte and resync.
 
 ## Decoded
 
@@ -45,25 +54,51 @@ Symmetric to ±~535°, ≈1.5 turns each way — correct for a WK2.
 93 times during the same lock-to-lock sweep and reported `[80, 160, 80]` every
 time. It is a static descriptor, not an angle.
 
+### `2E 21` — A/C · **confirmed** (vendor parser + live)
+
+```
+2E 21 08 CC 0F 45 44 01 00 00 00 71      live, engine running
+```
+
+P0 flags (power, A/C, recirc, AUTO, SYNC, MAX), P1 airflow + fan (`0F` = AUTO),
+P2/P3 setpoints in °F (69/68), P4 defrost/MAX A/C/unit, P5 seat heat, P7 seat
+vent + heated wheel. Full bit map on the wiki page.
+
+### `2E 27` — outside temperature · **confirmed** (°F, vendor parser + live)
+
+```
+2E 27 02 <t> <unit> <cksum>              live: 2E 27 02 4D 01 88
+```
+
+`unit = 1` is °F and `t` is °F + 40 (`4D` = 37 °F). Published as MAIN
+`U_TEMP_OUT` (40) = `(t*10 + 600) | 1<<28`. Bit 28 is the °F flag, and
+`(v & 0xFFFF) - 1000` is tenths of a degree. `t = 0` means no reading. The °C
+path is code-only.
+
+### `2E 28` — road speed and engine speed · vendor parser (RPM matches live idle)
+
+```
+2E 28 04 <spd lo> <spd hi> <rpm lo> <rpm hi> <cksum>   live: 2E 28 04 00 00 B2 02 1F
+```
+
+Both little-endian: `U_CUR_SPEED` (1031) and `U_ENGINE_SPEED` (1032). This was
+listed here as "likely a distance". The byte that climbed
+`0x69 → 0x7B → 0x82 → 0x8C` during a reverse hold is the RPM low byte
+(617 → 652 RPM).
+
 ## Reverse-related · **candidates**
 
 These appear or grow **only** while `U_BACKCAR = 1`. Layouts not yet confirmed.
 
-### `2E 28` — likely a distance
-
-```
-2E 28 04 00 00 <v> 02 <cksum>       byte sum ≡ 211
-```
-
-`<v>` climbed `0x69 → 0x7B → 0x82 → 0x8C` (105 → 123 → 130 → 140) across a
-ten-second reverse hold. Monotonic and smooth — consistent with a distance or
-position, and notably the named `U_RADAR_*` codes reported a flat `10` for the
-whole window.
+The rear parking sensors are frame `2E 22` (P0–P3). The vendor parser maps them
+onto MAIN `U_RADAR_RL`…`_RR`.
 
 ### `2E 5A` — gains a 4-byte block in reverse
 
 Outside reverse the frame ends after `…B3 40`. In reverse it carries four more
-bytes whose sum is constant at 360:
+bytes whose sum is constant at 360. The last of them is the checksum, which is
+why the sum is constant. This was read before frames were reassembled from
+chunks. On a later idle capture every `2E 5A` has `len = 09`:
 
 ```
 … B3 40  08 80 01 DF        08+80+01+DF = 360
@@ -74,7 +109,9 @@ bytes whose sum is constant at 360:
 
 ### `2E 40`, `2E 52`
 
-`2E40` appears only in reverse. `2E52` lengthens substantially. Not analysed.
+`2E40` appears only in reverse. For variant 41 it is a multiplexed settings
+frame (P0 = sub-id). `2E52` "lengthening" predates chunk reassembly. Every
+reassembled idle `2E52` has `len = 0x17`.
 
 ## Activity summary
 
@@ -109,16 +146,12 @@ rather than a statistical exercise.
 
 ## Open questions
 
-- **Progressive-prefix frames.** Some arrays arrive as prefixes of one another
-  (`2E5A090140`, `2E5A09014000`, `2E5A0901400000`, …). Logcat truncation was
-  eliminated by switching to hex, so this is either genuine vendor behaviour —
-  partial arrays as the frame assembles — or a second truncation not yet found.
-  Logging the raw `int[]` length alongside each frame should settle it.
-- **Arrays not starting with `0x2E`** (`0037800064`, `0280280037800062`) look
-  like left-truncations of the same data. Same root cause, presumably.
+- ~~Progressive-prefix frames~~, ~~arrays not starting with `0x2E`~~:
+  **settled** — they are chunks of the box stream, cut at MCU message
+  boundaries. See [frame format](#frame-format).
 - **Only 2 of 8 radar sensors** reported (`U_RADAR_FMR`, `U_RADAR_FR`, both
-  `10`). Either only sensors detecting something report, or the rest are carried
-  in the raw frames only.
-- **Road speed** — `U_CUR_SPEED` never fired stationary. Needs a driving
-  capture; correlate frame bytes against the head unit's own GPS velocity as
-  ground truth.
+  `10`). The rear sensors come from `2E22`. A reverse capture decoded with the
+  vendor's layout should settle the rest.
+- **Road speed** — it is `2E28` bytes 0–1, but `U_CUR_SPEED` never fired
+  stationary. A driving capture against the head unit's own GPS velocity
+  should confirm the units.
