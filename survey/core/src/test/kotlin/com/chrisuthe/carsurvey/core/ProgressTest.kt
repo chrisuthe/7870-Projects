@@ -412,6 +412,18 @@ class ProgressTest {
         assertEquals(emptyList<String>(), q.problems); assertEquals(emptyList<String>(), p.problems)
     }
 
+    @Test fun `recorded lists a section's step ids in order of first marking`() {
+        val p = Progress(file)
+        p.mark(SectionId.AUDIO, "b", Outcome.DONE, emptyMap())
+        p.mark(SectionId.NOTES, "z", Outcome.DONE, emptyMap())
+        p.mark(SectionId.AUDIO, "a", Outcome.SKIPPED, emptyMap())
+        p.mark(SectionId.AUDIO, "b", Outcome.NOT_FITTED, mapOf("k" to "v"))
+        assertEquals(listOf("b", "a"), p.recorded(SectionId.AUDIO))
+        assertEquals(listOf("z"), p.recorded(SectionId.NOTES))
+        assertEquals(emptyList<String>(), p.recorded(SectionId.DRIVE))
+        assertEquals(listOf("b", "a"), loaded().recorded(SectionId.AUDIO))
+    }
+
     @Test fun `answer keys are the agreed strings`() {
         assertEquals(
             listOf("changed", "followed", "note", "sent", "before", "after", "moved", "stop", "answer", "undo", "undoMoved", "heard", "camera"),

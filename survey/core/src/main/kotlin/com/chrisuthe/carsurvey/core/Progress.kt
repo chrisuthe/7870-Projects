@@ -72,6 +72,10 @@ class Progress(private val file: File) {
     fun answers(section: SectionId, stepId: String): Map<String, String> =
         synchronized(lock) { LinkedHashMap(entries[section.value to stepId]?.answers ?: emptyMap()) }
 
+    /** The ids of every step of [section] that has an outcome, in the order they were first marked. */
+    fun recorded(section: SectionId): List<String> =
+        synchronized(lock) { entries.keys.filter { it.first == section.value }.map { it.second } }
+
     /** The first of [steps] that has no outcome yet, or null when all have one. */
     fun next(section: SectionId, steps: List<Step>): Step? =
         synchronized(lock) { steps.firstOrNull { entries[section.value to it.id] == null } }
