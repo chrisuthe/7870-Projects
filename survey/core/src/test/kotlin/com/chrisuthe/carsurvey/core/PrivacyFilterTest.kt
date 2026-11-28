@@ -875,8 +875,9 @@ class PrivacyFilterTest {
 
     @Test fun `nobody's name or number leaves the filter in raw frames`() {
         for (state in states) for (code in listOf(1019, 1052)) for (payload in listOf(bytes(TEXT), utf16le(TEXT), utf16be(TEXT))) {
-            // accepted: a known handler's version frame is text and is kept
-            for (type in listOf(0x40, 0x08, 0x64) + (if (state.known) emptyList() else listOf(0x30))) {
+            for (type in listOf(0x40, 0x08, 0x64, 0x30)) {
+                // accepted: a known handler's version frame is text and is kept
+                val kept = state.known && type == 0x30
                 // whole chunks in both shapes, and the box shape one byte at a time
                 val shapes = mapOf(
                     "type-len" to List(9) { tl(type, payload) },
@@ -889,9 +890,9 @@ class PrivacyFilterTest {
                     val got = chunks.flatMap { f.raw(it, code) } + listOfNotNull(f.rawSummary()) + f.onConnected()
                     val frames = got.filterIsInstance<Record.RawFrame>()
                     assertEquals(what, if (shape == "type-len") 9 else 4, frames.size)
-                    assertTrue(what, frames.all { it.code == code && it.type == type && it.len == payload.size && it.payload == null })
+                    assertTrue(what, frames.all { it.code == code && it.type == type && it.len == payload.size && (kept || it.payload == null) })
                     assertEquals(what, 2, got.filterIsInstance<Record.RawSummary>().size)
-                    assertNoLeakInOrder(what, got)
+                    assertNoLeakInOrder(what, if (kept) got.filterNot { it is Record.RawFrame } else got)
                 }
             }
         }
