@@ -21,23 +21,35 @@ class PrivacyFilter {
             field = value
         }
 
-    /** Null until the car's id is known, which counts as an unknown handler. */
+    /** The last id any connection reported. It is only believed while [reported]. */
     private var id: Int? = null
+
+    /** Whether this connection has reported its id. Until then everything is judged as unknown, tick or not. */
+    private var reported = false
     private val sources: Map<Int, Source> = Registration.RAW_CODES.associateWith { Source(it) }
 
     /** A new connection. Returns the summary of what is forgotten, if there was anything. */
     fun onConnected(): List<Record> {
+        reported = false
+        return reset()
+    }
+
+    private fun reset(): List<Record> {
         val summary = rawSummary()
         sources.values.forEach { it.reset() }
         return listOfNotNull(summary)
     }
 
-    /** Code 1000 reported [id]. Returns what [onConnected] does if the id changed. */
+    /**
+     * Code 1000 reported [id]. If that is news to this connection, what came before is forgotten, so
+     * this id's rules never decide about it; returns its summary, if there was anything.
+     */
     fun onId(id: Int): List<Record> {
-        if (id <= 0 || id == this.id) return emptyList()
+        if (id <= 0 || (reported && id == this.id)) return emptyList()
+        if (id != this.id) fullRaw = false
         this.id = id
-        fullRaw = false
-        return onConnected()
+        reported = true
+        return reset()
     }
 
     fun onEvent(
@@ -91,10 +103,10 @@ class PrivacyFilter {
     }
 
     private fun masksLongArrays(module: Int, code: Int): Boolean =
-        module == Registration.CANBUS && (code >= FIRST_SYSTEM_CODE || textTypes() == null)
+        module == Registration.CANBUS && (code >= FIRST_SYSTEM_CODE || handler() == null)
 
-    /** The known handler's text types, or null on an unknown one. */
-    private fun textTypes(): Set<Int>? = id?.let { KnownHandlers.textTypes(it) }
+    /** The known handler this connection reported, or null. */
+    private fun handler(): KnownHandler? = if (reported) id?.let { KnownHandlers.of(it) } else null
 
     private fun onRaw(source: Source, ints: IntArray?, nowMs: Long): List<Record> {
         if (ints == null || ints.isEmpty()) return emptyList()
@@ -107,14 +119,10 @@ class PrivacyFilter {
     }
 
     private fun mayWrite(f: Frame): Boolean {
-        val textTypes = textTypes()
-        return when {
-            f.type == BOX_VERSION_TYPE && textTypes != null -> true
-            f.type == PHONE_TYPE || (textTypes != null && f.type in textTypes) -> false
-            hasPrintableRun(f.payload) -> false
-            textTypes != null -> true
-            else -> fullRaw
-        }
+        if (f.type == PHONE_TYPE) return false
+        val handler = handler()
+        handler?.whole(f.type)?.let { return it }
+        return !hasPrintableRun(f.payload) && (handler != null || (reported && fullRaw))
     }
 
     /** One raw code: its parser, the last payload of each type, and the counts for the summary. */
@@ -172,7 +180,6 @@ class PrivacyFilter {
         val KEPT_STRINGS = setOf(0 to 34, 7 to 1005)
         const val FIRST_SYSTEM_CODE = 1000
         const val MAX_VALUES = 4
-        const val BOX_VERSION_TYPE = 0x30
         const val PHONE_TYPE = 0x08
         const val MAX_SIZES = 64
         const val MIN_FIRST_BYTE_CHUNK = 3

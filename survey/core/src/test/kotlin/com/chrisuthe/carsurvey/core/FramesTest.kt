@@ -236,6 +236,35 @@ class FramesTest {
         assertEquals(256, p.leadingBytes.size)
     }
 
+    @Test fun `a TYPE_LEN chunk without payload is unparsed and does not count towards deciding`() {
+        val p = FrameParser()
+        feed(p, *repeat(intArrayOf(5, 0), 20))
+        assertEquals(Shape.UNDECIDED, p.shape)
+        assertTrue(feed(p, *repeat(tl, 7)).isEmpty())
+        assertEquals(Shape.UNDECIDED, p.shape)
+        assertEquals(8, p.onChunk(tl, 0).size)
+        val before = p.unparsedBytes
+        assertTrue(p.onChunk(intArrayOf(5, 0), 0).isEmpty())
+        assertEquals(before + 2, p.unparsedBytes)
+    }
+
+    @Test fun `a box frame without payload is still a frame`() {
+        val p = FrameParser()
+        assertEquals(listOf(frame(0x40, IntArray(0))), feed(p, *repeat(box(0x40, IntArray(0)), 3)).distinct())
+        assertEquals(1, p.onChunk(box(0x40, IntArray(0)), 0).size)
+    }
+
+    @Test fun `short chunks of a decided TYPE_LEN stream count as unparsed but not as leading bytes`() {
+        val p = FrameParser()
+        feed(p, *repeat(tl, 8))
+        for (c in listOf(intArrayOf(5), intArrayOf(6, 9), intArrayOf(7, 0))) assertTrue(p.onChunk(c, 0).isEmpty())
+        assertEquals(5L, p.unparsedBytes)
+        assertTrue(p.leadingBytes.isEmpty())
+        p.onChunk(intArrayOf(8, 9, 9), 0)
+        assertEquals(8L, p.unparsedBytes)
+        assertEquals(mapOf(8 to 1), p.leadingBytes)
+    }
+
     @Test fun `empty chunks are ignored`() {
         val p = FrameParser()
         feed(p, *repeat(AC, 2))

@@ -32,7 +32,7 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
     /** Bytes that fit no frame. Counts nothing until the shape is decided. */
     val unparsedBytes: Long get() = winner?.unparsed ?: 0L
 
-    /** First byte of each run of dropped bytes (box) or of each unparsed chunk (type-len). */
+    /** First byte of each run of dropped bytes (box) or of each unparsed chunk of 3 bytes or more (type-len). */
     val leadingBytes: Map<Int, Int> get() = winner?.leading?.toMap() ?: emptyMap()
 
     fun reset() {
@@ -155,15 +155,15 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
         }
     }
 
-    /** One chunk is one frame: `type len payload`, accepted only when len matches. */
+    /** One chunk is one frame: `type len payload`, accepted only when len is at least 1 and matches. */
     private class TypeLenFramer : Framer() {
         override fun feed(chunk: IntArray, out: MutableList<Frame>, nowMs: Long) {
-            if (chunk.size >= 2 && chunk.size - 2 == chunk[1]) {
+            if (chunk.size >= MIN_TYPE_LEN && chunk.size - 2 == chunk[1]) {
                 out.add(Frame(chunk[0], chunk.copyOfRange(2, chunk.size), nowMs))
                 frames++
             } else {
                 unparsed += chunk.size
-                leading.merge(chunk[0], 1, Int::plus)
+                if (chunk.size >= MIN_TYPE_LEN) leading.merge(chunk[0], 1, Int::plus)
             }
         }
     }
@@ -171,6 +171,8 @@ class FrameParser(private val maxHeldBytes: Int = MAX_HELD_BYTES) {
     private companion object {
         const val BOX_DECIDE_AFTER = 3L
         const val TYPE_LEN_DECIDE_AFTER = 8L
+        /** `type len` and one payload byte. A shorter chunk would put its bytes in types and counts. */
+        const val MIN_TYPE_LEN = 3
         const val MAX_HELD_BYTES = 65_536
     }
 }

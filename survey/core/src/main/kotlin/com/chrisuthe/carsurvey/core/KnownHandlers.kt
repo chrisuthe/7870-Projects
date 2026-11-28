@@ -2,16 +2,28 @@ package com.chrisuthe.carsurvey.core
 
 import java.util.Collections
 
-/** The car handlers whose frames we have read the decoder for. Adding a base here makes it known. */
+/** The frame types of one car handler that the filter treats by type. A text type wins over the version type. */
+class KnownHandler(textTypes: Set<Int>, private val versionType: Int) {
+    private val textTypes: Set<Int> = textTypes.toSet()
+
+    /** Whether a frame of [type] may be written whole, or null if its payload decides. */
+    fun whole(type: Int): Boolean? = when (type) {
+        in textTypes -> false
+        versionType -> true
+        else -> null
+    }
+}
+
+/** The car handlers whose decoder we have read. Adding a base here makes it known. */
 object KnownHandlers {
-    /** Base (low 16 bits of the CAN id) to the frame types that carry text. */
-    val TEXT_TYPES: Map<Int, Set<Int>> = Collections.unmodifiableMap(
+    /** Base: the low 16 bits of the CAN id. */
+    private val BY_BASE: Map<Int, KnownHandler> = Collections.unmodifiableMap(
         mapOf(
-            379 to Collections.unmodifiableSet(setOf(0x08, 0x64)),
-            25 to Collections.unmodifiableSet(setOf(0x08, 0x64)),
+            379 to KnownHandler(textTypes = setOf(0x08, 0x64), versionType = 0x30),
+            25 to KnownHandler(textTypes = setOf(0x08, 0x64), versionType = 0x30),
         ),
     )
 
-    /** The text types of the handler behind [id], or null if it is not a known one. */
-    fun textTypes(id: Int): Set<Int>? = TEXT_TYPES[id and 0xFFFF]
+    /** The handler behind [id], or null if it is not a known one. */
+    fun of(id: Int): KnownHandler? = BY_BASE[id and 0xFFFF]
 }
