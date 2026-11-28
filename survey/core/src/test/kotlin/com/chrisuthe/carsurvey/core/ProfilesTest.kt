@@ -1,0 +1,45 @@
+package com.chrisuthe.carsurvey.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProfilesTest {
+    private val cts = Profiles.forId(1507707)!!
+
+    @Test fun `the CTS profile is exactly this`() {
+        assertEquals(setOf(1507707, 1573243), cts.ids); assertEquals(10, cts.command)
+        assertEquals(setOf(2, 3, 9, 10, 23, 25), cts.ns)
+        assertEquals(listOf("temp_up", "temp_down", "fan_up", "fan_down", "ac", "recirc"), cts.touches.map { it.key })
+    }
+
+    @Test fun `no profile for any other id`() {
+        for (id in listOf(2687350, 379, 25, 1507706, 852347, 0, -1)) assertNull(Profiles.forId(id))
+    }
+
+    @Test fun `no two profiles share an id`() =
+        assertEquals(Profiles.ALL.sumOf { it.ids.size }, Profiles.ALL.flatMap { it.ids }.toSet().size)
+
+    @Test fun `a profile cannot set the CAN id or use code 6`() {
+        for (c in listOf(1000, 1001, 6, -1)) assertThrows(IllegalArgumentException::class.java) { cts.copy(command = c) }
+    }
+
+    @Test fun `nothing else can be built`() {
+        for (n in -1..60) if (n !in cts.ns) assertThrows(IllegalArgumentException::class.java) { GatedCommand(cts, n, 1) }
+        assertThrows(IllegalArgumentException::class.java) { GatedCommand(cts, 3, 2) }
+    }
+
+    @Test fun `suggested runs expect the right ids`() {
+        val run = cts.runs.associateBy { it.key }
+        assertTrue(run.getValue("cts_l").expects(1507707))
+        assertFalse(run.getValue("cts_l").expects(1573243))
+        assertTrue(run.getValue("cts_h").expects(1573243))
+        assertFalse(run.getValue("cts_h").expects(1507707))
+        assertTrue(run.getValue("xp").expects(25))
+        assertTrue(run.getValue("xp").expects(131097))
+        assertFalse(run.getValue("xp").expects(1507707))
+    }
+}
