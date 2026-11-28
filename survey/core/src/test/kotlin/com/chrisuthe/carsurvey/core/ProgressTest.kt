@@ -192,8 +192,9 @@ class ProgressTest {
         val r = loaded()
         assertEquals(Outcome.DONE, r.outcome(run, "button:c")); assertEquals(Outcome.DONE, r.outcome(run, "button:a"))
         // and a kill while the temp is half written falls back to the untouched bak
-        part.writeBytes(saved.copyOf(saved.size / 2))
-        assertEquals(Outcome.DONE, loaded().outcome(run, "button:a")); assertNull(loaded().outcome(run, "button:c"))
+        file.writeBytes(saved.copyOf(6)); part.writeBytes(saved.copyOf(saved.size / 2))
+        val s = loaded()
+        assertEquals(Outcome.DONE, s.outcome(run, "button:a")); assertNull(s.outcome(run, "button:c"))
     }
 
     @Test fun `killed in that gap with the temp file half written`() {
@@ -274,6 +275,93 @@ class ProgressTest {
         val crc = java.util.zip.CRC32().apply { update(rest.toByteArray(Charsets.UTF_8)) }.value
         assertEquals("carsurvey-progress 1 ${crc.toString(16)}", head)
         assertTrue(rest.contains("a\\tb"))
+    }
+
+    // ---- recovery from the temp file ----
+
+    private val tmp2 get() = File(tmp.root, "progress.txt.tmp2")
+
+    @Test fun `a recovered temp file is promoted to the file at once`() {
+        val (v1, v2) = versions("a", "b")
+        bak.writeBytes(v1); part.writeBytes(v2)
+        loaded()
+        assertEquals(v2.toList(), file.readBytes().toList()); assertFalse(part.exists())
+        assertEquals(v1.toList(), bak.readBytes().toList())
+    }
+
+    @Test fun `every kill point of the first save after a recovery from the temp file keeps the acknowledged answers`() {
+        val (v1, v2) = versions("a", "b")
+        for (fileWrong in listOf(false, true)) {
+            file.delete(); bak.delete(); part.delete()
+            bak.writeBytes(v1); part.writeBytes(v2); if (fileWrong) file.writeBytes(v2.copyOf(5))
+            val q = loaded()
+            q.mark(run, "button:c", Outcome.DONE, emptyMap())
+            val v3 = file.readBytes(); val old = bak.readBytes()
+            // a kill while the temp is being written
+            file.writeBytes(v2); bak.writeBytes(old); part.writeBytes(v3.copyOf(v3.size / 2))
+            assertEquals(listOf("a", "b"), done(loaded()))
+            // a kill with the temp complete and no move made
+            file.writeBytes(v2); bak.writeBytes(old); part.writeBytes(v3)
+            assertEquals(listOf("a", "b"), done(loaded()))
+            // a kill between the moves: the new state survives, and so does a second kill straight after
+            file.delete(); bak.writeBytes(v2); part.writeBytes(v3)
+            val r = loaded()
+            assertEquals(Outcome.DONE, r.outcome(run, "button:c")); assertEquals(Outcome.DONE, r.outcome(run, "button:b"))
+            file.delete(); part.writeBytes(v3.copyOf(v3.size / 2)); bak.writeBytes(v2)
+            assertEquals(listOf("a", "b"), done(loaded())) // temp half written again: the older good copy, nothing worse
+        }
+    }
+
+    @Test fun `when the promotion fails the temp file is not written over and the other name is used`() {
+        val (v1, v2) = versions("a", "b")
+        bak.writeBytes(v1); part.writeBytes(v2)
+        file.mkdir(); File(file, "x").writeText("x") // a file name nothing can be moved onto
+        val q = loaded()
+        assertTrue(q.problems.toString(), q.problems.any { it.startsWith("progress: ") && it != "progress: restored the previous copy" })
+        assertEquals(listOf("a", "b"), done(q))
+        q.mark(run, "button:c", Outcome.DONE, emptyMap())
+        assertEquals(v2.toList(), part.readBytes().toList())
+        assertTrue(tmp2.exists())
+        // the obstacle goes away: both temp files are right, the later one wins, a tie goes to tmp2
+        File(file, "x").delete(); file.delete()
+        part.setLastModified(5_000_000_000L); tmp2.setLastModified(1_000_000_000L)
+        assertEquals(listOf("a", "b"), done(loaded()))
+        assertNull(loaded().outcome(run, "button:c"))
+    }
+
+    @Test fun `of two right temp files the later wins and a tie goes to tmp2, and a good save removes the leftover`() {
+        val (_, v2) = versions("a", "b")
+        val v3 = versions("a", "b", "c")[2]
+        for ((t1, t2, want) in listOf(Triple(9_000L, 1_000L, "b"), Triple(1_000L, 9_000L, "c"), Triple(5_000L, 5_000L, "c"))) {
+            file.delete(); bak.delete(); part.delete(); tmp2.delete()
+            part.writeBytes(v2); tmp2.writeBytes(v3)
+            part.setLastModified(t1); tmp2.setLastModified(t2)
+            val q = loaded()
+            assertEquals(Outcome.DONE, q.outcome(run, "button:$want"))
+            assertEquals(want == "c", q.outcome(run, "button:c") != null)
+        }
+        // promoted, then a save: nothing is left over
+        q2(v2).mark(run, "button:z", Outcome.DONE, emptyMap())
+        assertFalse(part.exists()); assertFalse(tmp2.exists())
+    }
+
+    private fun q2(v: ByteArray): Progress { file.delete(); bak.delete(); tmp2.delete(); part.writeBytes(v); return loaded() }
+
+    @Test fun `a failing move to bak is reported and does not stop the save`() {
+        val p = Progress(file)
+        p.mark(run, "button:a", Outcome.DONE, emptyMap())
+        bak.delete(); bak.mkdir(); File(bak, "x").writeText("x")
+        p.mark(run, "button:b", Outcome.DONE, emptyMap())
+        assertEquals(listOf("a", "b"), done(loaded()))
+        assertEquals(1, p.problems.size); assertTrue(p.problems[0].startsWith("progress: "))
+    }
+
+    @Test fun `construction never throws even when looking at the file does`() {
+        val hostile = object : File(file.path) { override fun exists(): Boolean = throw IllegalStateException("boom") }
+        val p = Progress(hostile)
+        assertTrue(p.problems.toString(), p.problems.contains("progress: IllegalStateException"))
+        p.mark(run, "button:a", Outcome.DONE, emptyMap())
+        assertEquals(Outcome.DONE, p.outcome(run, "button:a"))
     }
 
     // ---- never throws ----

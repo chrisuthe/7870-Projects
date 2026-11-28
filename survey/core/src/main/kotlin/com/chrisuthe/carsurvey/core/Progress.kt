@@ -39,7 +39,11 @@ class Progress(private val file: File) {
 
     private val lock = Any()
     private val bak = File(file.path + ".bak")
-    private val part = File(file.path + ".tmp")
+    private val tmp1 = File(file.path + ".tmp")
+    private val tmp2 = File(file.path + ".tmp2")
+
+    /** Where the next save writes; moves off a temp file that may be the only good copy. */
+    private var part = tmp1
 
     private val entries = LinkedHashMap<Pair<String, String>, Entry>()
     private val seen = LinkedHashMap<String, LinkedHashSet<Int>>()
@@ -51,7 +55,9 @@ class Progress(private val file: File) {
     private var added: List<String> = emptyList()
 
     init {
-        synchronized(lock) { load() }
+        synchronized(lock) {
+            try { load() } catch (t: Throwable) { problemSet.add("progress: ${t.javaClass.simpleName}") }
+        }
     }
 
     val problems: List<String> get() = synchronized(lock) { problemSet.toList() }
@@ -116,14 +122,23 @@ class Progress(private val file: File) {
             val bytes = "$MAGIC $VERSION ${crc.toString(16)}\n".toByteArray(Charsets.UTF_8) + body
             FileOutputStream(part).use { it.write(bytes); it.fd.sync() }
             // Only a right file may replace the .bak; a wrong one must not destroy the last good copy.
-            if (readChecked(file) != null) Files.move(file.toPath(), bak.toPath(), REPLACE_EXISTING)
             try {
-                Files.move(part.toPath(), file.toPath(), ATOMIC_MOVE)
-            } catch (e: AtomicMoveNotSupportedException) {
-                Files.move(part.toPath(), file.toPath(), REPLACE_EXISTING)
+                if (readChecked(file) != null) Files.move(file.toPath(), bak.toPath(), REPLACE_EXISTING)
+            } catch (t: Throwable) {
+                problemSet.add("progress: ${t.javaClass.simpleName}")
             }
+            moveIn(part)
+            (if (part == tmp1) tmp2 else tmp1).delete() // a leftover that was the only good copy until now
         } catch (t: Throwable) {
             problemSet.add("progress: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun moveIn(from: File) {
+        try {
+            Files.move(from.toPath(), file.toPath(), ATOMIC_MOVE)
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(from.toPath(), file.toPath(), REPLACE_EXISTING)
         }
     }
 
@@ -148,10 +163,17 @@ class Progress(private val file: File) {
         val current = readChecked(file)
         if (current != null) return absorb(current)
         // A complete, synced temp file is the newest state when the current file is missing or wrong.
-        val newest = readChecked(part)
+        val temps = listOf(tmp1, tmp2).mapNotNull { f -> readChecked(f)?.let { f to it } }
+        val newest = temps.maxWithOrNull(compareBy({ it.first.lastModified() }, { it.first == tmp2 }))
         if (newest != null) {
             if (file.exists()) problemSet.add(RESTORED)
-            return absorb(newest)
+            absorb(newest.second)
+            // Put it in place at once so the next save never truncates the only good copy.
+            try { moveIn(newest.first) } catch (t: Throwable) {
+                problemSet.add("progress: ${t.javaClass.simpleName}")
+                part = if (newest.first == tmp1) tmp2 else tmp1
+            }
+            return
         }
         val previous = readChecked(bak)
         if (previous != null) {
