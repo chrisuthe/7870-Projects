@@ -180,9 +180,11 @@ CTS_H and XP. A car with no profile gets every capture, with no touch tests.
 
 Each registration has its own try/catch; a failure is recorded and the rest go
 on. Never bound: 2 BT, 3 DVD, 5 IPOD, 9 DVR, 10 STEER, 14 CanUp, and everything
-else. When code 1000 changes, the change is recorded and module-7 codes below 1000
-are registered again with the same callback, to get the new handler's snapshot.
-1019 and 1052 are registered once per connection. Registration is paced at 100
+else. Whenever code 1000 reports an id different from the last one, **including the first
+report of a connection**, every module-7 code except 1000, 1019 and 1052 is registered
+again with the same callback, to get a fresh snapshot: values that came before the id
+are forgotten, and a forgotten value cannot veto a press. 1019 and 1052 are registered
+once per connection. Registration is paced at 100
 codes per 100 ms.
 
 A value counts as **live** only once it has changed, or arrived non-zero, since the
