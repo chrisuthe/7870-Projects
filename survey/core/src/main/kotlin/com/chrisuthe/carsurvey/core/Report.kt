@@ -39,13 +39,15 @@ object Report {
         }
         fun hasOutcome(s: SectionId) = try { progress.recorded(s).isNotEmpty() } catch (t: Throwable) { true }
 
-        val sections = runCatching { survey.sections() }
-        val listed = sections.getOrDefault(emptyList())
+        // the survey's sections, then any that Progress holds and the survey does not list
+        val known = runCatching { survey.sections() }
+        val extra = runCatching { progress.recordedSections() }
+        val listed = (known.getOrDefault(emptyList()) + extra.getOrDefault(emptyList())).distinct()
 
-        part("Car Survey report") { intro(progress, survey, sections.getOrThrow().filter { it.isRun() && hasOutcome(it) }) }
+        part("Car Survey report") { intro(progress, survey, device) }
         part("Unit") { unit(device) }
-        part("CAN settings") { canSettings(progress, survey, device, sections.getOrThrow(), ::hasOutcome) }
-        if (sections.isFailure) part("Runs") { sections.getOrThrow() }
+        part("CAN settings") { canSettings(progress, survey, device, listed, ::hasOutcome) }
+        (known.exceptionOrNull() ?: extra.exceptionOrNull())?.let { e -> part("Runs") { throw e } }
         for (s in listed.filter { it.isRun() && hasOutcome(it) }) {
             part(runCatching { survey.title(s) }.getOrDefault(s.value)) { run(progress, survey, s) }
         }
@@ -75,25 +77,47 @@ object Report {
         return "$id (base ${id and 0xFFFF}, type ${id ushr 16})$name"
     }
 
-    private fun Doc.intro(progress: Progress, survey: Survey, runsWithOutcomes: List<SectionId>) {
-        val others = runsWithOutcomes.filter { it != SectionId.CURRENT }
-        if (others.none { progress.restored(it) == Restored.VERIFIED }) {
-            line(
-                if (others.any { progress.restored(it) == Restored.SAID_SO }) {
-                    "WARNING: the tester says the original CAN setting was put back, the app could not check."
-                } else {
-                    "WARNING: the original CAN setting may not have been put back."
-                },
-            )
-            line("Original id: " + (progress.originalId?.let { idText(it) } ?: "not seen"))
-            line("")
-        }
+    private fun Doc.intro(progress: Progress, survey: Survey, device: DeviceFacts) {
+        try { warning(progress, survey, device) } catch (t: Throwable) { line(failed(t)) }
         line(
             "This report was written by the Car Survey app on the tester's unit. It lists the unit, the CAN " +
                 "settings the box reported, which physical buttons changed which signals, what the touch " +
                 "buttons did to the car, and what the tester answered, so that it can be compared with ours.",
             hang = 0,
         )
+    }
+
+    /**
+     * Whether the original CAN setting is back now. The id now is the last the box reported; when it is not
+     * known the runs say, by what the tester restored. Needs nothing from the survey's own section list.
+     */
+    private fun Doc.warning(progress: Progress, survey: Survey, device: DeviceFacts) {
+        val orig = progress.originalId
+        val now = device.ids.lastOrNull()
+        val runs = (runCatching { survey.sections() }.getOrDefault(emptyList()) + SectionId.CURRENT + progress.recordedSections())
+            .distinct().filter { it.isRun() }
+        val mayNot = "WARNING: the original CAN setting may not have been put back."
+        val head: String
+        if (orig == null) {
+            if (runs.none { progress.idsSeen(it).isNotEmpty() }) return
+            head = mayNot
+        } else if (now != null) {
+            if (now == orig) return
+            head = "WARNING: the CAN setting is not the original one."
+        } else {
+            val relevant = runs.filter {
+                (it != SectionId.CURRENT && progress.recorded(it).isNotEmpty()) || progress.idsSeen(it).any { id -> id != orig }
+            }
+            val states = relevant.map { progress.restored(it) }
+            if (states.all { it == Restored.VERIFIED }) return // also when there is nothing to warn about
+            head = if (states.all { it != null }) {
+                "WARNING: the tester says the original CAN setting was put back, the app could not check."
+            } else mayNot
+        }
+        line(head)
+        line("Original id: " + (orig?.let { idText(it) } ?: "not seen"))
+        if (orig != null && now != null) line("Current id: " + idText(now))
+        line("")
     }
 
     private fun Doc.unit(device: DeviceFacts) {
@@ -159,9 +183,9 @@ object Report {
                 val a = progress.answers(s, b.id)
                 val outcome = progress.outcome(s, b.id)!!
                 val cell = if (outcome != Outcome.DONE) outcomeText(outcome) else
-                    "codes changed: ${a[AnswerKeys.CHANGED] ?: "-"}  display followed: ${a[AnswerKeys.FOLLOWED] ?: "-"}" +
-                        (a[AnswerKeys.NOTE]?.let { "  note: $it" } ?: "")
+                    "codes changed: ${a[AnswerKeys.CHANGED] ?: "-"}  display followed: ${a[AnswerKeys.FOLLOWED] ?: "-"}"
                 line(b.label.padEnd(width) + "  " + cell, 2)
+                rest(a, if (outcome == Outcome.DONE) setOf(AnswerKeys.CHANGED, AnswerKeys.FOLLOWED) else emptySet())
             }
         }
         val others = rest.filter { has(it.id) }.map { it.id to it.label } +
@@ -181,6 +205,16 @@ object Report {
         line("${label}: ${outcomeText(progress.outcome(s, id)!!)}", 2)
         for ((k, v) in progress.answers(s, id).entries.sortedBy { it.key }) line("${k}: ${v}", 4)
     }
+
+    /** The answers a row or line did not show, as "key: value" lines in key order. */
+    private fun Doc.rest(answers: Map<String, String>, shown: Set<String>) {
+        for ((k, v) in answers.entries.sortedBy { it.key }) if (k !in shown) line("$k: $v", 4)
+    }
+
+    private val TOUCH_KEYS = setOf(
+        AnswerKeys.SENT, AnswerKeys.MOVED, AnswerKeys.ANSWER, AnswerKeys.BEFORE, AnswerKeys.AFTER,
+        AnswerKeys.STOP, AnswerKeys.UNDO, AnswerKeys.UNDO_MOVED,
+    )
 
     private fun Doc.touchLine(progress: Progress, s: SectionId, step: Step.Touch) {
         val a = progress.answers(s, step.id)
@@ -211,8 +245,8 @@ object Report {
                 }
             } else "no undo"
         }
-        a[AnswerKeys.NOTE]?.let { parts += "note: $it" }
         line("$verdict: " + parts.joinToString(" | "), 2)
+        rest(a, if (sent) TOUCH_KEYS else setOf(AnswerKeys.SENT))
     }
 
     private fun outcomeText(o: Outcome) = when (o) {
@@ -221,15 +255,24 @@ object Report {
         Outcome.NOT_FITTED -> "not fitted"
     }
 
-    /** Text from the tester or the unit as text only: control and format characters other than newline become "?". */
+    /**
+     * Text from the tester or the unit as text only: control characters other than newline, the line and
+     * paragraph separators, the bidi controls and unpaired surrogates become "?". Other characters stay.
+     */
     private fun clean(s: String): String {
         val sb = StringBuilder(s.length)
-        for (c in s) {
-            val bad = c != '\n' && (
-                c.isISOControl() || c.category == CharCategory.FORMAT ||
-                    c.category == CharCategory.LINE_SEPARATOR || c.category == CharCategory.PARAGRAPH_SEPARATOR
-                )
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            if (c.isHighSurrogate() && i + 1 < s.length && s[i + 1].isLowSurrogate()) {
+                sb.append(c).append(s[i + 1]); i += 2; continue
+            }
+            val bad = c.isSurrogate() ||
+                (c != '\n' && c.category == CharCategory.CONTROL) ||
+                c.category == CharCategory.LINE_SEPARATOR || c.category == CharCategory.PARAGRAPH_SEPARATOR ||
+                c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069'
             sb.append(if (bad) '?' else c)
+            i++
         }
         return sb.toString()
     }

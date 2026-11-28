@@ -76,6 +76,10 @@ class Progress(private val file: File) {
     fun recorded(section: SectionId): List<String> =
         synchronized(lock) { entries.keys.filter { it.first == section.value }.map { it.second } }
 
+    /** Every section that has a step with an outcome, in the order they were first marked. */
+    fun recordedSections(): List<SectionId> =
+        synchronized(lock) { entries.keys.map { it.first }.distinct().map { SectionId(it) } }
+
     /** The first of [steps] that has no outcome yet, or null when all have one. */
     fun next(section: SectionId, steps: List<Step>): Step? =
         synchronized(lock) { steps.firstOrNull { entries[section.value to it.id] == null } }

@@ -158,51 +158,86 @@ class ReportTest {
     // ---- first section and the warning ----
 
     private fun withOutcome(p: Progress, s: SectionId) = p.mark(s, "units", Outcome.DONE, emptyMap())
+    private val orig = "Original id: 1507707 (base 379, type 23) [Cadillac CTS (BNR)]"
+    private val mayNot = "WARNING: the original CAN setting may not have been put back."
+    private val saidSo = "WARNING: the tester says the original CAN setting was put back, the app could not check."
 
-    @Test fun `original setting not restored is stated first`() {
-        val p = progress(); p.originalId = 1507707
-        withOutcome(p, cur)
-        val lines = report(p).lines()
+    private fun origProgress() = progress().also { it.originalId = 1507707 }
+    private fun warning(p: Progress, ids: List<Int> = emptyList()) = report(p, d = device(ids = ids)).lines().let { lines ->
         assertEquals("== Car Survey report ==", lines[0])
-        assertTrue(lines[1], lines[1].startsWith("WARNING: "))
-        assertTrue(lines[1], "the original CAN setting may not have been put back" in lines[1])
-        assertEquals("Original id: 1507707 (base 379, type 23) [Cadillac CTS (BNR)]", lines[2])
+        if (lines[1].startsWith("WARNING: ")) lines[1] else null
+    }
+
+    @Test fun `a, the original setting is back now, no warning even with runs not restored`() {
+        val p = origProgress(); withOutcome(p, l); p.seenId(cur, 1573243)
+        assertNull(warning(p, listOf(1573243, 1507707)))
+        assertFalse(report(p, d = device(ids = listOf(1573243, 1507707))).contains("WARNING"))
+    }
+
+    @Test fun `b, a different setting now is stated first with both ids`() {
+        val p = origProgress(); withOutcome(p, l); p.setRestored(l, Restored.VERIFIED)
+        val lines = report(p, d = device(ids = listOf(1507707, 1573243))).lines()
+        assertEquals("WARNING: the CAN setting is not the original one.", lines[1])
+        assertEquals(orig, lines[2])
+        assertEquals("Current id: 1573243 (base 379, type 24) [Cadillac CTS (BNR)]", lines[3])
         // the paragraph that says what this is comes after it
-        assertTrue(lines.drop(3).any { it.isNotBlank() && !it.startsWith("== ") })
+        assertTrue(lines.drop(4).any { it.isNotBlank() && !it.startsWith("== ") })
     }
 
-    @Test fun `a tester's word that it was put back is shown as such`() {
-        val p = progress(); p.originalId = 1507707
-        withOutcome(p, l); p.setRestored(l, Restored.SAID_SO)
-        val lines = report(p).lines()
-        assertTrue(lines[1], lines[1].startsWith("WARNING: the tester says the original CAN setting was put back, the app could not check"))
-        assertTrue(lines[2], "1507707" in lines[2])
+    @Test fun `c, setting now unknown and nothing to warn about`() {
+        assertNull(warning(origProgress()))
+        val p = origProgress(); p.seenId(cur, 1507707); withOutcome(p, cur) // only the current run, original id only
+        assertNull(warning(p))
     }
 
-    @Test fun `a verified restore in a run with outcomes removes the warning`() {
-        val p = progress(); p.originalId = 1507707
+    @Test fun `c, all runs verified gives no warning`() {
+        val p = origProgress()
         withOutcome(p, l); p.setRestored(l, Restored.VERIFIED)
-        assertFalse(report(p).contains("WARNING"))
-        // verified in one run beats said-so in another
-        val q = progress(); q.originalId = 1507707
-        withOutcome(q, l); q.setRestored(l, Restored.SAID_SO)
-        withOutcome(q, SectionId.added(1)); q.setRestored(SectionId.added(1), Restored.VERIFIED)
-        assertFalse(report(q, survey(listOf("Mine"))).contains("WARNING"))
+        withOutcome(p, SectionId.added(1)); p.setRestored(SectionId.added(1), Restored.VERIFIED)
+        assertNull(warning(p))
     }
 
-    @Test fun `a restore only counts in a run other than the current one that has outcomes`() {
-        val a = progress(); a.originalId = 1507707
-        withOutcome(a, cur); a.setRestored(cur, Restored.VERIFIED)
-        assertTrue(report(a).lines()[1].startsWith("WARNING: "))
-        val b = progress(); b.originalId = 1507707
-        withOutcome(b, cur); b.setRestored(l, Restored.VERIFIED) // the run has no outcome
-        assertTrue(report(b).lines()[1].startsWith("WARNING: "))
+    @Test fun `c, verified and said so is the testers word`() {
+        val p = origProgress()
+        withOutcome(p, l); p.setRestored(l, Restored.VERIFIED)
+        withOutcome(p, SectionId.added(1)); p.setRestored(SectionId.added(1), Restored.SAID_SO)
+        assertEquals(saidSo, warning(p))
+        assertEquals(orig, report(p, d = device(ids = emptyList())).lines()[2])
     }
 
-    @Test fun `the warning is given even when the original id was never seen`() {
-        val text = report(progress())
-        assertTrue(text.lines()[1].startsWith("WARNING: "))
-        assertEquals("Original id: not seen", text.lines()[2])
+    @Test fun `c, verified with a run that has nothing recorded may not have been put back`() {
+        val p = origProgress()
+        withOutcome(p, l); p.setRestored(l, Restored.VERIFIED)
+        withOutcome(p, SectionId.added(1))
+        assertEquals(mayNot, warning(p))
+        assertEquals(orig, report(p, d = device(ids = emptyList())).lines()[2])
+        val q = origProgress(); withOutcome(q, l) // nothing at all recorded for the run
+        assertEquals(mayNot, warning(q))
+    }
+
+    @Test fun `c, a foreign id seen counts even without an outcome, and the current run counts only if recorded`() {
+        val p = origProgress(); p.seenId(cur, 1573243)
+        assertEquals(mayNot, warning(p))
+        p.setRestored(cur, Restored.VERIFIED)
+        assertNull(warning(p))
+        p.setRestored(cur, Restored.SAID_SO)
+        assertEquals(saidSo, warning(p))
+        val q = origProgress(); q.seenId(cur, 1573243)
+        withOutcome(q, l); q.setRestored(l, Restored.VERIFIED)
+        assertEquals(mayNot, warning(q)) // the current run is not restored, whatever the other one says
+    }
+
+    @Test fun `d, original unknown warns only when an id was seen`() {
+        assertNull(warning(progress()))
+        val p = progress(); p.seenId(cur, 1507707)
+        assertEquals(mayNot, warning(p))
+        assertEquals("Original id: not seen", report(p, d = device(ids = emptyList())).lines()[2])
+    }
+
+    @Test fun `the warning does not need the survey's section list`() {
+        // sections recorded in progress alone are enough to judge it
+        val p = origProgress(); p.mark(SectionId("run:weird"), "units", Outcome.DONE, emptyMap())
+        assertEquals(mayNot, warning(p))
     }
 
     // ---- sections ----
@@ -341,17 +376,90 @@ class ReportTest {
         }
     }
 
+    // ---- sections Progress holds that the survey does not list ----
+
+    @Test fun `runs and sections the survey does not know are printed after the known ones titled by their id`() {
+        val p = progress()
+        val weird = SectionId("run:weird"); val other = SectionId("mystery")
+        withOutcome(p, cur)
+        p.mark(weird, "units", Outcome.DONE, mapOf("k" to "v")); p.seenId(weird, 1573243)
+        p.mark(SectionId.NOTES, "n1", Outcome.DONE, emptyMap())
+        p.mark(other, "x", Outcome.SKIPPED, emptyMap())
+        val text = report(p)
+        assertEquals(
+            listOf("Car Survey report", "Unit", "CAN settings", "Current setting", "run:weird", "Notes", "mystery",
+                "Problems", "Left out for privacy"),
+            headings(text),
+        )
+        assertEquals(listOf("Steps:", "  units: done", "    k: v"), section(text, "run:weird"))
+        assertEquals(listOf("  x: skipped"), section(text, "mystery"))
+        val can = section(text, "CAN settings")
+        val at = can.indexOf("run:weird:")
+        assertEquals(listOf("  ids seen:", "    1573243 (base 379, type 24) [Cadillac CTS (BNR)]"), can.subList(at + 1, at + 3))
+        assertFalse(can.dropWhile { !it.startsWith("Not done: ") }.joinToString(" ").let { "run:weird" in it || "mystery" in it })
+    }
+
+    // ---- answer keys the report does not know ----
+
+    @Test fun `other answer keys are printed under a button row in key order`() {
+        val p = progress()
+        p.mark(cur, "button:ac", Outcome.DONE, mapOf(
+            AnswerKeys.CHANGED to "11:0>1", AnswerKeys.FOLLOWED to "YES", "zeta" to "2", AnswerKeys.NOTE to "light", "alpha" to "1",
+        ))
+        p.mark(cur, "button:sync", Outcome.SKIPPED, mapOf("why" to "no sync button", AnswerKeys.CHANGED to "7"))
+        p.mark(cur, "button:recirc", Outcome.NOT_FITTED, mapOf("b" to "1"))
+        val run = section(report(p), "Current setting").map { it.trimEnd() }
+        val ac = run.indexOfFirst { "A/C button" in it }
+        assertTrue(run[ac], "codes changed: 11:0>1" in run[ac] && "display followed: YES" in run[ac])
+        assertEquals(listOf("    alpha: 1", "    note: light", "    zeta: 2"), run.subList(ac + 1, ac + 4))
+        assertFalse(run.any { it.trim() == "changed: 11:0>1" || it.trim() == "followed: YES" })
+        val sync = run.indexOfFirst { "Sync button" in it }
+        assertEquals(listOf("    changed: 7", "    why: no sync button"), run.subList(sync + 1, sync + 3))
+        assertEquals("    b: 1", run[run.indexOfFirst { "Recirculation button" in it } + 1])
+    }
+
+    @Test fun `other answer keys are printed under a touch line, also when it was not sent`() {
+        val p = withSeenCts(progress())
+        touch(p, "temp_up", true, true, "YES", extra = mapOf("note" to "slow", "aaa" to "1"))
+        p.mark(cur, "touch:fan_up", Outcome.SKIPPED, mapOf("why" to "tester said no", AnswerKeys.ANSWER to "NO"))
+        val run = section(report(p), "Current setting").map { it.trimEnd() }
+        val t = run.indexOfFirst { it.trim().startsWith("WORKED: Temperature up") }
+        assertTrue(run.toString(), "    aaa: 1" in run && "    note: slow" in run)
+        assertTrue(run.toString(), run.indexOf("    aaa: 1") < run.indexOf("    note: slow"))
+        assertTrue(run.toString(), run.indexOf("    aaa: 1") > t)
+        val f = run.indexOfFirst { it.trim().startsWith("NOT SENT: Fan up") }
+        assertEquals(listOf("    answer: NO", "    why: tester said no"), run.subList(f + 1, f + 3))
+    }
+
+    // ---- what counts as a control character ----
+
+    @Test fun `only control characters, separators, bidi controls and lone surrogates are replaced`() {
+        val p = progress()
+        val keep = "👨\u200D👩 a\u200Bb é中\uFE0F"
+        p.mark(SectionId.NOTES, "n1", Outcome.DONE, mapOf(
+            "keep" to keep,
+            "sep" to "a\u2028b\u2029c\u0085d",
+            "bidi" to "\u202Aa\u202Bb\u202Cc\u202Dd\u202Ee\u2066f\u2067g\u2068h\u2069i",
+            "lone" to "x\uD83Dy\uDE00z\uD83D",
+        ))
+        val s = section(report(p), "Notes").map { it.trim() }
+        assertTrue(s.toString(), "keep: $keep" in s)
+        assertTrue(s.toString(), "sep: a?b?c?d" in s)
+        assertTrue(s.toString(), "bidi: ?a?b?c?d?e?f?g?h?i" in s)
+        assertTrue(s.toString(), "lone: x?y?z?" in s)
+    }
+
     // ---- what the tester typed ----
 
     @Test fun `typed text is shown as text only`() {
         val p = progress()
-        p.mark(SectionId.NOTES, "n1", Outcome.DONE, mapOf("note" to "x\u0007y\tz\rq‮w\u0000\u007f"))
+        p.mark(SectionId.NOTES, "n1", Outcome.DONE, mapOf("note" to "x\u0007y\tz\rq\u202Ew\u0000\u007f"))
         p.addedRuns = listOf("Evil\u001b[31m name\r\n== Problems ==")
         p.mark(SectionId.added(1), "units", Outcome.DONE, emptyMap())
         val text = report(p, Survey(null, p.addedRuns), problems = listOf("a\tb\u0001"))
         assertTrue(text, "note: x?y?z?q?w??" in text)
         assertTrue(text, "a?b?" in text)
-        for (c in text) assertTrue("control char ${c.code}", c == '\n' || !(c.isISOControl() || c == '‮'))
+        for (c in text) assertTrue("control char ${c.code}", c == '\n' || !(c.isISOControl() || c == '\u202E'))
         assertFalse(text.contains('\t')); assertFalse(text.contains('\r'))
         // the added name cannot fake a heading of its own
         assertEquals(1, text.lines().count { it == "== Problems ==" })
@@ -435,9 +543,9 @@ class ReportTest {
         p.seenId(cur, 1507707); p.seenId(l, 1507707); p.seenId(l, 1573243)
         p.rawIncluded = setOf(cur)
         p.mark(cur, "snapshot", Outcome.DONE, emptyMap())
-        p.mark(cur, "button:ac", Outcome.DONE, mapOf(AnswerKeys.CHANGED to "11", AnswerKeys.FOLLOWED to "YES"))
-        p.mark(cur, "button:recirc", Outcome.DONE, mapOf(AnswerKeys.CHANGED to "12", AnswerKeys.FOLLOWED to "NO"))
-        p.mark(cur, "button:fan_up", Outcome.DONE, mapOf(AnswerKeys.CHANGED to "21", AnswerKeys.FOLLOWED to "YES"))
+        p.mark(cur, "button:ac", Outcome.DONE, mapOf(AnswerKeys.CHANGED to "11:0>1", AnswerKeys.FOLLOWED to "YES", AnswerKeys.NOTE to "light came on late"))
+        p.mark(cur, "button:recirc", Outcome.DONE, mapOf(AnswerKeys.CHANGED to "12:0>1", AnswerKeys.FOLLOWED to "NO"))
+        p.mark(cur, "button:fan_up", Outcome.DONE, mapOf(AnswerKeys.CHANGED to "21:3>4 27:200>205", AnswerKeys.FOLLOWED to "YES"))
         p.mark(cur, "button:seat_heat_left", Outcome.NOT_FITTED, emptyMap())
         p.mark(cur, "button:sync", Outcome.SKIPPED, emptyMap())
         p.mark(cur, "units", Outcome.DONE, mapOf(AnswerKeys.NOTE to "shows F on the screen\nand C on the dash"))
@@ -459,9 +567,6 @@ class ReportTest {
 
     private companion object {
         val EXAMPLE = """== Car Survey report ==
-WARNING: the original CAN setting may not have been put back.
-Original id: 1507707 (base 379, type 23) [Cadillac CTS (BNR)]
-
 This report was written by the Car Survey app on the tester's unit. It lists the unit, the CAN
 settings the box reported, which physical buttons changed which signals, what the touch buttons did
 to the car, and what the tester answered, so that it can be compared with ours.
@@ -493,9 +598,11 @@ Not done: CTS_L (BNR), CTS_H (BNR), XP, Audio, Radio, Drive, Apps and restarts
 
 == Current setting ==
 Physical buttons:
-  A/C button                                      codes changed: 11  display followed: YES
-  Recirculation button                            codes changed: 12  display followed: NO
-  Fan up button                                   codes changed: 21  display followed: YES
+  A/C button                                      codes changed: 11:0>1  display followed: YES
+    note: light came on late
+  Recirculation button                            codes changed: 12:0>1  display followed: NO
+  Fan up button                                   codes changed: 21:3>4 27:200>205  display
+    followed: YES
   Sync button                                     skipped
   Seat heat, left seat (left as the driver sits)  not fitted
 Steps:
