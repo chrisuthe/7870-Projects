@@ -7,12 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 import java.io.IOException
+import java.io.SyncFailedException
 
 class PressJournalTest {
-    @get:Rule val tmp = TemporaryFolder()
+    private val tmp = TemporaryFolder()
+
+    /** Each test runs on a thread of its own, so that a deadlock fails it instead of hanging the build. */
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(tmp).around(Timeout.seconds(30))
     private lateinit var file: File
     private lateinit var journal: PressJournal
     private val press = OpenPress(n = 3, id = 1507707, bootCount = 41, wallMs = 1_790_000_000_123)
@@ -102,6 +108,12 @@ class PressJournalTest {
     @Test fun `an IO error reads as torn and does not throw`() {
         assertTrue(file.mkdir())
         assertTorn("a directory")
+    }
+
+    @Test fun `open and close sync, which the null device cannot`() {
+        val device = PressJournal(File(if (File.separatorChar == '\\') "NUL" else "/dev/null"))
+        assertThrows(SyncFailedException::class.java) { device.open(press) }
+        assertThrows(SyncFailedException::class.java) { device.close() }
     }
 
     @Test fun `open and close report failure`() {

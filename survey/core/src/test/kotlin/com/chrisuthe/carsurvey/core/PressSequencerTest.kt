@@ -10,7 +10,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
@@ -21,7 +23,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 class PressSequencerTest {
-    @get:Rule val tmp = TemporaryFolder()
+    private val tmp = TemporaryFolder()
+
+    /** Each test runs on a thread of its own, so that a deadlock fails it instead of hanging the build. */
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(tmp).around(Timeout.seconds(30))
 
     private val cts = Profiles.ALL.single()
     private val tempUp = cts.touches.single { it.key == "temp_up" }
@@ -283,7 +288,7 @@ class PressSequencerTest {
             r.sink.onPress = b
             val barrier = CyclicBarrier(2)
             val yes = AtomicInteger()
-            val threads = List(2) { thread { barrier.await(); if (r.submit(allowed())) yes.incrementAndGet() } }
+            val threads = List(2) { thread(isDaemon = true) { barrier.await(); if (r.submit(allowed())) yes.incrementAndGet() } }
             threads.forEach { it.join() }
             b.open()
             r.awaitClosed()
@@ -926,7 +931,7 @@ class PressSequencerTest {
         val r = Rig(id = OTHER)
         val b = Block()
         r.file.onWrite = b
-        val t = thread { r.seq.testerPowerCycled() }
+        val t = thread(isDaemon = true) { r.seq.testerPowerCycled() }
         b.awaitEntered()
         comesBack { r.seq.onId(L); r.seq.tick(1); assertFalse(r.submit()); assertTrue(r.seq.open) }
         b.open(); t.join()
@@ -1158,7 +1163,7 @@ class PressSequencerTest {
         val r = Rig(id = OTHER)
         val b = Block()
         r.file.onWrite = b
-        val t = thread { r.seq.testerPowerCycled() }
+        val t = thread(isDaemon = true) { r.seq.testerPowerCycled() }
         b.awaitEntered()
         assertCallbacksComeBack(r)
         b.open(); t.join()
@@ -1170,7 +1175,7 @@ class PressSequencerTest {
         val r = Rig(id = null)
         val b = Block()
         r.onLog = { if ("locked out" in it) b() }
-        val t = thread { r.seq.onConnected(OTHER) }
+        val t = thread(isDaemon = true) { r.seq.onConnected(OTHER) }
         b.awaitEntered()
         assertCallbacksComeBack(r)
         b.open(); t.join()
@@ -1181,7 +1186,7 @@ class PressSequencerTest {
     @Test fun `shutdown mid-press waits for the release`() {
         val r = Rig()
         val b = r.stuckPress()
-        val t = thread { r.seq.shutdown() }
+        val t = thread(isDaemon = true) { r.seq.shutdown() }
         eventually("waiting in shutdown") { t.state == Thread.State.TIMED_WAITING }
         assertEquals(listOf(press), r.sent())
         b.open()
@@ -1287,13 +1292,37 @@ class PressSequencerTest {
         assertEquals(none, r.sent()); assertEquals(3, r.journal()?.n)
     }
 
+    @Test fun `after shutdown a submit and a recovery are not even tried`() {
+        leftOpen()
+        val r = Rig(id = null)
+        r.seq.shutdown()
+        r.seq.onConnected(OTHER); r.seq.onId(OTHER)
+        assertFalse("locked out by a recovery", r.seq.lockedOut)
+        r.seq.onId(L)
+        val q = Rig(path = File(tmp.root, "q"))
+        q.seq.shutdown()
+        assertFalse(q.submit())
+        assertEquals(none, r.sent() + q.sent())
+        assertEquals(emptyList<String>(), r.logs + q.logs)
+    }
+
+    @Test fun `a power cycle after shutdown clears nothing`() {
+        for (signal in powerCycles) {
+            leftOpen()
+            val r = Rig(id = OTHER)
+            r.seq.shutdown()
+            signal(r.seq)
+            assertTrue(r.seq.lockedOut); assertTrue(r.seq.open); assertEquals(3, r.journal()?.n)
+        }
+    }
+
     private companion object {
         const val L = 1507707
         const val H = 1573243
         const val OTHER = 2687350
         const val BOOT = 41
         const val WALL = 1_790_000_000_123
-        const val WAIT_S = 20L
+        const val WAIT_S = 10L
 
         val QUICK_DOG = Timings(releaseAfterMs = 10, watchdogMs = 50, retryEveryMs = 5, retryForMs = 100, recoverWithinMs = 200)
 
