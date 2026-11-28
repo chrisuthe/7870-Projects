@@ -210,11 +210,11 @@ class PrivacyFilterTest {
             v().copy(floats = floatArrayOf(3f)), v().copy(floats = null), v().copy(strings = null), v().copy(note = null), v().copy(atMs = 6),
         )) assertNotEquals(v(), other)
 
-        fun r() = Record.RawFrame(0x40, 1, intArrayOf(1), true, 5)
+        fun r() = Record.RawFrame(1019, 0x40, 1, intArrayOf(1), true, 5)
         assertEquals(r(), r())
         assertEquals(r().hashCode(), r().hashCode())
         for (other in listOf(
-            r().copy(type = 1), r().copy(len = 2), r().copy(payload = intArrayOf(2)), r().copy(payload = null), r().copy(changed = false), r().copy(atMs = 6),
+            r().copy(code = 1052), r().copy(type = 1), r().copy(len = 2), r().copy(payload = intArrayOf(2)), r().copy(payload = null), r().copy(changed = false), r().copy(atMs = 6),
         )) assertNotEquals(r(), other)
     }
 
@@ -238,7 +238,7 @@ class PrivacyFilterTest {
     @Test fun `floats and strings beside raw frames are ignored`() {
         val f = decided(cts)
         val got = f.onEvent(7, 1019, box(0x40, plain), floatArrayOf(5f), arrayOf("Jane Doe"), 9)
-        assertEquals(listOf(Record.RawFrame(0x40, 10, plain, true, 9)), got)
+        assertEquals(listOf(Record.RawFrame(1019, 0x40, 10, plain, true, 9)), got)
     }
 
     @Test fun `a frame keeps the time it arrived, also when it was held`() {
@@ -252,41 +252,54 @@ class PrivacyFilterTest {
         for (id in listOf(cts, xp)) for (fullRaw in listOf(false, true)) {
             val f = decided(id, fullRaw)
             for (type in listOf(0x08, 0x64)) {
-                assertEquals(Record.RawFrame(type, 10, null, true, 0), f.frame(type, plain))
+                assertEquals(Record.RawFrame(1019, type, 10, null, true, 0), f.frame(type, plain))
             }
-            assertEquals(Record.RawFrame(0x65, 10, plain, true, 0), f.frame(0x65, plain))
+            assertEquals(Record.RawFrame(1019, 0x65, 10, plain, true, 0), f.frame(0x65, plain))
         }
     }
 
-    @Test fun `type 30 is kept whole on every id`() {
+    @Test fun `type 30 is kept whole on known bases only`() {
         val version = bytes("18DRG-20230901-V2")
-        for (id in listOf(null, unknown, cts, xp)) for (fullRaw in listOf(false, true)) {
+        for (id in listOf(cts, 1573243, xp)) for (fullRaw in listOf(false, true)) {
             val f = decided(id, fullRaw)
-            assertEquals(Record.RawFrame(0x30, version.size, version, true, 0), f.frame(0x30, version))
+            assertEquals(Record.RawFrame(1019, 0x30, version.size, version, true, 0), f.frame(0x30, version))
         }
+        for (id in listOf(null, unknown)) {
+            val f = decided(id)
+            assertEquals(Record.RawFrame(1019, 0x30, version.size, null, true, 0), f.frame(0x30, version))
+            assertEquals(Record.RawFrame(1019, 0x30, 10, null, true, 0), f.frame(0x30, plain))
+            val full = decided(id, fullRaw = true)
+            assertEquals(Record.RawFrame(1019, 0x30, version.size, null, true, 0), full.frame(0x30, version))
+            assertEquals(Record.RawFrame(1019, 0x30, 10, plain, true, 0), full.frame(0x30, plain))
+        }
+    }
+
+    @Test fun `a frame says which code it came on`() {
+        val f = decided(cts)
+        for (code in listOf(1019, 1052)) assertEquals(code, f.frame(0x40, plain, code).code)
     }
 
     @Test fun `unknown ids keep only type, length and changed`() {
         for (id in listOf(null, unknown)) {
             val f = decided(id)
-            assertEquals(Record.RawFrame(0x40, 10, null, true, 0), f.frame(0x40, plain))
-            assertEquals(Record.RawFrame(0x40, 10, null, false, 0), f.frame(0x40, plain))
+            assertEquals(Record.RawFrame(1019, 0x40, 10, null, true, 0), f.frame(0x40, plain))
+            assertEquals(Record.RawFrame(1019, 0x40, 10, null, false, 0), f.frame(0x40, plain))
         }
     }
 
     @Test fun `known bases write frames whole`() {
         for (id in listOf(cts, 1573243, xp)) {
             val f = decided(id)
-            assertEquals(Record.RawFrame(0x40, 10, plain, true, 0), f.frame(0x40, plain))
+            assertEquals(Record.RawFrame(1019, 0x40, 10, plain, true, 0), f.frame(0x40, plain))
         }
     }
 
     @Test fun `fullRaw writes frames whole except 08`() {
         for (id in listOf(null, unknown)) {
             val f = decided(id, fullRaw = true)
-            assertEquals(Record.RawFrame(0x40, 10, plain, true, 0), f.frame(0x40, plain))
-            assertEquals(Record.RawFrame(0x64, 10, plain, true, 0), f.frame(0x64, plain))
-            assertEquals(Record.RawFrame(0x08, 10, null, true, 0), f.frame(0x08, plain))
+            assertEquals(Record.RawFrame(1019, 0x40, 10, plain, true, 0), f.frame(0x40, plain))
+            assertEquals(Record.RawFrame(1019, 0x64, 10, plain, true, 0), f.frame(0x64, plain))
+            assertEquals(Record.RawFrame(1019, 0x08, 10, null, true, 0), f.frame(0x08, plain))
             f.fullRaw = false
             assertNull(f.frame(0x40, plain).payload)
         }
@@ -325,7 +338,8 @@ class PrivacyFilterTest {
                 val r = f.frame(0x40, bytes)
                 assertNull(r.payload)
                 assertEquals(bytes.size, r.len)
-                assertArrayEquals("type 30 is exempt", bytes, f.frame(0x30, bytes).payload)
+                val version = f.frame(0x30, bytes).payload
+                if (id == cts || id == xp) assertArrayEquals("type 30 is exempt", bytes, version) else assertNull(version)
             }
         }
     }
@@ -349,7 +363,7 @@ class PrivacyFilterTest {
         repeat(7) { assertTrue(f.raw(tl(0x40, plain)).isEmpty()) }
         assertEquals(8, f.raw(tl(0x40, plain)).size)
         val v = f.raw(intArrayOf(0x41, 2, -1, 16)).single()
-        assertEquals(Record.RawFrame(0x41, 2, intArrayOf(255, 16), true, 0), v)
+        assertEquals(Record.RawFrame(1019, 0x41, 2, intArrayOf(255, 16), true, 0), v)
     }
 
     // --- ids and connections -------------------------------------------------------------------
@@ -373,6 +387,51 @@ class PrivacyFilterTest {
         f.fullRaw = true
         f.onId(unknown)
         assertFalse(f.fullRaw)
+    }
+
+    @Test fun `changing fullRaw drops what an undecided parser holds`() {
+        for (code in listOf(1019, 1052)) for (before in listOf(false, true)) {
+            val f = PrivacyFilter().also { it.onId(unknown) }
+            f.fullRaw = before
+            repeat(2) { f.raw(box(0x40, plain), code) }
+            f.raw(box(0x40, plain).copyOfRange(0, 6), code) // and half a frame
+            f.fullRaw = !before
+            assertTrue(f.raw(box(0x41, plain), code).isEmpty())
+            assertTrue(f.raw(box(0x42, plain), code).isEmpty())
+            val got = f.raw(box(0x43, plain), code).map { it as Record.RawFrame }
+            assertEquals(listOf(0x41, 0x42, 0x43), got.map { it.type })
+            assertTrue(got.all { (it.payload != null) == !before })
+            assertEquals("the counts stay", 6L, f.rawSummary()!!.sources.getValue(code).chunks)
+        }
+    }
+
+    @Test fun `setting fullRaw to what it is changes nothing`() {
+        for (value in listOf(false, true)) {
+            val f = PrivacyFilter().also { it.onId(unknown) }
+            f.fullRaw = value
+            repeat(2) { f.raw(box(0x40, plain)) }
+            f.fullRaw = value
+            assertEquals(3, f.raw(box(0x40, plain)).size)
+        }
+    }
+
+    @Test fun `changing fullRaw leaves a decided parser alone`() {
+        val f = decided(unknown)
+        assertTrue(f.frame(0x40, plain).changed)
+        val b = box(0x40, plain)
+        f.raw(b.copyOfRange(0, 6))
+        f.fullRaw = true
+        assertEquals(listOf(Record.RawFrame(1019, 0x40, 10, plain, false, 0)), f.raw(b.copyOfRange(6, b.size)))
+        assertEquals(Shape.BOX_2E, f.rawSummary()!!.sources.getValue(1019).shape)
+    }
+
+    @Test fun `changing fullRaw resets only the undecided one of the two parsers`() {
+        val f = PrivacyFilter().also { it.onId(unknown) }
+        repeat(3) { f.raw(box(0x40, plain), 1019) }
+        repeat(2) { f.raw(box(0x40, plain), 1052) }
+        f.fullRaw = true
+        assertEquals(1, f.raw(box(0x40, plain), 1019).size)
+        assertTrue(f.raw(box(0x40, plain), 1052).isEmpty())
     }
 
     @Test fun `the same id again changes nothing`() {
@@ -499,7 +558,7 @@ class PrivacyFilterTest {
 
     @Test fun `the summary shows no order of arrival`() {
         val f = PrivacyFilter()
-        for (c in TEXT) f.raw(intArrayOf(c.code))
+        for (c in TEXT) f.raw(intArrayOf(c.code, 0, 0))
         val s = f.rawSummary()!!.sources.getValue(1019)
         assertEquals(s.firstBytes.keys.sorted(), s.firstBytes.keys.toList())
         val g = PrivacyFilter()
@@ -509,6 +568,19 @@ class PrivacyFilterTest {
         assertEquals(Shape.TYPE_LEN, t.shape)
         for (keys in listOf(t.leadingBytes.keys, t.sizes.keys, t.firstBytes.keys)) assertEquals(keys.sorted(), keys.toList())
         assertEquals(listOf(4, 5, 20, 100, 250), t.leadingBytes.keys.toList())
+    }
+
+    @Test fun `first bytes ignore chunks of fewer than 3 bytes`() {
+        val f = PrivacyFilter()
+        for (c in TEXT) f.raw(intArrayOf(c.code))
+        for (c in TEXT) f.raw(intArrayOf(c.code, 9))
+        val short = f.rawSummary()!!.sources.getValue(1019)
+        assertEquals(38L, short.chunks)
+        assertEquals(57L, short.bytes)
+        assertEquals(mapOf(1 to 19, 2 to 19), short.sizes)
+        assertEquals(emptyMap<Int, Int>(), short.firstBytes)
+        f.raw(intArrayOf(7, 9, 9))
+        assertEquals(mapOf(7 to 1), f.rawSummary()!!.sources.getValue(1019).firstBytes)
     }
 
     @Test fun `the summary carries no byte but the first of a chunk`() {
@@ -569,7 +641,7 @@ class PrivacyFilterTest {
 
     @Test fun `the leak check finds a leak in every form`() {
         fun leaks(r: Record) = runCatching { assertNoLeak("x", r) }.exceptionOrNull() is AssertionError
-        fun frame(p: IntArray) = Record.RawFrame(0x40, p.size, p, true, 0)
+        fun frame(p: IntArray) = Record.RawFrame(1019, 0x40, p.size, p, true, 0)
         val part = TEXT.substring(5, 13)
         assertTrue(leaks(frame(bytes(part))))
         assertTrue(leaks(frame(intArrayOf(1) + utf16le(part))))
@@ -606,20 +678,22 @@ class PrivacyFilterTest {
             for (code in listOf(1019, 1052)) {
                 for (payload in listOf(bytes(TEXT), utf16le(TEXT), utf16be(TEXT))) {
                     // whole chunks in both shapes, and the box shape one byte at a time
-                    val shapes = mapOf(
-                        "type-len" to List(9) { tl(0x40, payload) },
-                        "box" to List(4) { box(0x40, payload) },
-                        "box, byte by byte" to List(4) { box(0x40, payload) }.flatMap { c -> c.map { intArrayOf(it) } },
-                    )
-                    for ((shape, chunks) in shapes) {
-                        val what = "7/$code id=$id fullRaw=$fullRaw $shape"
-                        val f = filter()
-                        val got = chunks.flatMap { f.onEvent(7, code, it, null, null, 0) } + listOfNotNull(f.rawSummary()) + f.onConnected()
-                        val frames = got.filterIsInstance<Record.RawFrame>()
-                        assertEquals(what, if (shape == "type-len") 9 else 4, frames.size)
-                        assertTrue(what, frames.all { it.type == 0x40 && it.len == payload.size && it.payload == null })
-                        assertEquals(what, 2, got.filterIsInstance<Record.RawSummary>().size)
-                        got.forEach { assertNoLeak(what, it) }
+                    for (type in if (id == cts || id == xp) listOf(0x40) else listOf(0x40, 0x30)) {
+                        val shapes = mapOf(
+                            "type-len" to List(9) { tl(type, payload) },
+                            "box" to List(4) { box(type, payload) },
+                            "box, byte by byte" to List(4) { box(type, payload) }.flatMap { c -> c.map { intArrayOf(it) } },
+                        )
+                        for ((shape, chunks) in shapes) {
+                            val what = "7/$code id=$id fullRaw=$fullRaw type=$type $shape"
+                            val f = filter()
+                            val got = chunks.flatMap { f.onEvent(7, code, it, null, null, 0) } + listOfNotNull(f.rawSummary()) + f.onConnected()
+                            val frames = got.filterIsInstance<Record.RawFrame>()
+                            assertEquals(what, if (shape == "type-len") 9 else 4, frames.size)
+                            assertTrue(what, frames.all { it.code == code && it.type == type && it.len == payload.size && it.payload == null })
+                            assertEquals(what, 2, got.filterIsInstance<Record.RawSummary>().size)
+                            got.forEach { assertNoLeak(what, it) }
+                        }
                     }
                 }
             }

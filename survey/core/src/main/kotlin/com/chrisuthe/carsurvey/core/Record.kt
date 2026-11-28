@@ -26,8 +26,9 @@ sealed interface Record {
         }
     }
 
-    /** One frame. [payload] is null when it may not be written; [len] is its real length. */
+    /** One frame from [code]. [payload] is null when it may not be written; [len] is its real length. */
     data class RawFrame(
+        val code: Int,
         val type: Int,
         val len: Int,
         val payload: IntArray?,
@@ -35,11 +36,12 @@ sealed interface Record {
         val atMs: Long,
     ) : Record {
         override fun equals(other: Any?): Boolean =
-            other is RawFrame && type == other.type && len == other.len &&
+            other is RawFrame && code == other.code && type == other.type && len == other.len &&
                 payload.contentEquals(other.payload) && changed == other.changed && atMs == other.atMs
 
         override fun hashCode(): Int {
-            var h = 31 * type + len
+            var h = 31 * code + type
+            h = 31 * h + len
             h = 31 * h + payload.contentHashCode()
             h = 31 * h + changed.hashCode()
             return 31 * h + atMs.hashCode()
@@ -59,5 +61,6 @@ data class RawSource(
     val leadingBytes: Map<Int, Int>,
     /** Chunk size to count; every size past the first 64 distinct ones is counted under -1. */
     val sizes: Map<Int, Int>,
+    /** First byte to count, of chunks of 3 bytes or more. */
     val firstBytes: Map<Int, Int>,
 )

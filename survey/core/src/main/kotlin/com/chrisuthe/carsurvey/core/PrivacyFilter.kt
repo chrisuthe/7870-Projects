@@ -6,14 +6,24 @@ import java.util.TreeMap
 /**
  * Decides what of an event may be written. Only what comes out of here goes to disk, because the
  * files are sent to someone else. Single-threaded.
+ *
+ * The printable-run rule misses other encodings (most UTF-8 and GBK, BCD), runs under 8 and text split
+ * over several frames or events. That is why an unknown id's frames and long arrays are masked by default.
  */
 class PrivacyFilter {
-    /** The tester's tick: write an unknown handler's frames whole. Forgotten when the id changes. */
+    /**
+     * The tester's tick: write an unknown handler's frames whole. Forgotten when the id changes.
+     * Changing it drops the frames held so far, so it never decides about what came before it.
+     */
     var fullRaw: Boolean = false
+        set(value) {
+            if (value != field) sources.values.forEach { it.dropHeld() }
+            field = value
+        }
 
     /** Null until the car's id is known, which counts as an unknown handler. */
     private var id: Int? = null
-    private val sources: Map<Int, Source> = Registration.RAW_CODES.associateWith { Source() }
+    private val sources: Map<Int, Source> = Registration.RAW_CODES.associateWith { Source(it) }
 
     /** A new connection. Returns the summary of what is forgotten, if there was anything. */
     fun onConnected(): List<Record> {
@@ -92,14 +102,14 @@ class PrivacyFilter {
         return source.parser.onChunk(ints, nowMs).map { f ->
             val changed = source.last.put(f.type, f.payload)?.contentEquals(f.payload) != true
             val payload = if (mayWrite(f)) f.payload.copyOf() else null
-            Record.RawFrame(f.type, f.payload.size, payload, changed, f.atMs)
+            Record.RawFrame(source.code, f.type, f.payload.size, payload, changed, f.atMs)
         }
     }
 
     private fun mayWrite(f: Frame): Boolean {
         val textTypes = textTypes()
         return when {
-            f.type == BOX_VERSION_TYPE -> true
+            f.type == BOX_VERSION_TYPE && textTypes != null -> true
             f.type == PHONE_TYPE || (textTypes != null && f.type in textTypes) -> false
             hasPrintableRun(f.payload) -> false
             textTypes != null -> true
@@ -108,7 +118,7 @@ class PrivacyFilter {
     }
 
     /** One raw code: its parser, the last payload of each type, and the counts for the summary. */
-    private class Source {
+    private class Source(val code: Int) {
         val parser = FrameParser()
         val last = HashMap<Int, IntArray>()
         var chunks = 0L
@@ -122,7 +132,7 @@ class PrivacyFilter {
             chunks++
             bytes += chunk.size
             if (chunk.size in sizes || sizes.size < MAX_SIZES) sizes.merge(chunk.size, 1, Int::plus) else otherSizes++
-            firstBytes.merge(chunk[0] and 0xFF, 1, Int::plus)
+            if (chunk.size >= MIN_FIRST_BYTE_CHUNK) firstBytes.merge(chunk[0] and 0xFF, 1, Int::plus)
         }
 
         fun summary(): RawSource {
@@ -137,6 +147,10 @@ class PrivacyFilter {
                 sizes = Collections.unmodifiableMap(allSizes),
                 firstBytes = Collections.unmodifiableMap(TreeMap(firstBytes)),
             )
+        }
+
+        fun dropHeld() {
+            if (parser.shape == Shape.UNDECIDED) parser.reset()
         }
 
         fun reset() {
@@ -161,6 +175,7 @@ class PrivacyFilter {
         const val BOX_VERSION_TYPE = 0x30
         const val PHONE_TYPE = 0x08
         const val MAX_SIZES = 64
+        const val MIN_FIRST_BYTE_CHUNK = 3
         const val OTHER_SIZES = -1
         const val EXACT_PROPERTY = "ro.boot.verifiedbootstate"
         val PROPERTY_PREFIXES = listOf(
