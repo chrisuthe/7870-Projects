@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -18,6 +19,7 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -44,6 +46,7 @@ class PressSequencerTest {
     @After fun tearDown() {
         blocks.forEach { it.open() }
         rigs.forEach { it.seq.shutdown() }
+        rigs.forEach { it.seq.dropOwnership() }
     }
 
     /** Call it to wait in it until [open]. */
@@ -135,6 +138,24 @@ class PressSequencerTest {
             sink.onRelease = {}
         }
 
+        /** Keeps the watchdog thread busy, so that the watchdog can only look when the test says so. */
+        fun holdWatchdog(): Block {
+            val b = Block()
+            watchdog().execute(b)
+            b.awaitEntered()
+            return b
+        }
+
+        /** Waits until everything the watchdog had to do for presses sent so far has been done. */
+        fun awaitWatchdog(timings: Timings) {
+            val done = CountDownLatch(1)
+            watchdog().schedule({ done.countDown() }, timings.watchdogMs, TimeUnit.MILLISECONDS) // due after theirs
+            assertTrue("the watchdog thread is stuck", done.await(WAIT_S, TimeUnit.SECONDS))
+        }
+
+        private fun watchdog() = PressSequencer::class.java.getDeclaredField("watchdog")
+            .apply { isAccessible = true }.get(seq) as ScheduledExecutorService
+
         fun lockOutByTicks() { seq.tick(1_000); seq.tick(1_200); assertTrue(seq.lockedOut) }
     }
 
@@ -143,6 +164,19 @@ class PressSequencerTest {
     /** What a process that died with a press open leaves behind. */
     private fun leftOpen(n: Int = 3, id: Int = L, boot: Int = BOOT) =
         PressJournal(pressFile).open(OpenPress(n, id, boot, WALL))
+
+    /** Refused, because another sequencer owns the journal. */
+    private fun assertOwned(path: File = pressFile) {
+        assertThrows(IllegalStateException::class.java) { Rig(id = null, path = path) }
+    }
+
+    /** Starts a shutdown on a thread of its own and waits until it is waiting. */
+    private fun shutdownElsewhere(r: Rig): Pair<Thread, () -> Boolean?> {
+        var result: Boolean? = null
+        val t = thread(isDaemon = true) { result = r.seq.shutdown() }
+        eventually("waiting in shutdown") { t.state == Thread.State.TIMED_WAITING }
+        return t to { t.join(TimeUnit.SECONDS.toMillis(WAIT_S)); result }
+    }
 
     private fun leftTorn() = pressFile.writeText("1 3 15077")
 
@@ -173,7 +207,7 @@ class PressSequencerTest {
     private fun msBetween(fromNs: Long, toNs: Long) = (toNs - fromNs) / 1e6
 
     private val powerCycles = listOf<(PressSequencer) -> Unit>(
-        { it.onAcc(false); it.onAcc(true) },
+        { it.onAcc(true); it.onAcc(false); it.onAcc(true) },
         { it.testerPowerCycled() },
     )
 
@@ -218,7 +252,7 @@ class PressSequencerTest {
             assertEquals(listOf(press, release), r.sent())
             val (p, rel) = r.sink.calls
             assertTrue(msBetween(p.endNs, rel.startNs) >= 59)
-            assertNull(r.journal())
+            assertNull(r.journal()); assertTrue(r.seq.shutdown())
         }
     }
 
@@ -315,6 +349,19 @@ class PressSequencerTest {
         assertEquals(listOf(press, release, press, release), r.allSent())
     }
 
+    @Test fun `an Allowed stays used up after another one, and in another sequencer`() {
+        val r = Rig()
+        val a = allowed()
+        val b = allowed(test = fanUp)
+        assertTrue(r.submit(a)); r.awaitClosed()
+        assertTrue(r.submit(b)); r.awaitClosed()
+        assertFalse(r.submit(a)); assertFalse(r.submit(b))
+        assertEquals(listOf(press, release, 10 to 1, 10 to 0), r.allSent())
+        val q = Rig(path = File(tmp.root, "q"))
+        assertFalse(q.submit(a)); assertFalse(q.submit(b))
+        assertEquals(none, q.allSent())
+    }
+
     @Test fun `an Allowed the recheck refused is used up too`() {
         val r = Rig()
         val a = allowed()
@@ -353,7 +400,7 @@ class PressSequencerTest {
         val r = Rig()
         r.seq.onId(0); r.seq.onId(-1)
         assertTrue(r.submit()); r.awaitClosed()
-        val q = Rig(id = 0)
+        val q = Rig(id = 0, path = File(tmp.root, "q"))
         assertFalse(q.submit())
         q.seq.onId(L)
         assertTrue(q.submit()); q.awaitClosed()
@@ -414,13 +461,74 @@ class PressSequencerTest {
         }
     }
 
-    @Test fun `recheck gets the Allowed on the sender thread, before the press and the journal`() {
+    @Test fun `recheck gets the Allowed on the sender thread, before the journal and again before the press`() {
         val r = Rig()
         val a = allowed()
-        val seen = CopyOnWriteArrayList<Any?>()
-        r.recheck = { seen.addAll(listOf(it, Thread.currentThread(), r.sent(), r.journal())); true }
+        val seen = CopyOnWriteArrayList<List<Any?>>()
+        r.recheck = { seen += listOf(it, Thread.currentThread(), r.sent(), r.journal()); true }
         r.submit(a); r.awaitClosed()
-        assertEquals(listOf(a, r.sink.calls[0].thread, none, null), seen.toList())
+        val sender = r.sink.calls[0].thread
+        assertEquals(listOf(listOf(a, sender, none, null), listOf(a, sender, none, OpenPress(3, L, BOOT, WALL))), seen.toList())
+    }
+
+    @Test fun `the second recheck refusing or throwing sends nothing and closes the journal`() {
+        for (second in listOf<() -> Boolean>({ false }, { error("gate") })) {
+            val r = Rig()
+            val asked = AtomicInteger()
+            r.recheck = { if (asked.incrementAndGet() == 1) true else second() }
+            assertTrue(r.submit()); r.awaitClosed()
+            assertEquals(2, asked.get())
+            assertTrue(r.file.exists()); assertNull(r.journal()); assertFalse(r.seq.lockedOut)
+            assertEquals(none, r.allSent())
+        }
+    }
+
+    /** Ends on the same id, so that the id alone shows nothing. */
+    private val roundTrips = listOf<(PressSequencer) -> Unit>(
+        { it.onDisconnected(); it.onConnected(L) },
+        { it.onConnected(L) },
+        { it.onDisconnected(); it.onConnected(null); it.onId(L) },
+        { it.onId(OTHER); it.onId(L) },
+        { it.onId(H); it.onId(L) },
+    )
+
+    @Test fun `a connection or id that went and came back between submit and press`() {
+        for (trip in roundTrips) for (at in 1..2) {
+            val r = Rig()
+            val asked = AtomicInteger()
+            r.recheck = { if (asked.incrementAndGet() == at) trip(r.seq); true }
+            assertTrue(r.submit()); r.awaitClosed()
+            assertNull(r.journal()); assertFalse(r.seq.lockedOut)
+            assertEquals(none, r.allSent())
+        }
+    }
+
+    @Test fun `a connection or id that went and came back while the journal was written`() {
+        for (trip in roundTrips) {
+            val r = Rig()
+            val writes = AtomicInteger()
+            r.file.onWrite = { if (writes.getAndIncrement() == 0) trip(r.seq) }
+            assertTrue(r.submit()); r.awaitClosed()
+            assertNull(r.journal()); assertFalse(r.seq.lockedOut)
+            assertEquals(none, r.allSent())
+        }
+    }
+
+    @Test fun `the same id reported again does not stop a press`() {
+        val r = Rig()
+        r.recheck = { r.seq.onId(L); r.seq.onId(0); true }
+        assertTrue(r.submit()); r.awaitClosed()
+        assertEquals(listOf(press, release), r.allSent())
+    }
+
+    @Test fun `a round trip after the press does not stop its release`() {
+        for (trip in roundTrips) {
+            val r = Rig()
+            val b = r.stuckPress()
+            trip(r.seq)
+            b.open(); r.awaitClosed()
+            assertEquals(listOf(press, release), r.allSent())
+        }
     }
 
     @Test fun `journal is on disk before the press`() {
@@ -580,24 +688,39 @@ class PressSequencerTest {
     }
 
     @Test fun `no watchdog release for a press that returned`() {
-        val r = Rig(timings = Timings(releaseAfterMs = 1500, watchdogMs = 700))
-        r.submit(); r.awaitClosed()
+        val r = Rig(timings = QUICK_DOG)
+        val hold = r.holdWatchdog()
+        val b = Block()
+        r.sink.onRelease = b
+        r.submit(); b.awaitEntered() // so the press has returned
+        hold.open()
+        r.awaitWatchdog(QUICK_DOG)
+        assertEquals(listOf(press, release), r.sent())
+        b.open(); r.awaitClosed()
         assertEquals(listOf(press, release), r.allSent())
     }
 
     @Test fun `watchdog with a changed id sends nothing and locks out`() {
         val r = Rig(timings = QUICK_DOG)
-        val b = r.stuckPress(onEntered = { r.seq.onId(OTHER) })
-        eventually("locked out") { r.seq.lockedOut }
-        assertEquals(listOf(press), r.sent())
+        val hold = r.holdWatchdog()
+        val b = r.stuckPress()
+        r.seq.onId(OTHER)
+        assertFalse(r.seq.lockedOut)
+        hold.open()
+        r.awaitWatchdog(QUICK_DOG)
+        assertTrue(r.seq.lockedOut); assertEquals(listOf(press), r.sent())
         b.open(); r.awaitStillOpen()
         assertEquals(listOf(press), r.allSent()); assertEquals(3, r.journal()?.n)
     }
 
     @Test fun `watchdog with an unknown id sends nothing and does not lock out`() {
         val r = Rig(timings = QUICK_DOG)
-        val b = r.stuckPress(onEntered = { r.seq.onDisconnected() })
-        eventually("the watchdog looked") { r.logs.any { "watchdog" in it } }
+        val hold = r.holdWatchdog()
+        val b = r.stuckPress()
+        r.seq.onDisconnected()
+        hold.open()
+        r.awaitWatchdog(QUICK_DOG)
+        assertTrue(r.logs.any { "watchdog" in it })
         assertEquals(listOf(press), r.sent()); assertFalse(r.seq.lockedOut)
         b.open(); r.awaitStillOpen()
         assertEquals(listOf(press), r.allSent())
@@ -681,7 +804,7 @@ class PressSequencerTest {
             r.sink.onRelease = { throw IOException("no") }
             start(r.seq); r.awaitStillOpen()
             assertEquals(List(1 + 20) { release }, r.sent())
-            assertEquals(3, r.journal()?.n)
+            assertEquals(3, r.journal()?.n); assertTrue(r.seq.shutdown())
         }
     }
 
@@ -880,7 +1003,9 @@ class PressSequencerTest {
             assertEquals(listOf(press, release), r.allSent())
         }
         leftOpen()
-        assertTrue(Rig(id = OTHER, boot = { BOOT }).seq.lockedOut)
+        val sameBoot = Rig(id = OTHER, boot = { BOOT })
+        assertTrue(sameBoot.seq.lockedOut)
+        sameBoot.seq.dropOwnership()
         val rebooted = Rig(id = OTHER, boot = { BOOT + 1 })
         assertFalse(rebooted.seq.lockedOut); assertFalse(rebooted.seq.open); assertNull(rebooted.journal())
     }
@@ -899,18 +1024,64 @@ class PressSequencerTest {
     @Test fun `ACC changes and taps while not locked out do nothing`() {
         leftOpen()
         val r = Rig(id = null)
-        r.seq.onAcc(false); r.seq.onAcc(true); r.seq.testerPowerCycled()
+        r.seq.onConnected(null)
+        r.seq.onAcc(true); r.seq.onAcc(false); r.seq.onAcc(true); r.seq.testerPowerCycled()
         assertTrue(r.seq.open); assertEquals(3, r.journal()?.n)
         r.seq.onAcc(false)
-        r.seq.onConnected(OTHER)
+        r.seq.onId(OTHER)
         r.seq.onAcc(true)
         assertTrue("the 0 was before the lockout", r.seq.lockedOut)
+    }
+
+    @Test fun `a 0 as the first report of a connection does not count`() {
+        leftOpen()
+        val r = Rig(id = OTHER)
+        r.seq.onAcc(false); r.seq.onAcc(true)
+        assertTrue(r.seq.lockedOut)
+        r.seq.onDisconnected(); r.seq.onConnected(OTHER)
+        r.seq.onAcc(false); r.seq.onAcc(true)
+        assertTrue("after a reconnect", r.seq.lockedOut); assertEquals(3, r.journal()?.n)
+        r.seq.onAcc(false); r.seq.onAcc(true)
+        assertFalse("1, 0, 1 on one connection", r.seq.lockedOut)
+    }
+
+    @Test fun `a 1 from before the lockout counts as the earlier 1`() {
+        leftOpen()
+        val r = Rig(id = null)
+        r.seq.onConnected(null); r.seq.onAcc(true); r.seq.onId(OTHER)
+        assertTrue(r.seq.lockedOut)
+        r.seq.onAcc(false); r.seq.onAcc(true)
+        assertFalse(r.seq.lockedOut)
+    }
+
+    @Test fun `a connect or disconnect forgets both the 1 and the 0`() {
+        val breaks = listOf<(PressSequencer) -> Unit>({ it.onDisconnected(); it.onConnected(OTHER) }, { it.onConnected(OTHER) })
+        for (reconnect in breaks) {
+            leftOpen()
+            val r = Rig(id = OTHER)
+            r.seq.onAcc(true); r.seq.onAcc(false)
+            reconnect(r.seq)
+            r.seq.onAcc(true)
+            assertTrue("1, 0, reconnect, 1", r.seq.lockedOut)
+            reconnect(r.seq)
+            r.seq.onAcc(false); r.seq.onAcc(true)
+            assertTrue("1, reconnect, 0, 1", r.seq.lockedOut)
+            r.seq.dropOwnership()
+        }
+    }
+
+    @Test fun `ACC while disconnected does not count`() {
+        leftOpen()
+        val r = Rig(id = OTHER)
+        r.seq.onDisconnected()
+        r.seq.onAcc(true); r.seq.onAcc(false); r.seq.onAcc(true)
+        assertTrue(r.seq.lockedOut); assertEquals(3, r.journal()?.n)
     }
 
     @Test fun `a 0 from one lockout does not count for the next`() {
         val r = Rig()
         r.openAndIdle()
-        r.seq.onId(OTHER); r.seq.onAcc(false)
+        r.seq.onId(OTHER); r.seq.onAcc(true); r.seq.onAcc(false)
         r.seq.onId(L); r.awaitClosed()
         r.openAndIdle(times = 2)
         r.seq.onId(OTHER); r.seq.onAcc(true)
@@ -969,6 +1140,7 @@ class PressSequencerTest {
             assertTrue(r.seq.lockedOut); assertTrue(r.seq.open); assertFalse(r.submit())
             assertEquals(3, r.journal()?.n); assertEquals(listOf(press), r.sent())
 
+            if (block === releaseBlockers[0]) r.seq.onConnected(null)
             r.seq.onAcc(true)
             assertTrue("the 0 went with the dropped signal", r.seq.lockedOut)
             signal(r.seq)
@@ -993,8 +1165,8 @@ class PressSequencerTest {
         val r = Rig()
         val b = r.stuckPress()
         r.lockOutByTicks()
-        r.seq.onAcc(false); r.seq.onAcc(true); r.seq.onAcc(false)
-        r.seq.onDisconnected()
+        r.seq.onAcc(true); r.seq.onAcc(false); r.seq.onAcc(true); r.seq.onAcc(false)
+        r.seq.onId(OTHER)
         b.open(); r.awaitStillOpen()
         assertTrue(r.seq.lockedOut)
         r.seq.onAcc(true)
@@ -1114,6 +1286,7 @@ class PressSequencerTest {
             leftOpen(boot = then)
             val r = Rig(id = OTHER, boot = now)
             assertTrue(r.seq.lockedOut); assertEquals(3, r.journal()?.n)
+            r.seq.dropOwnership()
         }
     }
 
@@ -1253,92 +1426,245 @@ class PressSequencerTest {
     @Test fun `shutdown mid-press waits for the release`() {
         val r = Rig()
         val b = r.stuckPress()
-        val t = thread(isDaemon = true) { r.seq.shutdown() }
-        eventually("waiting in shutdown") { t.state == Thread.State.TIMED_WAITING }
+        val (t, result) = shutdownElsewhere(r)
         assertEquals(listOf(press), r.sent())
         b.open()
-        t.join(TimeUnit.SECONDS.toMillis(WAIT_S))
-        assertFalse(t.isAlive)
+        assertEquals(true, result()); assertFalse(t.isAlive)
         assertEquals(listOf(press, release), r.sent())
         assertFalse(r.seq.open); assertNull(r.journal())
-    }
-
-    @Test fun `shutdown straight after submit waits for both`() {
-        repeat(20) {
-            val r = Rig()
-            assertTrue(r.submit())
-            r.seq.shutdown()
-            assertEquals(listOf(press, release), r.sent())
-            assertFalse(r.seq.open); assertNull(r.journal())
-        }
     }
 
     @Test fun `shutdown waits for the retries`() {
         val r = Rig()
         val left = AtomicInteger(15)
         r.sink.onRelease = { if (left.getAndDecrement() > 0) throw IOException("no") }
-        r.submit(); r.seq.shutdown()
+        r.submit(); r.awaitSent(1)
+        assertTrue(r.seq.shutdown())
         assertEquals(1 + 16, r.sent().size)
         assertFalse(r.seq.open); assertNull(r.journal())
     }
 
-    @Test fun `the bound is watchdog, releaseAfter, retryFor and a second`() {
-        val r = Rig(timings = QUICK_DOG)
-        r.stuckPress()
-        val before = System.nanoTime()
-        comesBack { r.seq.shutdown() }
-        assertTrue(msBetween(before, System.nanoTime()) >= 50 + 10 + 100 + 1000 - 1)
-    }
-
-    @Test fun `a press that never returns does not hang shutdown, and has had its watchdog release`() {
-        val r = Rig(timings = QUICK_DOG)
-        r.stuckPress()
-        comesBack { r.seq.shutdown() }
-        assertEquals(listOf(press, release), r.sent())
-        assertTrue(r.seq.open); assertEquals(3, r.journal()?.n)
-    }
-
-    @Test fun `a press that returns after shutdown gave up is released, and the journal is left alone`() {
-        val r = Rig(timings = QUICK_DOG)
-        val b = r.stuckPress()
-        comesBack { r.seq.shutdown() }
-        PressJournal(pressFile).open(OpenPress(10, L, BOOT, 7)) // as a new sequencer would
-        b.open(); r.awaitClosed()
-        assertEquals(listOf(press, release, release), r.sent())
-        assertEquals(OpenPress(10, L, BOOT, 7), r.journal())
-    }
-
-    @Test fun `a press that returns after shutdown and a disconnect or id change is not released`() {
-        for (change in listOf<(PressSequencer) -> Unit>({ it.onDisconnected() }, { it.onId(OTHER) })) {
-            val r = Rig(timings = QUICK_DOG)
-            val b = r.stuckPress()
-            comesBack { r.seq.shutdown() }
-            change(r.seq)
-            b.open(); r.awaitStillOpen()
-            assertEquals(listOf(press, release), r.sent()); assertEquals(3, r.journal()?.n)
-            PressJournal(pressFile).close()
+    @Test fun `shutdown straight after submit sends both or nothing`() {
+        repeat(20) {
+            val r = Rig()
+            assertTrue(r.submit())
+            assertTrue(r.seq.shutdown())
+            assertTrue(r.sent().toString(), r.sent() in listOf(none, listOf(press, release)))
+            assertFalse(r.seq.open); assertNull(r.journal())
         }
     }
 
-    @Test fun `no journal and no press start after shutdown gave up in the recheck`() {
-        val r = Rig(timings = QUICK_DOG)
+    @Test fun `a press that has not been sent when shutdown is called is not sent, recheck`() {
+        val r = Rig()
         val b = Block()
+        val writes = AtomicInteger()
+        r.file.onWrite = { writes.incrementAndGet() }
         r.recheck = { b(); true }
         r.submit(); b.awaitEntered()
-        comesBack { r.seq.shutdown() }
-        PressJournal(pressFile).open(OpenPress(10, L, BOOT, 7)) // as a new sequencer would
-        b.open(); r.awaitClosed()
-        assertEquals(none, r.sent()); assertEquals(OpenPress(10, L, BOOT, 7), r.journal())
+        val (_, result) = shutdownElsewhere(r)
+        b.open()
+        assertEquals(true, result())
+        assertEquals(none, r.sent()); assertFalse(r.seq.open)
+        assertEquals("the journal was written", 0, writes.get())
     }
 
-    @Test fun `no press starts after shutdown gave up in the journal`() {
-        val r = Rig(timings = QUICK_DOG)
+    @Test fun `a press that has not been sent when shutdown is called is not sent, journal`() {
+        val r = Rig()
         val b = Block()
         r.file.onWrite = b
         r.submit(); b.awaitEntered()
-        comesBack { r.seq.shutdown() }
+        val (_, result) = shutdownElsewhere(r)
+        b.open()
+        assertEquals(true, result())
+        assertEquals(none, r.sent()); assertFalse(r.seq.open); assertNull(r.journal())
+    }
+
+    @Test fun `a press that has not been sent when shutdown is called is not sent, second recheck`() {
+        val r = Rig()
+        val b = Block()
+        val asked = AtomicInteger()
+        r.recheck = { if (asked.incrementAndGet() == 2) b(); true }
+        r.submit(); b.awaitEntered()
+        val (_, result) = shutdownElsewhere(r)
+        b.open()
+        assertEquals(true, result())
+        assertEquals(none, r.sent()); assertFalse(r.seq.open); assertNull(r.journal())
+    }
+
+    @Test fun `an interrupted shutdown still waits, and stays interrupted`() {
+        val r = Rig()
+        val b = r.stuckPress()
+        var result: Boolean? = null
+        var interrupted = false
+        val t = thread(isDaemon = true) {
+            Thread.currentThread().interrupt()
+            result = r.seq.shutdown()
+            interrupted = Thread.currentThread().isInterrupted
+        }
+        repeat(3) {
+            eventually("waiting in shutdown") { t.state == Thread.State.TIMED_WAITING }
+            t.interrupt()
+        }
+        eventually("waiting in shutdown again") { t.state == Thread.State.TIMED_WAITING }
+        assertNull(result)
+        b.open()
+        t.join(TimeUnit.SECONDS.toMillis(WAIT_S))
+        assertEquals(true, result); assertTrue(interrupted)
+        assertEquals(listOf(press, release), r.sent()); assertNull(r.journal())
+    }
+
+    @Test fun `an interrupted shutdown that gives up has waited the bound`() {
+        val r = Rig(timings = SHORT_BOUND)
+        val b = Block()
+        r.recheck = { b(); true }
+        r.submit(); b.awaitEntered()
+        var result: Boolean? = null
+        val before = System.nanoTime()
+        comesBack { Thread.currentThread().interrupt(); result = r.seq.shutdown() }
+        assertEquals(false, result)
+        assertTrue(msBetween(before, System.nanoTime()) >= 2000 + 10 + 100 + 1000 - 5)
+    }
+
+    @Test fun `the bound is watchdog, releaseAfter, retryFor and a second`() {
+        val r = Rig(timings = SHORT_BOUND)
+        val b = Block()
+        r.recheck = { b(); true }
+        r.submit(); b.awaitEntered()
+        val before = System.nanoTime()
+        comesBack { assertFalse(r.seq.shutdown()) }
+        assertTrue(msBetween(before, System.nanoTime()) >= 2000 + 10 + 100 + 1000 - 5)
+    }
+
+    /** A press stuck in its send, its watchdog release out, and a shutdown that gave up on it. */
+    private fun Rig.gaveUp(): Block {
+        val b = stuckPress()
+        awaitSent(2)
+        comesBack { assertFalse(seq.shutdown()) }
+        return b
+    }
+
+    @Test fun `a press that never returns does not hang shutdown, and has had its watchdog release`() {
+        val r = Rig(timings = SHORT_BOUND)
+        r.gaveUp()
+        assertEquals(listOf(press, release), r.sent())
+        assertTrue(r.seq.open); assertEquals(3, r.journal()?.n); assertFalse(r.submit())
+    }
+
+    @Test fun `a press that returns after shutdown gave up is released and closes the journal`() {
+        val r = Rig(timings = SHORT_BOUND)
+        val b = r.gaveUp()
         b.open(); r.awaitClosed()
-        assertEquals(none, r.sent())
+        assertEquals(listOf(press, release, release), r.sent())
+        assertNull(r.journal()); assertFalse(r.submit())
+        assertTrue(r.seq.shutdown())
+    }
+
+    @Test fun `one sequencer per journal until a shutdown returns true`() {
+        val r = Rig(timings = SHORT_BOUND)
+        assertOwned(); assertOwned(File(tmp.root, "./press"))
+        val b = r.gaveUp()
+        assertOwned()
+        b.open(); r.awaitClosed()
+        assertOwned()
+        assertTrue(r.seq.shutdown()); assertTrue(r.seq.shutdown())
+        val next = Rig()
+        assertTrue(next.submit()); next.awaitClosed()
+        assertTrue("the old one again", r.seq.shutdown())
+        assertOwned()
+        assertEquals(listOf(press, release), next.allSent())
+    }
+
+    @Test fun `a refused sequencer leaves the owner working, and another journal is free`() {
+        val r = Rig()
+        assertOwned()
+        assertTrue(r.submit()); r.awaitClosed()
+        val q = Rig(path = File(tmp.root, "q"))
+        assertTrue(q.submit()); q.awaitClosed()
+        assertEquals(listOf(press, release), r.allSent()); assertEquals(listOf(press, release), q.allSent())
+    }
+
+    @Test fun `a process that dies in a press is released by the next`() {
+        val r = Rig()
+        r.stuckPress()
+        r.seq.dropOwnership()
+        val next = Rig(id = null)
+        assertTrue(next.seq.open); assertFalse(next.submit())
+        next.seq.onConnected(L); next.awaitClosed()
+        assertEquals(listOf(release), next.allSent()); assertNull(next.journal())
+    }
+
+    @Test fun `ownership waits for a clear that is still running`() {
+        leftOpen()
+        val r = Rig(id = OTHER, timings = SHORT_BOUND)
+        val b = Block()
+        r.file.onWrite = b
+        val t = thread(isDaemon = true) { r.seq.testerPowerCycled() }
+        b.awaitEntered()
+        comesBack { assertFalse(r.seq.shutdown()) }
+        assertOwned()
+        b.open(); t.join()
+        assertTrue(r.seq.shutdown()); assertNull(r.journal())
+        Rig(id = null)
+    }
+
+    @Test fun `ownership waits for a watchdog release that is still going out`() {
+        val r = Rig(timings = SHORT_BOUND)
+        val dog = Block()
+        val releases = AtomicInteger()
+        r.sink.onRelease = { if (releases.getAndIncrement() == 0) dog() }
+        val b = r.stuckPress()
+        dog.awaitEntered()
+        b.open(); r.awaitClosed()
+        comesBack { assertFalse(r.seq.shutdown()) }
+        assertOwned()
+        dog.open()
+        assertTrue(r.seq.shutdown())
+        Rig(id = null)
+    }
+
+    @Test fun `after a shutdown that gave up, a connection that comes back releases the press`() {
+        val r = Rig(timings = SHORT_BOUND)
+        val b = r.gaveUp()
+        r.seq.onDisconnected()
+        b.open(); r.awaitStillOpen()
+        assertEquals(listOf(press, release), r.sent()); assertEquals(3, r.journal()?.n)
+        r.seq.onConnected(L); r.awaitClosed()
+        assertEquals(listOf(press, release, release), r.sent()); assertNull(r.journal())
+        assertTrue(r.seq.shutdown())
+    }
+
+    @Test fun `after a shutdown that gave up, a tick tries again`() {
+        val r = Rig(timings = SHORT_BOUND)
+        val b = r.gaveUp()
+        r.sink.onRelease = { throw IOException("no") }
+        b.open(); r.awaitStillOpen()
+        r.sink.onRelease = {}
+        r.seq.tick(1); r.awaitClosed()
+        assertNull(r.journal()); assertTrue(r.seq.shutdown())
+    }
+
+    @Test fun `after a shutdown that gave up, lockout and power cycle go on`() {
+        for (signal in powerCycles) {
+            val r = Rig(timings = SHORT_BOUND)
+            val b = r.gaveUp()
+            r.seq.onId(OTHER)
+            b.open(); r.awaitStillOpen()
+            assertTrue(r.seq.lockedOut); assertEquals(listOf(press, release), r.sent()); assertEquals(3, r.journal()?.n)
+            signal(r.seq)
+            assertFalse(r.seq.lockedOut); assertFalse(r.seq.open); assertNull(r.journal())
+            assertFalse(r.submit())
+            assertTrue(r.seq.shutdown())
+        }
+    }
+
+    @Test fun `shutdown with an open press that is not in flight returns true and leaves the journal`() {
+        val r = Rig()
+        r.openAndIdle()
+        assertTrue(r.seq.shutdown())
+        assertEquals(3, r.journal()?.n)
+        val next = Rig(id = L)
+        next.awaitClosed()
+        assertEquals(listOf(release), next.allSent())
     }
 
     @Test fun `shutdown stops the threads`() {
@@ -1346,16 +1672,17 @@ class PressSequencerTest {
         val b = r.stuckPress()
         r.awaitSent(2)
         b.open(); r.awaitClosed()
-        r.seq.shutdown()
+        eventually("shut down") { r.seq.shutdown() }
         eventually("threads ended") { r.sink.calls.none { it.thread.isAlive } }
     }
 
     @Test fun `callbacks after shutdown send nothing, clear nothing and do not throw`() {
         leftOpen()
         val r = Rig(id = null)
-        r.seq.shutdown()
+        assertTrue(r.seq.shutdown())
         r.seq.onConnected(L); r.seq.onId(L); r.seq.tick(1); r.seq.onId(OTHER); r.seq.tick(100_000)
-        r.seq.testerPowerCycled(); r.seq.onAcc(false); r.seq.onAcc(true); r.seq.onDisconnected(); r.seq.shutdown()
+        r.seq.testerPowerCycled(); r.seq.onAcc(true); r.seq.onAcc(false); r.seq.onAcc(true); r.seq.onDisconnected()
+        assertTrue(r.seq.shutdown())
         assertEquals(none, r.sent()); assertEquals(3, r.journal()?.n)
     }
 
@@ -1395,5 +1722,8 @@ class PressSequencerTest {
 
         /** The same with a watchdog that a slow machine cannot set off. */
         val CALM = QUICK_DOG.copy(watchdogMs = 60_000)
+
+        /** For a shutdown that has to give up: a bound that is short, but a watchdog that is not. */
+        val SHORT_BOUND = QUICK_DOG.copy(watchdogMs = 2_000)
     }
 }

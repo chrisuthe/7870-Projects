@@ -1,11 +1,14 @@
 package com.chrisuthe.carsurvey.core
 
+import java.io.File
 import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 data class Timings(
     val releaseAfterMs: Long = 100,
@@ -20,8 +23,13 @@ data class Timings(
  * is only ever sent on the id its press was sent on; when that cannot be done, this locks out.
  *
  * Every member may be called from any thread, and none but [shutdown] waits for the car: sending, the
- * journal, [recheck] and [log] always run without the lock. The owner keeps reporting the connection
- * after [shutdown], because a press that returns late is still released, if the id still matches.
+ * journal, [recheck] and [log] always run without the lock.
+ *
+ * The owner's part. A process has one sequencer per journal file, and the constructor throws
+ * IllegalStateException if the file is owned. So it is created once, inside something that lives as
+ * long as the process, and never replaced; whatever comes and goes (a service) uses that one. It stays
+ * bound to the car and keeps getting every callback and [tick] until [shutdown] has returned true. If
+ * the owner lets go of it before that, nothing in this process can release a press that is still open.
  */
 class PressSequencer(
     private val sink: CommandSink,
@@ -39,10 +47,14 @@ class PressSequencer(
 
     private enum class Try { SENT, FAILED, NOT_NOW }
 
+    private val journalFile = canonical(journal.file)
+    private val ownership = own(journalFile) // First: if the file is owned, nothing else is made.
+
     private val sender = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, LinkedBlockingQueue(), daemon("press-sender"))
     private val watchdog = ScheduledThreadPoolExecutor(1, daemon("press-watchdog"))
 
-    private val lock = Any()
+    private val lock = ReentrantLock()
+    private val jobDone = lock.newCondition()
 
     // All guarded by lock.
     private var connected = false
@@ -54,24 +66,30 @@ class PressSequencer(
     private var watchdogSending = false
     private var clearing = false
     private var clearWhenJobEnds = false
+    private var generation = 0L // Moves on every connect, disconnect and id change.
+    private var accWasOn = false
     private var accWasOff = false
-    private var lastSubmitted: GateResult.Allowed? = null
-    private var shutDown = false
-    private var gaveUp = false
+    private var shutDown = false // Nothing is pressed any more.
+    private var stopped = false // Nothing at all is sent or written any more.
     private var lastTickMs = Long.MIN_VALUE
     private var idleSinceMs: Long? = null
     private var runningSinceMs: Long? = null
 
     /** True from [submit] until the release has gone out, or it is known that none is needed. */
-    val open: Boolean get() = synchronized(lock) { held != null }
+    val open: Boolean get() = lock.withLock { held != null }
 
-    val lockedOut: Boolean get() = synchronized(lock) { isLockedOut }
+    val lockedOut: Boolean get() = lock.withLock { isLockedOut }
 
     init {
         // Started now, so that a press never depends on being able to start one.
-        sender.prestartAllCoreThreads()
-        watchdog.prestartAllCoreThreads()
-        journal.read()?.let(::takeOver)
+        try {
+            sender.prestartAllCoreThreads()
+            watchdog.prestartAllCoreThreads()
+            journal.read()?.let(::takeOver)
+        } catch (t: Throwable) {
+            disown(journalFile, ownership)
+            throw t
+        }
     }
 
     private fun takeOver(found: OpenPress) {
@@ -89,11 +107,14 @@ class PressSequencer(
     /** Sends one press. False if it was refused; true says nothing about whether it will work. */
     fun submit(allowed: GateResult.Allowed): Boolean = step { after ->
         val busy = held != null || isLockedOut || jobRunning || clearing || watchdogSending || shutDown
-        if (busy || allowed === lastSubmitted || !matches(allowed)) return@step false
+        if (busy || !matches(allowed) || !allowed.consumed.compareAndSet(false, true)) return@step false
         val p = Press(allowed.id, GatedCommand(allowed.profile, allowed.n, 0), rebootedSince = false)
         val press = GatedCommand(allowed.profile, allowed.n, 1)
-        if (!start(p, after) { pressAndRelease(p, press, allowed) }) return@step false
-        lastSubmitted = allowed
+        val acceptedAt = generation
+        if (!start(p, after) { pressAndRelease(p, press, allowed, acceptedAt) }) {
+            allowed.consumed.set(false)
+            return@step false
+        }
         held = p
         pressRunning = true
         runningSinceMs = null
@@ -104,33 +125,48 @@ class PressSequencer(
         allowed.id == currentId && Profiles.forId(allowed.id) == allowed.profile && allowed.n in allowed.profile.ns
 
     fun onConnected(id: Int?): Unit = step { after ->
-        connected = true
+        newConnection(true)
         currentId = id?.takeIf { it > 0 }
-        idleSinceMs = null
         recover(retries, after)
     }
 
     fun onId(id: Int): Unit = step { after ->
         if (!connected || id <= 0) return@step
+        if (id != currentId) generation++
         currentId = id
         recover(retries, after)
     }
 
     fun onDisconnected(): Unit = step {
-        connected = false
+        newConnection(false)
         currentId = null
-        idleSinceMs = null
     }
 
-    /** Off and then on again, both while locked out, is a power cycle. */
+    private fun newConnection(up: Boolean) {
+        connected = up
+        generation++
+        idleSinceMs = null
+        accWasOn = false
+        accWasOff = false
+    }
+
+    /**
+     * On, off and on again on one connection is a power cycle, if the off and the second on came while
+     * locked out. An off without an on before it may only be the vendor service starting up.
+     */
     fun onAcc(on: Boolean): Unit = step { after ->
-        if (!isLockedOut || shutDown) return@step
-        if (on && accWasOff) clear(after)
-        accWasOff = !on
+        if (!connected || stopped) return@step
+        if (on) {
+            if (accWasOff && isLockedOut) clear(after)
+            accWasOn = true
+            accWasOff = false
+        } else {
+            accWasOff = accWasOn && isLockedOut
+        }
     }
 
     fun testerPowerCycled(): Unit = step { after ->
-        if (isLockedOut && !shutDown) clear(after)
+        if (isLockedOut && !stopped) clear(after)
     }
 
     fun tick(nowMs: Long): Unit = step { after ->
@@ -140,7 +176,7 @@ class PressSequencer(
         }
         lastTickMs = nowMs
         val p = held
-        if (p == null || shutDown) return@step
+        if (p == null || stopped) return@step
         if (pressRunning) {
             val since = runningSinceMs ?: nowMs.also { runningSinceMs = it }
             if (nowMs - since >= timings.recoverWithinMs) lockOut(p, "the press has not come back", after)
@@ -152,42 +188,65 @@ class PressSequencer(
     }
 
     /**
-     * Refuses new presses and waits for the running one, but not for ever. A press call still not
-     * back by then keeps its (daemon) thread, and is released when it returns.
+     * Presses nothing more, not even what was accepted but not sent yet, and waits for what is running.
+     * True once nothing of this can send or write any more; only then may another take its place.
+     * False if that took too long: everything but [submit] goes on as before, and it can be called again.
      */
-    fun shutdown() {
-        synchronized(lock) { shutDown = true }
-        sender.shutdown()
-        val boundMs = timings.watchdogMs + timings.releaseAfterMs + timings.retryForMs + 1000
-        val ended = try {
-            sender.awaitTermination(boundMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
+    fun shutdown(): Boolean {
+        val done = lock.withLock {
+            shutDown = true
+            awaitStop(timings.watchdogMs + timings.releaseAfterMs + timings.retryForMs + 1000)
         }
-        synchronized(lock) { gaveUp = true }
-        watchdog.shutdown() // One already set still goes off.
-        if (!ended) say("shutdown did not wait any longer")
+        if (!done) say("shutdown did not wait any longer")
+        return done
     }
+
+    private fun awaitStop(boundMs: Long): Boolean {
+        var leftNs = TimeUnit.MILLISECONDS.toNanos(boundMs)
+        var interrupted = false
+        while (!stopIfIdle() && leftNs > 0) {
+            // In slices: an interrupted wait does not tell how long it was.
+            val sliceNs = minOf(leftNs, WAIT_SLICE_NS)
+            try {
+                leftNs -= sliceNs - jobDone.awaitNanos(sliceNs)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+        return stopped
+    }
+
+    private fun stopIfIdle(): Boolean {
+        if (!stopped && !jobRunning && !clearing && !watchdogSending) {
+            stopped = true
+            sender.shutdown()
+            watchdog.shutdown()
+            disown(journalFile, ownership)
+        }
+        return stopped
+    }
+
+    /** For tests only, where it stands for the process dying. */
+    internal fun dropOwnership() = disown(journalFile, ownership)
 
     // Jobs, on the sender thread. Each returns whether nothing is open any more.
 
-    private fun pressAndRelease(p: Press, press: GatedCommand, allowed: GateResult.Allowed): Boolean {
-        val stillAllowed = attempt("recheck") { recheck(allowed) } ?: false
-        if (!stillAllowed || synchronized(lock) { gaveUp }) {
-            say("not pressed: refused at the last check")
+    private fun pressAndRelease(p: Press, press: GatedCommand, allowed: GateResult.Allowed, acceptedAt: Long): Boolean {
+        if (!stillAllowed(allowed) || lock.withLock { shutDown }) {
+            say("not pressed: the gate refused, or shut down")
             return true
         }
         val entry = OpenPress(press.n, p.id, currentBoot(), attempt("wall clock", wallMs) ?: 0)
         val journalled = attempt("journal open") { journal.open(entry) } != null
-        val watch = if (journalled) beginPress(p) else null
+        val watch = if (journalled && stillAllowed(allowed)) beginPress(p, acceptedAt) else null
         if (watch == null) {
-            say("not pressed: no journal, another id, or too late")
+            say("not pressed: no journal, the gate refused, the connection or id moved, or too late")
             closeJournal()
             return true
         }
         attempt("press") { sink.send(press) }
-        synchronized(lock) {
+        lock.withLock {
             p.returned = true
             clearWhenJobEnds = false // The press may have landed after that power cycle.
         }
@@ -196,9 +255,11 @@ class PressSequencer(
         return release(p, retries)
     }
 
+    private fun stillAllowed(allowed: GateResult.Allowed): Boolean = attempt("recheck") { recheck(allowed) } ?: false
+
     /** The last check before the press, and in the same moment its watchdog: no press without one. */
-    private fun beginPress(p: Press): Future<*>? = synchronized(lock) {
-        if (currentId != p.id || isLockedOut || gaveUp) return null
+    private fun beginPress(p: Press, acceptedAt: Long): Future<*>? = lock.withLock {
+        if (generation != acceptedAt || currentId != p.id || isLockedOut || shutDown) return null
         try {
             watchdog.schedule({ watch(p) }, timings.watchdogMs, TimeUnit.MILLISECONDS)
         } catch (_: Throwable) {
@@ -238,7 +299,10 @@ class PressSequencer(
         }
         if (!go) return
         p.release?.let { attempt("watchdog release") { sink.send(it) } }
-        synchronized(lock) { watchdogSending = false }
+        lock.withLock {
+            watchdogSending = false
+            jobDone.signalAll()
+        }
     }
 
     // With the lock held. What these add to `after` runs once it is not.
@@ -253,7 +317,7 @@ class PressSequencer(
     /** Tries the release of an open press that nothing is being done about. */
     private fun recover(retries: Long, after: MutableList<() -> Unit>) {
         val p = held ?: return
-        if (jobRunning || clearing || shutDown || p.release == null) return
+        if (jobRunning || clearing || stopped || p.release == null) return
         if (mayRelease(p, after)) start(p, after) { release(p, retries) }
     }
 
@@ -274,6 +338,7 @@ class PressSequencer(
 
     private fun endJob(p: Press, done: Boolean, after: MutableList<() -> Unit>) {
         jobRunning = false
+        jobDone.signalAll()
         if (pressRunning) {
             pressRunning = false
             idleSinceMs = null
@@ -311,9 +376,10 @@ class PressSequencer(
         after += {
             say("the open press is cleared without a release")
             closeJournal()
-            synchronized(lock) {
+            lock.withLock {
                 clearing = false
                 forget()
+                jobDone.signalAll()
             }
         }
     }
@@ -332,7 +398,7 @@ class PressSequencer(
     /** Runs [block] with the lock, and then, without it, what [block] left to do. */
     private fun <T> step(block: (MutableList<() -> Unit>) -> T): T {
         val after = ArrayList<() -> Unit>()
-        val result = synchronized(lock) { block(after) }
+        val result = lock.withLock { block(after) }
         after.forEach { it() }
         return result
     }
@@ -354,9 +420,7 @@ class PressSequencer(
 
     private fun currentBoot(): Int = attempt("boot count", bootCount) ?: -1
 
-    /** Once [shutdown] has given up, the file may belong to another sequencer. */
     private fun closeJournal() {
-        if (synchronized(lock) { gaveUp }) return
         attempt("journal close") { journal.close() }
     }
 
@@ -372,6 +436,26 @@ class PressSequencer(
     }
 
     private companion object {
+        const val WAIT_SLICE_NS = 50_000_000L
+
+        /** Who owns each journal file in this process. Guarded by itself. */
+        val owners = HashMap<File, Any>()
+
+        fun canonical(file: File): File = try {
+            file.canonicalFile
+        } catch (_: Exception) {
+            file.absoluteFile
+        }
+
+        fun own(file: File): Any = synchronized(owners) {
+            check(file !in owners) { "another sequencer owns $file" }
+            Any().also { owners[file] = it }
+        }
+
+        fun disown(file: File, ownership: Any): Unit = synchronized(owners) {
+            if (owners[file] === ownership) owners.remove(file)
+        }
+
         fun daemon(name: String) = ThreadFactory { run -> Thread(run, name).apply { isDaemon = true } }
     }
 }

@@ -1,5 +1,7 @@
 package com.chrisuthe.carsurvey.core
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 enum class Refusal {
     NOT_CONNECTED, WRONG_ID, NOT_CONFIRMED, MOVING, TOO_SOON, PRESS_OPEN, LOCKED_OUT,
     VETO_AUTO, VETO_FAN, VETO_TEMP, VETO_POWER, STOPPED, NOT_ON_LIST,
@@ -23,6 +25,9 @@ sealed interface GateResult {
         val id: Int,
     ) : GateResult {
         val n: Int get() = if (isUndo) test.undoN else test.n
+
+        /** Set when a press has been accepted for this: one Allowed is good for one press. */
+        internal val consumed = AtomicBoolean()
     }
 
     data class Refused(val why: Refusal) : GateResult

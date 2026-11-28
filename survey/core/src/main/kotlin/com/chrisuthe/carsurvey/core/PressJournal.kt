@@ -13,7 +13,7 @@ data class OpenPress(val n: Int, val id: Int, val bootCount: Int, val wallMs: Lo
  * The one press that may still need its release, kept where a dead process cannot lose it. When
  * [open] or [close] has returned, the change is on the disk.
  */
-class PressJournal(private val file: File) {
+class PressJournal(internal val file: File) {
     fun open(p: OpenPress) = write(encode(p))
 
     fun close() = write("")
