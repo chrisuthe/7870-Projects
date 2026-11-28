@@ -57,7 +57,7 @@ internal object Json {
                 c == '\t' -> sb.append("\\t")
                 c == '\b' -> sb.append("\\b")
                 c == '\u000C' -> sb.append("\\f")
-                c < ' ' || c == ' ' || c == ' ' -> unicode(sb, c)
+                c < ' ' || c == '\u2028' || c == '\u2029' -> unicode(sb, c)
                 c.isHighSurrogate() && i + 1 < s.length && s[i + 1].isLowSurrogate() -> {
                     sb.append(c).append(s[i + 1])
                     i++
@@ -71,6 +71,9 @@ internal object Json {
     }
 
     private fun unicode(sb: StringBuilder, c: Char) {
-        sb.append("\\u").append(String.format("%04x", c.code))
+        sb.append('\\').append('u')
+        for (shift in intArrayOf(12, 8, 4, 0)) sb.append(HEX[(c.code shr shift) and 0xF])
     }
+
+    private const val HEX = "0123456789abcdef"
 }

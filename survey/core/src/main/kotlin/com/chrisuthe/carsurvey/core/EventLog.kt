@@ -13,7 +13,10 @@ enum class StepKind { START, PROMPT, TAP, ANSWER, SIGNAL, SENT, END }
  * Writes everything captured to `events.jsonl` and `steps.jsonl` in [dir]: one compact JSON object per
  * line, each with "t" (elapsed ms) and "w" (wall ms at that moment). Nothing here throws: a failing disk
  * costs the lines it fails on, adds one entry per file to [problems], and the log retries the file at most
- * once per second. All methods may be called from any thread.
+ * once per second. All methods are thread-safe, behind one lock that is held across disk and free-space
+ * calls, so a stalled disk stalls every caller: the Recorder calls them only from one dedicated log thread
+ * fed by a bounded queue, never from the sender's, the bus' or the UI thread, so that a stalled disk can
+ * never delay a button release.
  *
  * Raw frames stop at [rawCapBytes] of events.jsonl, or while [freeBytes] is under [minFreeBytes]. Values
  * and steps are never held back by either. A value equal to the last one written for its module and code
@@ -68,7 +71,11 @@ class EventLog internal constructor(
                 line["raw"] = record.code
                 line["type"] = record.type
                 line["len"] = record.len
-                record.payload?.let { p -> line["p"] = p.joinToString("") { String.format("%02X", it and 0xFF) } }
+                record.payload?.let { p ->
+                    val hex = StringBuilder(p.size * 2)
+                    for (v in p) hex.append(HEX[(v shr 4) and 0xF]).append(HEX[v and 0xF])
+                    line["p"] = hex.toString()
+                }
                 line["ch"] = record.changed
                 events.write(Json.write(line), elapsedMs, flushNow = false)
             }
@@ -128,7 +135,7 @@ class EventLog internal constructor(
             lastFreeAskMs = elapsedMs
             lowStorage = try {
                 freeBytes() < minFreeBytes
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 false
             }
         }
@@ -147,7 +154,7 @@ class EventLog internal constructor(
             if (closed) return
             try {
                 block()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 sink.report(e)
             }
         }
@@ -175,7 +182,7 @@ class EventLog internal constructor(
                 if (flushNow) o.flush()
                 size += bytes.size
                 true
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 fail(e, elapsedMs)
                 false
             }
@@ -186,7 +193,7 @@ class EventLog internal constructor(
             try {
                 o.flush()
                 fos?.fd?.sync()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 fail(e, elapsedMs)
             }
         }
@@ -195,22 +202,28 @@ class EventLog internal constructor(
             try {
                 out?.flush()
                 fos?.fd?.sync()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 report(e)
             }
             closeQuietly()
         }
 
-        fun report(e: Exception) {
+        fun report(e: Throwable) {
             if (reported) return
             reported = true
             problemLines.add("$label: ${e.javaClass.simpleName.ifEmpty { "Exception" }}")
         }
 
-        private fun fail(e: Exception, elapsedMs: Long) {
+        private fun fail(e: Throwable, elapsedMs: Long) {
             report(e)
             closeQuietly()
             failedAtMs = elapsedMs
+            // What was buffered is gone: the size is what the file really holds (0 when it cannot be read).
+            size = try {
+                file.length()
+            } catch (e: Throwable) {
+                0L
+            }
             // The buffer is lost, and with it values already counted as written: report each again.
             if (this === events) lastValues.clear()
         }
@@ -218,7 +231,7 @@ class EventLog internal constructor(
         private fun closeQuietly() {
             try {
                 fos?.close()
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 // already reported; nothing more to learn
             }
             fos = null
@@ -242,7 +255,7 @@ class EventLog internal constructor(
                 }
                 failedAtMs = null
                 return true
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 fail(e, elapsedMs)
                 return false
             }
@@ -259,6 +272,7 @@ class EventLog internal constructor(
     }
 
     companion object {
+        private const val HEX = "0123456789ABCDEF"
         const val DEFAULT_LIMIT_BYTES = 500L * 1024 * 1024
         private const val RETRY_MS = 1000L
         private const val BUFFER_BYTES = 32 * 1024

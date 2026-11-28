@@ -57,7 +57,7 @@ class EventLogTest {
     // --- format -----------------------------------------------------------------------------------
 
     @Test fun `lines are valid JSON with both clocks`() {
-        val nasty = "quote\" back\\slash new\nline nul\u0001 sep   lone\ud800 pair😀 end"
+        val nasty = "quote\" back\\slash new\nline nul\u0001 sep\u2028\u2029 lone\ud800 pair😀 end"
         val l = log()
         l.event(value(strings = listOf(nasty, "plain"), note = nasty, at = 500), elapsedMs = 700, wallMs = 1_000_000)
         l.step("s\"1", StepKind.TAP, nasty, elapsedMs = 800, wallMs = 1_000_100)
@@ -77,7 +77,7 @@ class EventLogTest {
         for (name in listOf("events.jsonl", "steps.jsonl")) {
             val body = text(name).dropLast(1)
             assertFalse(name, body.contains('\n'))
-            assertFalse(name, body.contains(' ') || body.contains(' '))
+            assertFalse(name, body.contains('\u2028') || body.contains('\u2029'))
             assertFalse(name, body.any { it < ' ' })
             assertFalse(name, body.contains('�'))
             assertFalse("lone surrogate must be escaped in $name", body.contains('\ud800'))
@@ -442,6 +442,64 @@ class EventLogTest {
         assertEquals(1, l.problems.size)
     }
 
+    /** Stream that fails every write with an Error and counts its close. */
+    private class ErrorStream(file: File) : FileOutputStream(file, true) {
+        val closes = AtomicInteger()
+        private var closing = false
+        override fun write(b: ByteArray, off: Int, len: Int) = throw OutOfMemoryError()
+        override fun close() {
+            // the JDK calls close() again on itself through the file descriptor; count the first call only
+            if (!closing) closes.incrementAndGet()
+            closing = true
+            super.close()
+        }
+    }
+
+    @Test fun `an Error from the stream is reported, leaves nothing open and retries stay throttled`() {
+        val opened = ArrayList<ErrorStream>()
+        val l = EventLog(dir, plenty, 1L shl 40, 0) { f -> ErrorStream(f).also { opened.add(it) } }
+        for (t in listOf(0L, 500L, 1000L, 1500L, 2000L, 3000L)) l.step("s", StepKind.TAP, "x", t, t)
+        l.close()
+        assertEquals(4, opened.size)
+        assertEquals(List(4) { 1 }, opened.map { it.closes.get() })
+        assertEquals(listOf("steps: OutOfMemoryError"), l.problems)
+    }
+
+    @Test fun `an Error while building a line or asking for free space does not escape`() {
+        val boom = object : AbstractList<String>() {
+            override val size: Int get() = 1
+            override fun get(index: Int): String = throw OutOfMemoryError()
+        }
+        val l = log(free = { throw StackOverflowError() }, min = 1)
+        l.event(value(ints = null, strings = boom), 0, 0)
+        l.event(raw(at = 5), 5, 5)
+        l.close()
+        assertEquals(listOf("events: OutOfMemoryError"), l.problems)
+        assertEquals(1, lines("events.jsonl").size) // the raw frame: free space that cannot be read counts as enough
+    }
+
+    @Test fun `bytes lost in a failed buffer do not count towards the cap`() {
+        val broken = AtomicBoolean(false)
+        val l = EventLog(dir, plenty, 300, 0) { f -> Silent(f, broken) }
+        for (i in 0 until 10) l.event(value(ints = intArrayOf(i), at = i.toLong()), i.toLong(), i.toLong())
+        broken.set(true)
+        l.flush(20) // the whole buffer, more than the cap, is lost
+        broken.set(false)
+        l.event(raw(at = 30), 30, 30) // too soon to reopen, but must not latch the size limit
+        l.event(raw(at = 2000), 2000, 2000)
+        l.close()
+        assertEquals(listOf("events: IOException"), l.problems)
+        assertEquals(listOf(2000L), objects("events.jsonl").map { it["t"] as Long })
+    }
+
+    /** Stream that, once [broken] is set, fails without writing anything. */
+    private class Silent(file: File, private val broken: AtomicBoolean) : FileOutputStream(file, true) {
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (broken.get()) throw IOException("gone")
+            super.write(b, off, len)
+        }
+    }
+
     @Test fun `a failing flush is reported and the events file recovers`() {
         val broken = AtomicBoolean(false)
         val l = EventLog(dir, plenty, 1L shl 40, 0) { f -> Flaky(f, broken) }
@@ -517,7 +575,7 @@ class EventLogTest {
         val threads = (0 until 2).map { n ->
             Thread {
                 start.await()
-                for (i in 0 until each) l.step("t$n-$i", StepKind.TAP, "text \"$n\" $i\n ", i.toLong(), i.toLong())
+                for (i in 0 until each) l.step("t$n-$i", StepKind.TAP, "text \"$n\" $i\n\u2028", i.toLong(), i.toLong())
             }
         }
         threads.forEach { it.start() }
