@@ -1,0 +1,220 @@
+package com.chrisuthe.carsurvey.core
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+
+class LogThreadTest {
+    private val tmp = TemporaryFolder()
+
+    /** Each test runs on a thread of its own, so that a deadlock fails it instead of hanging the build. */
+    @get:Rule val rules: RuleChain = RuleChain.outerRule(tmp).around(Timeout.seconds(30))
+
+    private val clock = HandClock()
+    private val dir by lazy { File(tmp.root, "log") }
+    private val disk = Block()
+    private val diskThreads = CopyOnWriteArrayList<Thread>()
+    private var made: LogThread? = null
+
+    @After fun tearDown() {
+        disk.open()
+        made?.close(5_000)
+    }
+
+    private fun log(capacity: Int = 20_000, onOpen: () -> Unit = {}): LogThread {
+        val free = { diskThreads += Thread.currentThread(); Long.MAX_VALUE }
+        val events = EventLog(dir, free, 1L shl 40, 0L) { f ->
+            diskThreads += Thread.currentThread()
+            onOpen()
+            FileOutputStream(f, true)
+        }
+        return LogThread(events, clock, capacity).also { made = it }
+    }
+
+    /** A log whose thread is stuck in the disk with one step, and nothing queued behind it. */
+    private fun stuck(capacity: Int): LogThread {
+        val l = log(capacity) { disk() }
+        l.step("first", StepKind.TAP, "")
+        disk.awaitEntered()
+        return l
+    }
+
+    private fun value(code: Int = 10, v: Int = 1) =
+        Record.Value(7, code, intArrayOf(v), null, null, null, clock.elapsedMs())
+
+    private fun raw() = Record.RawFrame(1019, 0x21, 1, intArrayOf(5), true, clock.elapsedMs())
+    private fun summary() = Record.RawSummary(emptyMap())
+    private fun lines(name: String) = File(dir, name).let { if (it.exists()) it.readLines() else emptyList() }
+    private fun tooSlow(n: Int, what: String) = "dropped $n $what: storage too slow"
+
+    @Test fun `one daemon thread makes every disk call`() {
+        val l = log()
+        l.event(value())
+        l.event(raw())
+        l.step("s", StepKind.TAP, "x")
+        l.flush()
+        assertTrue(l.close(5_000))
+        val t = diskThreads.distinct().single()
+        assertTrue(t !== Thread.currentThread())
+        assertEquals("survey-log", t.name)
+        assertTrue(t.isDaemon)
+    }
+
+    @Test fun `lines keep their order and the time they were given at`() {
+        val l = stuck(100)
+        val t0 = clock.elapsedMs()
+        l.step("a", StepKind.TAP, "")
+        l.event(summary())
+        clock.advance(700)
+        clock.wall += 700
+        l.step("b", StepKind.TAP, "")
+        clock.advance(9_000)
+        disk.open()
+        assertTrue(l.close(5_000))
+        val steps = lines("steps.jsonl")
+        assertEquals(listOf("first", "a", "b"), steps.map { it.substringAfter("\"step\":\"").substringBefore('"') })
+        assertTrue(steps[1], steps[1].startsWith("{\"t\":$t0,\"w\":${clock.wall - 700},"))
+        assertTrue(steps[2], steps[2].startsWith("{\"t\":${t0 + 700},\"w\":${clock.wall},"))
+        assertTrue(lines("events.jsonl").single().startsWith("{\"t\":$t0,"))
+    }
+
+    @Test fun `newSection takes its place in the order`() {
+        val l = log()
+        l.event(value())
+        l.event(value())
+        l.newSection()
+        l.event(value())
+        assertTrue(l.close(5_000))
+        assertEquals(2, lines("events.jsonl").size)
+    }
+
+    @Test fun `no call waits for a stuck disk`() {
+        val l = stuck(100)
+        val done = thread(isDaemon = true) {
+            l.event(value()); l.event(raw()); l.step("s", StepKind.TAP, ""); l.newSection(); l.flush()
+            l.problem("p"); l.problems
+        }
+        done.join(5_000)
+        assertFalse("a caller waited for the disk", done.isAlive)
+    }
+
+    @Test fun `raw frames are dropped first, then values, and steps last of all`() {
+        val l = stuck(10)
+        repeat(7) { l.event(value(code = it)) }
+        l.event(raw()) // the 8th is the last one under 80%
+        l.event(raw())
+        assertEquals(listOf(tooSlow(1, "raw frames")), l.problems)
+        l.event(value(code = 8))
+        l.event(value(code = 9)) // full
+        l.event(value(code = 11))
+        l.event(summary())
+        l.event(raw())
+        assertEquals(setOf(tooSlow(2, "raw frames"), tooSlow(2, "values")), l.problems.toSet())
+        repeat(2_000) { l.step("s$it", StepKind.TAP, "") }
+        assertEquals(2, l.problems.size)
+        l.step("too many", StepKind.TAP, "")
+        assertEquals(
+            setOf(tooSlow(2, "raw frames"), tooSlow(2, "values"), tooSlow(1, "steps")),
+            l.problems.toSet(),
+        )
+        disk.open()
+        assertTrue(l.close(5_000))
+        assertEquals(10, lines("events.jsonl").size)
+        assertEquals(1, lines("events.jsonl").count { "\"raw\"" in it })
+        assertEquals(2_001, lines("steps.jsonl").size)
+        assertFalse(lines("steps.jsonl").any { "too many" in it })
+    }
+
+    @Test fun `a new section is never dropped`() {
+        val l = stuck(2)
+        l.event(value())
+        l.event(value(code = 11))
+        repeat(2_001) { l.step("s", StepKind.TAP, "") }
+        assertEquals(listOf(tooSlow(1, "steps")), l.problems)
+        l.newSection()
+        disk.open()
+        eventually("drained") { lines("steps.jsonl").size == 2_001 }
+        l.event(value())
+        assertTrue(l.close(5_000))
+        assertEquals(3, lines("events.jsonl").size)
+    }
+
+    @Test fun `what is new is flushed when 2 s have passed, and not before`() {
+        val l = log()
+        l.event(value())
+        clock.advance(1_999)
+        l.step("seen", StepKind.TAP, "")
+        eventually("the step is written") { lines("steps.jsonl").size == 1 }
+        assertEquals(emptyList<String>(), lines("events.jsonl"))
+        clock.advance(2_000)
+        eventually("flushed") { lines("events.jsonl").size == 1 }
+        l.event(value(v = 2))
+        l.step("seen", StepKind.TAP, "")
+        eventually("the step is written") { lines("steps.jsonl").size == 2 }
+        assertEquals(1, lines("events.jsonl").size)
+        clock.advance(2_000)
+        eventually("flushed again") { lines("events.jsonl").size == 2 }
+    }
+
+    @Test fun `flush does not wait for the 2 s`() {
+        val l = log()
+        l.event(value())
+        l.flush()
+        eventually("flushed") { lines("events.jsonl").size == 1 }
+    }
+
+    @Test fun `close takes nothing more`() {
+        val l = log()
+        l.step("a", StepKind.TAP, "")
+        assertTrue(l.close(5_000))
+        l.step("b", StepKind.TAP, "")
+        l.event(value())
+        assertTrue(l.close(5_000))
+        assertEquals(1, lines("steps.jsonl").size)
+        assertEquals(0, lines("events.jsonl").size)
+    }
+
+    @Test fun `close gives up on a stuck disk, and what was queued is still written when it comes back`() {
+        val l = stuck(100)
+        l.step("later", StepKind.TAP, "")
+        assertFalse(l.close(50))
+        disk.open()
+        eventually("drained") { lines("steps.jsonl").size == 2 }
+        assertTrue(l.close(5_000))
+    }
+
+    @Test fun `an interrupted close still drains`() {
+        val l = stuck(100)
+        l.step("later", StepKind.TAP, "")
+        var result: Boolean? = null
+        var flag = false
+        val t = thread(isDaemon = true) { result = l.close(60_000); flag = Thread.currentThread().isInterrupted }
+        eventually("waiting") { t.state == Thread.State.TIMED_WAITING }
+        t.interrupt()
+        disk.open()
+        t.join(5_000)
+        assertEquals(true, result)
+        assertTrue(flag)
+        assertEquals(2, lines("steps.jsonl").size)
+    }
+
+    @Test fun `problems are its own and the log's, each once`() {
+        val l = log { throw IOException("secret path") }
+        l.problem("mine")
+        l.problem("mine")
+        l.step("s", StepKind.TAP, "")
+        eventually("the log's problem") { l.problems.size == 2 }
+        assertEquals(listOf("mine", "steps: IOException"), l.problems)
+    }
+}
