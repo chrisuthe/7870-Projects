@@ -207,7 +207,7 @@ the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
 - Raw bytes (1019 and 1052) are parsed into frames before anything is written:
   first as `2E type len payload ck` with the checksum verified (wiki page 15),
   reassembling across chunks. A chunk that does not start with or continue such a
-  frame is accepted as `type len payload` only if `len` matches its length exactly.
+  frame is accepted as `type len payload` only if `len` is at least 1 and matches its length exactly.
   The shape is decided per id and per connection, by whichever comes first: 3 frames
   with a good checksum, or 8 exact `type len payload` chunks; until then frames are held
   in memory, at most 64 KB, and keep the time they arrived. Bytes that fit neither are
@@ -217,6 +217,8 @@ the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
 - **Known handlers** (bases 379 and 25): frames are written whole, except type
   `0x08` and `0x64` (code 202's text), which keep type and length only. Type `0x30`
   (box version) is kept whole on these handlers even though it is text.
+- The id counts only once it was reported in the current connection. Until then everything
+  is treated as another id, and the tick below has no effect.
 - **Any other id:** only frame type, length, count and whether the payload changed
   are written, and value codes with more than 4 ints have their values masked. A
   tick on the run's first screen, off by default, says "include full raw data for this
