@@ -31,7 +31,9 @@ HVAC.
   screen, large targets, every step skippable, stop and resume at any point.
 - Any screen size, portrait or landscape, 768x1024 first.
 - As much data as possible from one sitting.
-- Useful on other FYT cars too: everything except the touch tests is generic.
+- As generic as it can be while still answering this tester's email (owner,
+  2026-11-28). Everything specific to a car lives in a **car profile** (below);
+  adding a car means adding a profile, not changing the app.
 
 ## Non-goals (pass 1)
 
@@ -131,6 +133,19 @@ Read from code unless marked. Nothing here has been tried on a CTS.
 - A GitHub Actions workflow runs the `:core` tests and assembles the APK when
   `survey/**` changes.
 
+## Car profiles
+
+Compiled-in data, never read from a file or the network, so nobody can add a
+command without a code change and a review. A profile holds: a name; the CAN ids it
+may press buttons on; the module-7 command code; the touch tests (index, expected
+code, direction, undo index); the live-signal limits; the codes that stop testing;
+the sentinel values; the confirmations to ask for; and the CAN settings to suggest
+as runs. A command code must be below 1000 and may not be 6.
+
+The first and only profile is **Cadillac CTS (BNR)**: ids 1507707 and 1573243,
+command code 10, and the values in *Touch tests* below. It suggests the runs CTS_L,
+CTS_H and XP. A car with no profile gets every capture, with no touch tests.
+
 ## Parts
 
 - **VendorBus** (app): binds, registers, delivers `(module, code, ints, floats,
@@ -212,24 +227,27 @@ the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
 
 ## Flow
 
-Home lists the sections, each with its finished steps ticked, in any order:
-`Run 1: current setting`, `Run 2: CTS_L`, `Run 3: CTS_H`, `Run 4: XP`, `Audio`,
-`Radio`, `Drive`, `Apps and restarts`, `Notes`, `EXPORT`. Run 1 is suggested first.
-First launch explains what the app does and does not do, then asks for each
-optional permission with its reason.
+First launch explains what the app does and does not do, asks for each optional
+permission with its reason, and asks which car it is: one entry per profile, or
+"Another car". Home lists the sections, each with its finished steps ticked, in any
+order: the runs, `Audio`, `Radio`, `Drive`, `Apps and restarts`, `Notes`, `EXPORT`.
+The runs are `Current setting`, then the ones the chosen profile suggests, then any
+the tester adds with ADD ANOTHER CAN SETTING (they type its name as the unit shows it).
+`Current setting` is suggested first.
 
-A run starts by showing the live CAN id. Runs 2-4 first ask the tester to write
+A run starts by showing the live CAN id. Every other run first asks the tester to write
 down or photograph the current entry, then to choose the named entry in the head
 unit's own CAN settings and come back. The app goes on as soon as code 1000 is the
 expected id, including when it already is. If it is another id, the app says so,
 records what it is, and offers to carry on read-only.
 
 Ids of 0 or below are ignored everywhere. The **original id** is the first one ever seen after install, kept across restarts.
-The end of runs 2-4, and EXPORT, ask them to put the original entry back and check
+The end of every run but `Current setting`, and EXPORT, ask them to put the original entry back and check
 that code 1000 matches it.
 
-Run 4 (XP) accepts any id with base 25, and any other id the tester says is the
-XP entry they mean; they type its name as the unit shows it.
+A suggested run names the ids or the base it expects (XP: base 25). Added runs expect
+nothing. Whatever the run, touch tests are offered only when the live id belongs to a
+profile.
 
 Every step writes START, the exact prompt shown, each tap, and END, so signals
 can be matched to actions.
@@ -272,7 +290,7 @@ Order as listed. Each is offered once and can be repeated.
   exception is the recovery release below), repeats on hold, or runs as a batch.
 - **Gate, checked at the tap and again in the sender** (all times are
   `elapsedRealtime`; the unit's clock jumps at boot):
-  - connected, and the id reported in this connection is exactly 1507707 or 1573243;
+  - connected, and the id reported in this connection is exactly one of the profile's;
   - a six-part confirmation: in Park with the brake on; engine running; climate on;
     AUTO off, set with the car's own button; fan in the middle of its range;
     temperature in the middle of its range. Given within 10 minutes, and since the
@@ -311,7 +329,8 @@ Order as listed. Each is offered once and can be repeated.
   press in the table, and is not held to the 21 and 27 range vetoes, which the press
   being undone may itself have crossed. Every other gate condition applies.
 - **Stop rule**, judged only in the 5 s after a press: code 10, 15, 16, 49 or 65
-  changed; or 27 or 21 moved the wrong way between two non-sentinel values. A/C and
+  changed; or 27 or 21 moved the wrong way between two non-sentinel values (an UNDO's
+  right way is the opposite of its test's). A/C and
   recirculation have no wrong way. A stop ends touch tests for this run and says to
   use the car's own controls. One UNDO of that press is still offered, through the
   same gate (with the undo exception above), unless code 10 changed.
