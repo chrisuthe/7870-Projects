@@ -1667,6 +1667,23 @@ class PressSequencerTest {
         assertEquals(listOf(release), next.allSent())
     }
 
+    @Test fun `a new sequencer takes over a press that was open and not in flight at shutdown`() {
+        val old = Rig()
+        old.sink.onPress = { old.seq.onDisconnected(); throw IOException("dead") }
+        assertTrue(old.submit()); old.awaitStillOpen()
+        assertTrue(old.seq.shutdown())
+        assertTrue(old.seq.open); assertEquals(listOf(press), old.sent())
+        assertEquals(OpenPress(3, L, BOOT, WALL), old.journal())
+
+        val new = Rig(id = null)
+        assertTrue(new.seq.open); assertFalse(new.seq.lockedOut); assertFalse(new.submit())
+        new.seq.onConnected(L); new.awaitClosed()
+        assertNull(new.journal())
+        assertTrue(new.submit(allowed(test = fanUp))); new.awaitClosed()
+        assertEquals(listOf(release, 10 to 1, 10 to 0), new.allSent())
+        assertEquals("the old one is dead", listOf(press), old.sent())
+    }
+
     @Test fun `shutdown stops the threads`() {
         val r = Rig(timings = QUICK_DOG)
         val b = r.stuckPress()

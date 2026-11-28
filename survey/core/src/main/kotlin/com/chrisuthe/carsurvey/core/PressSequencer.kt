@@ -26,10 +26,11 @@ data class Timings(
  * journal, [recheck] and [log] always run without the lock.
  *
  * The owner's part. A process has one sequencer per journal file, and the constructor throws
- * IllegalStateException if the file is owned. So it is created once, inside something that lives as
- * long as the process, and never replaced; whatever comes and goes (a service) uses that one. It stays
- * bound to the car and keeps getting every callback and [tick] until [shutdown] has returned true. If
- * the owner lets go of it before that, nothing in this process can release a press that is still open.
+ * IllegalStateException if the file is owned. So it is kept in something that lives as long as the
+ * process, and not replaced before [shutdown] has returned true; whatever comes and goes (a service)
+ * uses that one. Until then it stays bound to the car and keeps getting every callback and [tick]: if
+ * the owner lets go of it earlier, nothing in this process can release a press that is still open. A
+ * new one built after that takes over an open press from the journal.
  */
 class PressSequencer(
     private val sink: CommandSink,
