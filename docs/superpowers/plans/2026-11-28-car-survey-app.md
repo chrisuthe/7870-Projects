@@ -170,7 +170,7 @@ Each `{ }` body is exactly the cases in its comment.
   - `data class OpenPress(val n: Int, val id: Int, val bootCount: Int, val wallMs: Long)`
   - `class PressJournal(file: File)`: `fun open(p: OpenPress)`, `fun close()`, `fun read(): OpenPress?`. `open` and `close` call `FileDescriptor.sync()`. An unreadable or torn file reads as null only if it is empty; otherwise it reads as `OpenPress(n = -1, ...)`, which locks out.
   - `data class Timings(val releaseAfterMs: Long = 100, val watchdogMs: Long = 1000, val retryEveryMs: Long = 100, val retryForMs: Long = 2000, val recoverWithinMs: Long = 10_000)`
-  - `class PressSequencer(sink: CommandSink, journal: PressJournal, bootCount: () -> Int, recheck: (GateResult.Allowed) -> Boolean, timings: Timings = Timings(), log: (String) -> Unit)`:
+  - `class PressSequencer(sink: CommandSink, journal: PressJournal, bootCount: () -> Int, recheck: (GateResult.Allowed) -> Boolean, timings: Timings = Timings(), wallMs: () -> Long, log: (String) -> Unit)` (wallMs is recorded in the journal and decides nothing):
     - `fun submit(allowed: GateResult.Allowed): Boolean` (false if a press is open or locked out; at most one press per call)
     - `fun onConnected(id: Int?)`, `fun onId(id: Int)`, `fun onDisconnected()`, `fun onAcc(on: Boolean)`, `fun testerPowerCycled()`, `fun tick(nowMs: Long)`
     - `val open: Boolean`, `val lockedOut: Boolean`, `fun shutdown()`
