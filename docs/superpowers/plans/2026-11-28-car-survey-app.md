@@ -236,7 +236,7 @@ Each `{ }` body is exactly the cases in its comment.
 
 **Interfaces:**
 - Produces: `data class Frame(val type: Int, val payload: IntArray)`; `class FrameParser { fun reset(); fun onChunk(ints: IntArray): List<Frame>; val shape: Shape; val unparsedBytes: Long; val leadingBytes: Map<Int, Int> }`; `enum class Shape { UNDECIDED, BOX_2E, TYPE_LEN }`.
-- Bytes are masked with `and 0xFF` (the second path delivers signed ints). While undecided, both parsers run over held chunks (64 KB at most); the first to 20 frames wins and its held frames are returned. `reset()` is called on every id change and connection. A `TYPE_LEN` chunk is accepted only if `payload length == len`.
+- Bytes are masked with `and 0xFF` (the second path delivers signed ints). While undecided, both parsers run over held chunks (64 KB at most); the first to 3 `BOX_2E` frames or 8 `TYPE_LEN` frames wins and its held frames are returned. `reset()` is called on every id change and connection. A `TYPE_LEN` chunk is accepted only if `payload length == len`.
 
 - [ ] **Step 1: Write the failing tests**
 

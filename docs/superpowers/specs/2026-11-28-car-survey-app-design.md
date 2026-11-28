@@ -198,15 +198,22 @@ the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
 ## Privacy filter (core, applied before anything is written)
 
 - Before a run, the screen asks the tester to turn Bluetooth off on their phone.
-- Module 7 codes 115 and 202: dropped. Every other module-7 string except 1005
-  becomes `<string N chars>`. Radio strings (RDS text) likewise.
+- Module 7 codes 115 and 202: dropped. Strings are written only for MAIN 34 (the MCU
+  version) and module 7 code 1005 (the box version). Every other string on every module
+  becomes `<string N chars>`.
+- Module-7 codes of 1000 and up, other than 1019 and 1052, with more than 4 values have
+  them masked on every id: some carry raw bytes. Events for a module or code that is
+  not in the registration table are dropped.
 - Raw bytes (1019 and 1052) are parsed into frames before anything is written:
   first as `2E type len payload ck` with the checksum verified (wiki page 15),
   reassembling across chunks. A chunk that does not start with or continue such a
   frame is accepted as `type len payload` only if `len` matches its length exactly.
-  The shape is decided per id and per connection, by whichever has parsed 20 frames
-  first; until then chunks are held in memory, at most 64 KB. Bytes that fit neither
-  are counted, with a histogram of leading bytes, and not written.
+  The shape is decided per id and per connection, by whichever comes first: 3 frames
+  with a good checksum, or 8 exact `type len payload` chunks; until then frames are held
+  in memory, at most 64 KB, and keep the time they arrived. Bytes that fit neither are
+  counted, with a histogram of leading bytes, and not written. Whatever the shape, the
+  number of chunks and bytes, and histograms of chunk sizes and first bytes, are written
+  at the end of a section.
 - **Known handlers** (bases 379 and 25): frames are written whole, except type
   `0x08` and `0x64` (code 202's text), which keep type and length only. Type `0x30`
   (box version) is always kept whole.
