@@ -52,7 +52,10 @@ sealed interface Record {
     data class RawSummary(val sources: Map<Int, RawSource>) : Record
 }
 
-/** Every map is sorted by its key, so it does not show the order in which bytes arrived. */
+/**
+ * Every map is sorted by its key, so it does not show the order in which bytes arrived. The two byte
+ * histograms are empty when there were fewer than 8 chunks.
+ */
 data class RawSource(
     val chunks: Long,
     val bytes: Long,

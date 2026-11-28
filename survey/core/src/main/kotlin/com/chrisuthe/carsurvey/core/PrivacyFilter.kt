@@ -145,15 +145,16 @@ class PrivacyFilter {
 
         fun summary(): RawSource {
             val allSizes = TreeMap(sizes)
+            val enough = chunks >= MIN_HISTOGRAM_CHUNKS
             if (otherSizes > 0) allSizes[OTHER_SIZES] = otherSizes
             return RawSource(
                 chunks = chunks,
                 bytes = bytes,
                 shape = parser.shape,
                 unparsedBytes = parser.unparsedBytes,
-                leadingBytes = Collections.unmodifiableMap(TreeMap(parser.leadingBytes)),
+                leadingBytes = if (enough) Collections.unmodifiableMap(TreeMap(parser.leadingBytes)) else emptyMap(),
                 sizes = Collections.unmodifiableMap(allSizes),
-                firstBytes = Collections.unmodifiableMap(TreeMap(firstBytes)),
+                firstBytes = if (enough) Collections.unmodifiableMap(TreeMap(firstBytes)) else emptyMap(),
             )
         }
 
@@ -183,6 +184,9 @@ class PrivacyFilter {
         const val PHONE_TYPE = 0x08
         const val MAX_SIZES = 64
         const val MIN_FIRST_BYTE_CHUNK = 3
+
+        /** Fewer chunks than this, and a byte histogram would name their bytes. */
+        const val MIN_HISTOGRAM_CHUNKS = 8L
         const val OTHER_SIZES = -1
         const val EXACT_PROPERTY = "ro.boot.verifiedbootstate"
         val PROPERTY_PREFIXES = listOf(

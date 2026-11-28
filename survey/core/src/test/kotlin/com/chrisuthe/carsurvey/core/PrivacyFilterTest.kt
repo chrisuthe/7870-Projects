@@ -644,7 +644,7 @@ class PrivacyFilterTest {
         assertNull(f.rawSummary())
 
         f.raw(intArrayOf(-1, 200, 3))
-        val one = RawSource(1, 3, Shape.UNDECIDED, 0, emptyMap(), mapOf(3 to 1), mapOf(255 to 1))
+        val one = RawSource(1, 3, Shape.UNDECIDED, 0, emptyMap(), mapOf(3 to 1), emptyMap())
         assertEquals(Record.RawSummary(mapOf(1019 to one)), f.rawSummary())
         repeat(8) { f.raw(tl(0x0B, intArrayOf(1, 2))) }
         f.raw(intArrayOf(0x0C, 9, 1))
@@ -654,7 +654,7 @@ class PrivacyFilterTest {
             leadingBytes = mapOf(255 to 1, 0x0C to 1), sizes = mapOf(3 to 2, 4 to 8),
             firstBytes = mapOf(255 to 1, 0x0B to 8, 0x0C to 1),
         )
-        val b = RawSource(1, 5, Shape.UNDECIDED, 0, emptyMap(), mapOf(5 to 1), mapOf(0x2E to 1))
+        val b = RawSource(1, 5, Shape.UNDECIDED, 0, emptyMap(), mapOf(5 to 1), emptyMap())
         val want = Record.RawSummary(mapOf(1019 to a, 1052 to b))
         assertEquals(want, f.rawSummary())
         assertEquals("reading it does not reset it", want, f.rawSummary())
@@ -702,6 +702,43 @@ class PrivacyFilterTest {
         assertEquals(Shape.TYPE_LEN, t.shape)
         for (keys in listOf(t.leadingBytes.keys, t.sizes.keys, t.firstBytes.keys)) assertEquals(keys.sorted(), keys.toList())
         assertEquals(listOf(4, 5, 20, 100, 250), t.leadingBytes.keys.toList())
+    }
+
+    @Test fun `a code with fewer than 8 chunks has no byte histograms`() {
+        for (code in listOf(1019, 1052)) {
+            val other = if (code == 1019) 1052 else 1019
+            val f = PrivacyFilter()
+            fun of(c: Int) = f.rawSummary()!!.sources.getValue(c)
+            repeat(3) { f.raw(box(0x40, plain), code) }
+            repeat(4) { f.raw(intArrayOf(9, 9, 9), code) }
+            repeat(20) { f.raw(intArrayOf(5, 5, 5), other) } // the other code's chunks do not count here
+            val seven = of(code)
+            assertEquals(emptyMap<Int, Int>(), seven.firstBytes)
+            assertEquals(emptyMap<Int, Int>(), seven.leadingBytes)
+            assertEquals(mapOf(5 to 20), of(other).firstBytes)
+            assertEquals(7L, seven.chunks)
+            assertEquals(3L * 14 + 12, seven.bytes)
+            assertEquals(mapOf(3 to 4, 14 to 3), seven.sizes)
+            assertEquals(Shape.BOX_2E, seven.shape)
+            assertEquals(12L, seven.unparsedBytes)
+
+            f.raw(box(0x40, plain), code)
+            val eight = of(code)
+            assertEquals(mapOf(0x2E to 4, 9 to 4), eight.firstBytes)
+            assertEquals(mapOf(9 to 1), eight.leadingBytes)
+        }
+    }
+
+    @Test fun `a confirmation's summary of one or two chunks names no byte`() {
+        for (n in 1..2) {
+            val f = decided(cts)
+            f.onConnected()
+            repeat(n) { f.raw(intArrayOf(9, 9, 9)) }
+            val s = (f.onId(cts).single() as Record.RawSummary).sources.getValue(1019)
+            assertEquals(n.toLong(), s.chunks)
+            assertEquals(emptyMap<Int, Int>(), s.firstBytes)
+            assertEquals(emptyMap<Int, Int>(), s.leadingBytes)
+        }
     }
 
     @Test fun `first bytes ignore chunks of fewer than 3 bytes`() {
