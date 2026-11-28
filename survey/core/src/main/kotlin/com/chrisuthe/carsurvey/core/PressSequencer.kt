@@ -125,7 +125,8 @@ class PressSequencer(
     /** Off and then on again, both while locked out, is a power cycle. */
     fun onAcc(on: Boolean): Unit = step { after ->
         if (!isLockedOut || shutDown) return@step
-        if (!on) accWasOff = true else if (accWasOff) clear(after)
+        if (on && accWasOff) clear(after)
+        accWasOff = !on
     }
 
     fun testerPowerCycled(): Unit = step { after ->
@@ -186,7 +187,10 @@ class PressSequencer(
             return true
         }
         attempt("press") { sink.send(press) }
-        synchronized(lock) { p.returned = true }
+        synchronized(lock) {
+            p.returned = true
+            clearWhenJobEnds = false // The press may have landed after that power cycle.
+        }
         watch.cancel(false)
         pause(timings.releaseAfterMs)
         return release(p, retries)

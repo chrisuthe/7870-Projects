@@ -953,16 +953,83 @@ class PressSequencerTest {
         }
     }
 
-    @Test fun `a power cycle during a job applies when the job ends without a release`() {
-        for (signal in powerCycles) {
+    private val releaseBlockers = listOf<(PressSequencer) -> Unit>({ it.onDisconnected() }, { it.onId(OTHER) })
+
+    @Test fun `a power cycle before a stuck press lands does not clear it`() {
+        for (signal in powerCycles) for (block in releaseBlockers) for (throws in listOf(false, true)) {
             val r = Rig()
-            val b = r.stuckPress()
+            val b = Block()
+            r.sink.onPress = { b(); if (throws) throw IOException("dead") }
+            assertTrue(r.submit())
+            b.awaitEntered()
             r.lockOutByTicks()
             signal(r.seq)
-            r.seq.onId(OTHER)
+            block(r.seq)
+            b.open(); r.awaitStillOpen()
+            assertTrue(r.seq.lockedOut); assertTrue(r.seq.open); assertFalse(r.submit())
+            assertEquals(3, r.journal()?.n); assertEquals(listOf(press), r.sent())
+
+            r.seq.onAcc(true)
+            assertTrue("the 0 went with the dropped signal", r.seq.lockedOut)
+            signal(r.seq)
+            assertFalse(r.seq.lockedOut); assertFalse(r.seq.open); assertNull(r.journal())
+            assertEquals(listOf(press), r.allSent())
+        }
+    }
+
+    @Test fun `a press that lands after the power cycle is still released when its id is back`() {
+        val r = Rig()
+        val b = r.stuckPress()
+        r.lockOutByTicks()
+        r.seq.testerPowerCycled()
+        r.seq.onDisconnected()
+        b.open(); r.awaitStillOpen()
+        r.seq.onConnected(L); r.awaitClosed()
+        assertFalse(r.seq.lockedOut); assertNull(r.journal())
+        assertEquals(listOf(press, release), r.allSent())
+    }
+
+    @Test fun `a second off and on that ends after the press landed clears`() {
+        val r = Rig()
+        val b = r.stuckPress()
+        r.lockOutByTicks()
+        r.seq.onAcc(false); r.seq.onAcc(true); r.seq.onAcc(false)
+        r.seq.onDisconnected()
+        b.open(); r.awaitStillOpen()
+        assertTrue(r.seq.lockedOut)
+        r.seq.onAcc(true)
+        assertFalse(r.seq.lockedOut); assertFalse(r.seq.open); assertNull(r.journal())
+    }
+
+    @Test fun `a power cycle after the press returned applies when the job ends without a release`() {
+        for (signal in powerCycles) for (block in releaseBlockers) {
+            val r = Rig()
+            val b = Block()
+            r.sink.onRelease = { b(); throw IOException("no") }
+            assertTrue(r.submit())
+            b.awaitEntered()
+            r.lockOutByTicks()
+            signal(r.seq)
+            assertTrue(r.seq.lockedOut); assertEquals(3, r.journal()?.n)
+            block(r.seq)
             b.open(); r.awaitClosed()
             assertFalse(r.seq.lockedOut); assertNull(r.journal())
-            assertEquals(listOf(press), r.allSent())
+            assertEquals(listOf(press, release), r.allSent())
+        }
+    }
+
+    @Test fun `a power cycle while the recheck hangs changes nothing, as nothing is sent`() {
+        for (signal in powerCycles) {
+            val r = Rig()
+            val b = Block()
+            r.recheck = { b(); true }
+            r.submit(); b.awaitEntered()
+            r.lockOutByTicks()
+            signal(r.seq)
+            assertTrue(r.seq.lockedOut)
+            b.open(); r.awaitClosed()
+            assertFalse(r.seq.lockedOut); assertNull(r.journal())
+            assertEquals(none, r.allSent())
         }
     }
 
