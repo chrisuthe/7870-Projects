@@ -386,7 +386,7 @@ default, is ticked. Also our own process exit reasons, boot time and uptime.
 
 ## Permissions
 
-`FOREGROUND_SERVICE`, `POST_NOTIFICATIONS`, `ACCESS_FINE_LOCATION` (speed only,
+`FOREGROUND_SERVICE`, `POST_NOTIFICATIONS`, `ACCESS_FINE_LOCATION` with `ACCESS_COARSE_LOCATION` (Android 12 and later ignore a request for FINE alone; speed only,
 optional), `PACKAGE_USAGE_STATS` (optional), `QUERY_ALL_PACKAGES` (to find `com.syu.*` and
 `com.fyt.*` packages we do not know about; no other package name is recorded by it).
 No INTERNET, RECORD_AUDIO, CAMERA, contacts or phone.
