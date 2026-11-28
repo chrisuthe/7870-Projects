@@ -222,7 +222,7 @@ the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
   tick on the run's first screen, off by default, says "include full raw data for this
   setting; it could contain phone or media text" and writes frames whole except
   `0x08`.
-- In every case, a payload with 8 or more consecutive printable ASCII or UTF-16
+- In every other case, a payload with 8 or more consecutive printable ASCII or UTF-16
   characters keeps type and length only.
 - GPS: speed and accuracy only. Coordinates, bearing and altitude are never
   written.
