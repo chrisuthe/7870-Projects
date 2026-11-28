@@ -306,14 +306,16 @@ Order as listed. Each is offered once and can be repeated.
 - **Release guarantee.** Press and release go out in order from one dedicated
   thread that does not depend on the screen:
   1. A journal line (N, id, boot count, time) is synced to disk.
-  2. The press is sent as a blocking call.
+  2. The gate is asked once more, and the press is sent as a blocking call, unless there
+     was any connect, disconnect or id change since it was accepted, or shutdown began.
   3. 100 ms after it returns or throws, the release is sent. A release that throws
      is retried every 100 ms for 2 s.
   4. If the press has not returned after 1 s, a second thread sends a release
      anyway, and step 3 still sends its own when the press returns, so the last
      message to the box is always a release.
   5. After a release returns without throwing, the journal line is closed and synced.
-  A clean shutdown waits for this sequence to finish.
+  A clean shutdown waits for this sequence to finish. Only one sequencer per journal may
+  exist in the process, until a shutdown has confirmed that nothing of it can still send.
 - **Recovery.** If a press is open (retries ran out, `com.syu.ms` died, or the
   process was killed), the release alone is sent as soon as there is a connection
   whose id equals the journal's. It skips the confirmation, motion and spacing
@@ -323,7 +325,8 @@ Order as listed. Each is offered once and can be repeated.
 - **Lockout.** If the id differs, or 10 s after connecting the release has not gone
   out, nothing more is sent, touch tests are locked, and the screen says "switch
   the car off and on before continuing". Any of these clears it: the release goes
-  out; the boot count changes; MAIN 50 goes 0 to 1; or the tester taps "I switched the
+  out; the boot count changes; MAIN 50 goes 1 to 0 to 1 on one connection (a 0 straight
+  after connecting may only be the service starting up); or the tester taps "I switched the
   car off and on".
   A signal that comes while a send is still running waits for it to end. If that send
   was a press that returned after the signal and no release went out, the signal is
