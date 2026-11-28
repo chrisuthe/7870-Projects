@@ -115,7 +115,8 @@ class Progress(private val file: File) {
             val crc = CRC32().apply { update(body) }.value
             val bytes = "$MAGIC $VERSION ${crc.toString(16)}\n".toByteArray(Charsets.UTF_8) + body
             FileOutputStream(part).use { it.write(bytes); it.fd.sync() }
-            if (file.exists()) Files.move(file.toPath(), bak.toPath(), REPLACE_EXISTING)
+            // Only a right file may replace the .bak; a wrong one must not destroy the last good copy.
+            if (readChecked(file) != null) Files.move(file.toPath(), bak.toPath(), REPLACE_EXISTING)
             try {
                 Files.move(part.toPath(), file.toPath(), ATOMIC_MOVE)
             } catch (e: AtomicMoveNotSupportedException) {
@@ -144,19 +145,24 @@ class Progress(private val file: File) {
     // ---- reading ----
 
     private fun load() {
-        var existed = false
-        for ((i, f) in listOf(file, bak, part).withIndex()) {
-            if (!f.exists()) continue
-            if (i < 2) existed = true // a bad temp file alone is only an interrupted first save
-            val body = try { checkedBody(f.readBytes()) } catch (t: Throwable) { null }
-            if (body != null) {
-                absorb(body)
-                if (i > 0) problemSet.add("progress: restored the previous copy")
-                return
-            }
+        val current = readChecked(file)
+        if (current != null) return absorb(current)
+        // A complete, synced temp file is the newest state when the current file is missing or wrong.
+        val newest = readChecked(part)
+        if (newest != null) {
+            if (file.exists()) problemSet.add(RESTORED)
+            return absorb(newest)
         }
-        if (existed) problemSet.add("progress: could not be read")
+        val previous = readChecked(bak)
+        if (previous != null) {
+            problemSet.add(RESTORED)
+            return absorb(previous)
+        }
+        if (file.exists() || bak.exists()) problemSet.add("progress: could not be read")
     }
+
+    private fun readChecked(f: File): String? =
+        try { if (f.exists()) checkedBody(f.readBytes()) else null } catch (t: Throwable) { null }
 
     /** The text after the header line, or null when the header or checksum is wrong. */
     private fun checkedBody(bytes: ByteArray): String? {
@@ -231,5 +237,6 @@ class Progress(private val file: File) {
     private companion object {
         const val MAGIC = "carsurvey-progress"
         const val VERSION = 1
+        const val RESTORED = "progress: restored the previous copy"
     }
 }

@@ -158,11 +158,42 @@ class ProgressTest {
         assertEquals(listOf("a"), done(q)); assertEquals(emptyList<String>(), q.problems)
     }
 
-    @Test fun `killed after the current file moved to bak and before the temp moved in`() {
+    @Test fun `killed after the current file moved to bak and before the temp moved in loses nothing`() {
         val (v1, v2) = versions("a", "b")
         bak.writeBytes(v1); part.writeBytes(v2)
         val q = loaded()
-        assertEquals(listOf("a"), done(q)); assertEquals(listOf("progress: restored the previous copy"), q.problems)
+        assertEquals(listOf("a", "b"), done(q)); assertEquals(emptyList<String>(), q.problems)
+    }
+
+    @Test fun `a wrong file with a good temp file uses the temp and says so`() {
+        val (v1, v2) = versions("a", "b")
+        file.writeBytes(v1.copyOf(6)); part.writeBytes(v2)
+        val q = loaded()
+        assertEquals(listOf("a", "b"), done(q)); assertEquals(listOf("progress: restored the previous copy"), q.problems)
+    }
+
+    @Test fun `a wrong file is never moved over a good bak`() {
+        val (v1, _) = versions("a", "b")
+        bak.writeBytes(v1); file.writeBytes(v1.copyOf(6))
+        val q = loaded()
+        q.mark(run, "button:c", Outcome.DONE, emptyMap())
+        assertEquals(v1.toList(), bak.readBytes().toList())
+        assertEquals(listOf("a", "c"), listOf("a", "c").filter { q.outcome(run, "button:$it") != null })
+    }
+
+    @Test fun `from a wrong file and a good bak, a save and then a kill before the last move still loads`() {
+        val (v1, _) = versions("a", "b")
+        bak.writeBytes(v1); file.writeBytes(v1.copyOf(6))
+        val q = loaded()
+        q.mark(run, "button:c", Outcome.DONE, emptyMap())
+        val saved = file.readBytes()
+        // undo the last move: temp file complete, file wrong again
+        part.writeBytes(saved); file.writeBytes(saved.copyOf(6))
+        val r = loaded()
+        assertEquals(Outcome.DONE, r.outcome(run, "button:c")); assertEquals(Outcome.DONE, r.outcome(run, "button:a"))
+        // and a kill while the temp is half written falls back to the untouched bak
+        part.writeBytes(saved.copyOf(saved.size / 2))
+        assertEquals(Outcome.DONE, loaded().outcome(run, "button:a")); assertNull(loaded().outcome(run, "button:c"))
     }
 
     @Test fun `killed in that gap with the temp file half written`() {
