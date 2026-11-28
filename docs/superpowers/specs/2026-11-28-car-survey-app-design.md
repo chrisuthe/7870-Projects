@@ -1,6 +1,6 @@
 # Car Survey: a guided capture app for someone else's car
 
-**Status:** reviewed (builder check done), awaiting the owner's approval.
+**Status:** approved 2026-11-28.
 
 "The owner" below is the repo owner. "The tester" is the person whose car it is.
 
@@ -224,7 +224,7 @@ unit's own CAN settings and come back. The app goes on as soon as code 1000 is t
 expected id, including when it already is. If it is another id, the app says so,
 records what it is, and offers to carry on read-only.
 
-The **original id** is the first one ever seen after install, kept across restarts.
+Ids of 0 or below are ignored everywhere. The **original id** is the first one ever seen after install, kept across restarts.
 The end of runs 2-4, and EXPORT, ask them to put the original entry back and check
 that code 1000 matches it.
 
@@ -270,7 +270,8 @@ Order as listed. Each is offered once and can be repeated.
 
 - One tap sends one press and its release. Nothing sends by itself (the one
   exception is the recovery release below), repeats on hold, or runs as a batch.
-- **Gate, checked at the tap and again in the sender:**
+- **Gate, checked at the tap and again in the sender** (all times are
+  `elapsedRealtime`; the unit's clock jumps at boot):
   - connected, and the id reported in this connection is exactly 1507707 or 1573243;
   - a six-part confirmation: in Park with the brake on; engine running; climate on;
     AUTO off, set with the car's own button; fan in the middle of its range;
@@ -307,12 +308,13 @@ Order as listed. Each is offered once and can be repeated.
 - After a press: watch 5 s, show the signal before and after, and ask "Did the
   car actually change?" YES / NO / NOT SURE, because a box can echo a change the
   car never made. Offer UNDO if the signal moved or they said YES. Undo is the
-  press in the table.
+  press in the table, and is not held to the 21 and 27 range vetoes, which the press
+  being undone may itself have crossed. Every other gate condition applies.
 - **Stop rule**, judged only in the 5 s after a press: code 10, 15, 16, 49 or 65
   changed; or 27 or 21 moved the wrong way between two non-sentinel values. A/C and
   recirculation have no wrong way. A stop ends touch tests for this run and says to
   use the car's own controls. One UNDO of that press is still offered, through the
-  same gate, unless code 10 changed.
+  same gate (with the undo exception above), unless code 10 changed.
 - After two tests in a row with no signal change and an answer of NO, offer to stop.
 
 ### Audio
