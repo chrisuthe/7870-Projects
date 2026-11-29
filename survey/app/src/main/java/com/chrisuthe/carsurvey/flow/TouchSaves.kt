@@ -9,12 +9,17 @@ import com.chrisuthe.carsurvey.core.Unseen
 
 /** What is saved of the touch tests. It decides nothing of what is shown or sent. */
 internal class TouchSaves(private val flow: Flow) {
-    /** [watching] is the test of which something may be out, its undo if [undo]; [ended] the round that they ended. */
-    data class Record(val stopped: String?, val watching: String?, val undo: Boolean, val ended: Int?)
+    /**
+     * [watching] is the test of which something may be out, its undo if [undo]; [ended] the round that they ended;
+     * [shown] whether the tester has seen that they have [stopped].
+     */
+    data class Record(val stopped: String?, val watching: String?, val undo: Boolean, val ended: Int?, val shown: Boolean)
 
     fun record(s: SectionId): Record {
         val a = flow.saved(s, TESTS)?.answers.orEmpty()
-        return Record(a[STOPPED], a[WATCHING]?.substringBefore(' '), a[WATCHING]?.endsWith(OF_UNDO) ?: false, a[ENDED]?.toIntOrNull())
+        return Record(
+            a[STOPPED], a[WATCHING]?.substringBefore(' '), a[WATCHING]?.endsWith(OF_UNDO) ?: false, a[ENDED]?.toIntOrNull(), a[SHOWN] == "true",
+        )
     }
 
     fun setRecord(s: SectionId, r: Record) {
@@ -23,6 +28,7 @@ internal class TouchSaves(private val flow: Flow) {
         r.stopped?.let { a[STOPPED] = it }
         r.watching?.let { a[WATCHING] = if (r.undo) it + OF_UNDO else it }
         r.ended?.let { a[ENDED] = it.toString() }
+        if (r.shown) a[SHOWN] = "true"
         flow.mark(s, TESTS, Outcome.DONE, a)
     }
 
@@ -116,7 +122,7 @@ internal class TouchSaves(private val flow: Flow) {
         } else if (undo.isNotEmpty()) {
             flow.mark(s, id, Outcome.DONE, known + undo)
         }
-        setRecord(s, r.copy(stopped = r.stopped ?: KILLED, watching = null, undo = false))
+        setRecord(s, r.copy(stopped = r.stopped ?: if (r.undo) KILLED_UNDO else KILLED, watching = null, undo = false))
         skipRest(s, flow.startOf(s).again, STOPPED, except = id)
     }
 
@@ -133,11 +139,13 @@ internal class TouchSaves(private val flow: Flow) {
         private const val WATCHING = "watching"
         private const val OF_UNDO = " undo"
         private const val ENDED = "ended"
+        private const val SHOWN = "shown"
         const val WHY = AnswerKeys.WHY
 
         /** Why, where there is no more to be said than this. */
         const val STOPPED = "stopped"
         const val NOT_WATCHED = Unseen.NOT_WATCHED
+        const val UNDO_NOT_WATCHED = "undo not watched"
         const val KILLED = Unseen.KILLED
         const val KILLED_UNDO = "killed in the undo"
         const val NO_EFFECT = "no effect"

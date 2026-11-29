@@ -223,6 +223,9 @@ internal class Flow(
         return id != null && nowMs() - breakMs >= STEADY_MS
     }
 
+    /** Whether the app is on the screen. */
+    val onScreen: Boolean get() = shownMs != null
+
     /** Whether the step that is shown may begin to watch, or go on. */
     val mayWatch: Boolean get() = mayWatch(live)
 
@@ -464,7 +467,11 @@ internal class Flow(
 
     private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round ->
         stepsOf(s).firstOrNull { !has(s, it.id, round) }
-            ?: if (tests.stopped(s)) null else tests.testsOf(s).firstOrNull { !tests.settled(s, it, round) }
+            ?: tests.testsOf(s).let { all ->
+                val open = all.firstOrNull { !tests.settled(s, it, round) }
+                // Nothing is left to do of tests that have ended, but that they have is shown once.
+                if (!tests.stopped(s)) open else if (tests.mustShow(s)) open ?: all.firstOrNull() else null
+            }
     }
 
     /** The section that RESUME goes to, if there is something left to do in it. */
@@ -777,8 +784,10 @@ internal class Flow(
         saveStart(s, info)
         car.step(START, StepKind.ANSWER, info.answers().entries.joinToString(" ") { "${it.key}=${it.value}" })
         car.step(START, StepKind.END, "done")
-        val first = allOf(s).firstOrNull { it.id == p.resume && !again } ?: firstLeft(s) ?: return endOfRun(s)
-        enterStep(s, first, p.redo, id)
+        val resumed = allOf(s).firstOrNull { it.id == p.resume && !again }
+        val first = resumed ?: firstLeft(s) ?: return endOfRun(s)
+        val toShow = resumed == null && first is Step.Touch && tests.mustShow(s)
+        enterStep(s, first, p.redo || toShow, id)
     }
 
     /** The tick comes before a step if the messages of [id] are not known. */

@@ -248,6 +248,7 @@ internal object Words {
     const val CYCLED = "Did you switch the ignition off, and on again?"
     const val TESTS_END = "Tests end for this run. Use the car's own controls."
     const val MAYBE = "The button may have been pressed once."
+    private const val UNDO_MAYBE = "The undo may have been sent."
     private const val FAILED = "The press may not have arrived."
     private const val UNDO_NOT_SENT = "The undo was not sent."
     private const val HELD_OPEN = "A button press may not have been let go."
@@ -291,6 +292,8 @@ internal object Words {
         StopReason.WRONG_WAY -> "The signal changed in the wrong direction."
         null -> when (reason) {
             TouchSaves.NOT_WATCHED -> "The car's answer was not seen. $MAYBE"
+            TouchSaves.UNDO_NOT_WATCHED -> "The car's answer to the undo was not seen. $UNDO_MAYBE"
+            TouchSaves.KILLED_UNDO -> "The app was closed while an undo was being watched, so the car's answer to it was not seen. $UNDO_MAYBE"
             TouchSaves.KILLED -> "The app was closed while a press was being watched, so the car's answer was not seen. $MAYBE"
             else -> "The tests of this run were stopped before."
         }
@@ -323,7 +326,7 @@ internal object Words {
     fun test(page: TestPage, v: TouchRun, tests: TouchFlow, state: EngineState?): List<Said> = buildList {
         val label = v.test.label
         val undo = tests.undoLabel(v.test)
-        v.notTaken?.let { add(Said(it.text, warn = true)) }
+        if (tests.hasButton) v.notTaken?.let { add(Said(it.text, warn = true)) }
         v.refusal?.let { add(Said(if (v.ofUndo) "$UNDO_NOT_SENT " + undoRefusal(it) else refusal(it), warn = true)) }
         if (v.notSent) add(Said(if (v.ofUndo) UNDO_NOT_SENT else "It was not sent.", warn = true))
         val result = v.result

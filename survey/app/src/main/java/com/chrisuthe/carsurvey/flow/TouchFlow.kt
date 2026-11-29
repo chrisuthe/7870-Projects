@@ -113,6 +113,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     /** Whether there is nothing left to do of [test] in the round [round]. */
     fun settled(s: SectionId, test: Step, round: Int): Boolean = saves.settled(s, test.id, round)
 
+    /** Whether the tests of [s] have ended, and the tester was never shown that. */
+    fun mustShow(s: SectionId): Boolean = saves.record(s).run { stopped != null && !shown }
+
     /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */
     fun testsOf(s: SectionId): List<Step.Touch> = saves.testsOf(s)
 
@@ -131,6 +134,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
                 else -> false
             }
         }
+
+    /** Whether there is a SEND or an UNDO on the page. */
+    val hasButton: Boolean get() = page == TestPage.TEST || undoOffered
 
     /** What the undo of [test] presses. */
     fun undoLabel(test: TouchTest): String =
@@ -179,7 +185,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             is TouchEvent.NotWatched -> {
                 p.over = true
                 v.notWatched(p.isUndo, e.sendFailed)
-                saves.stopped(v, TouchSaves.NOT_WATCHED)
+                saves.stopped(v, if (p.isUndo) TouchSaves.UNDO_NOT_WATCHED else TouchSaves.NOT_WATCHED)
                 if (p.isUndo) saves.keep(v, TouchSaves.NOT_ANSWERED) else saves.saveDone(v)
                 skipOthers(v)
             }
@@ -337,9 +343,10 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     fun notTaken(label: String, why: Finger.No, drawn: Flow.Drawn) {
         val on = drawn.test ?: return
         car.step(on.step.id, StepKind.TAP, "$label (refused: ${why.log})")
-        // One of them says that the page is another one by now. It says to tap again, so not if a tap was taken since.
+        // One of them says that the page is another one by now. It says to tap again, so not if a tap was taken since,
+        // and not where there is nothing to tap.
         val still = if (drawn.page == TestPage.TEST) on.phase == TouchRun.Phase.READY else on.result != null && !on.undone && !otherPress
-        if (drawn == flow.drawn() || (why == Finger.No.PAGE_CHANGED && on === visit && still)) on.notTaken = why
+        if (drawn == flow.drawn() || (why == Finger.No.PAGE_CHANGED && on === visit && still && hasButton)) on.notTaken = why
     }
 
     /** YES, NO or NOT SURE. */
@@ -392,6 +399,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
                 v.seen() // Why they end comes after it.
                 logPage()
             }
+            p == TestPage.DONE_BEFORE && mustShow(v.section) -> enter(v.section, v.step, fresh = true, done = true)
             p == TestPage.STOP -> {
                 saves.skipRest(v.section, v.round, TouchSaves.STOPPED, except = v.step.id)
                 if (!v.pressed) saves.markSkippedIfOpen(v)
@@ -462,6 +470,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     private fun logPage() {
         val v = visit ?: return
         val p = page ?: return
+        if (p == TestPage.STOP && flow.onScreen && mustShow(v.section)) saves.setRecord(v.section, saves.record(v.section).copy(shown = true))
         val text = text().joinToString(" ") { it.text }
         val now = Triple(v, p, if (p == TestPage.LOCKOUT) text else v.undone)
         if (now == logged) return
