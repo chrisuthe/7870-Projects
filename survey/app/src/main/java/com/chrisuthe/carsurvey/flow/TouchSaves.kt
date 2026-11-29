@@ -124,7 +124,7 @@ internal class TouchSaves(private val flow: Flow) {
     }
 
     fun skipRest(s: SectionId, round: Int, why: String, except: String? = null) {
-        for (t in testsOf(s)) if (t.id != except && !flow.has(s, t.id, round)) markSkipped(s, t.id, round, why)
+        for (t in begunWith(s)) if (t.id != except && !flow.has(s, t.id, round)) markSkipped(s, t.id, round, why)
     }
 
     fun markSkippedIfOpen(v: TouchRun) {
@@ -163,11 +163,20 @@ internal class TouchSaves(private val flow: Flow) {
         setRecord(s, r.over().copy(stopped = r.stopped ?: why, shown = false, undoUnseen = unseen))
     }
 
-    /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */
+    /**
+     * The tests of a run, by the id that it was begun with. None if it was carried on without them, or if that id is
+     * not the chosen car's.
+     */
     fun testsOf(s: SectionId): List<Step.Touch> {
+        val info = flow.startOf(s)
+        return if (info.withoutTests || flow.isOtherCar(info.id)) emptyList() else begunWith(s)
+    }
+
+    /** The same, whichever car is chosen now: what is settled of them does not depend on that. */
+    private fun begunWith(s: SectionId): List<Step.Touch> {
         if (!s.isRun) return emptyList()
         val info = flow.startOf(s)
-        val profile = info.id?.takeIf { !info.withoutTests }?.let(Profiles::forId)
+        val profile = info.id?.takeIf { !info.carriedOn }?.let(Profiles::forId)
         return profile?.touches.orEmpty().map { Step.Touch(it) }
     }
 

@@ -69,6 +69,7 @@ class Progress(private val file: File) {
     private val problemSet = LinkedHashSet<String>()
     private var original: Int? = null
     private var lost = false
+    @Volatile
     private var profile: String? = null
     private var raw: Set<SectionId> = emptySet()
     private var added: List<String> = emptyList()
@@ -125,8 +126,9 @@ class Progress(private val file: File) {
             }
         }
 
+    /** The car that the tester chose. Reading it never waits for the disk: the gate of the presses does. */
     var profileKey: String?
-        get() = synchronized(lock) { profile }
+        get() = profile
         set(value) = changed { profile = value }
 
     var rawIncluded: Set<SectionId>

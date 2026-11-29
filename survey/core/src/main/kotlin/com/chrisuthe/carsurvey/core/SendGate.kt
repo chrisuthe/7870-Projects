@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Refusal {
     NOT_CONNECTED, WRONG_ID, NOT_CONFIRMED, MOVING, TOO_SOON, PRESS_OPEN, LOCKED_OUT,
-    VETO_AUTO, VETO_FAN, VETO_TEMP, VETO_POWER, STOPPED, NOT_ON_LIST,
+    VETO_AUTO, VETO_FAN, VETO_TEMP, VETO_POWER, STOPPED, NOT_ON_LIST, WRONG_CAR,
 }
 
 /** Where pressing stands. [undoAllowed] is the one test that may be undone now, if any. */
@@ -35,9 +35,10 @@ sealed interface GateResult {
 
 /**
  * Decides whether one button press may be sent now. Anything it cannot be sure of is refused, and a
- * time that has gone backwards counts against the press. May be called from any thread.
+ * time that has gone backwards counts against the press. May be called from any thread. [chosenCar] gives the key of
+ * the profile that the tester chose, or something else if they chose none. It is asked each time, and may not wait.
  */
-class SendGate(private val state: VehicleState) {
+class SendGate(private val state: VehicleState, private val chosenCar: () -> String?) {
     private class Confirmation(val items: Set<Confirm>, val atMs: Long, val epoch: Int)
 
     @Volatile
@@ -71,6 +72,7 @@ class SendGate(private val state: VehicleState) {
         if (!connected) return GateResult.Refused(Refusal.NOT_CONNECTED)
         val profile = id?.let(Profiles::forId) ?: return GateResult.Refused(Refusal.WRONG_ID)
         val why = when {
+            chosenCar() != profile.key -> Refusal.WRONG_CAR
             test !in profile.touches || (isUndo && status.undoAllowed != test) -> Refusal.NOT_ON_LIST
             status.lockedOut -> Refusal.LOCKED_OUT
             status.open -> Refusal.PRESS_OPEN

@@ -231,6 +231,9 @@ internal class Flow(
     /** The car or the details are changed, from Home. */
     private var editing = false
 
+    /** The car that was chosen here, which the store may not know yet. */
+    private var chosenCar: String? = null
+
     /** The section that was started last, which the store may not know yet. */
     private var lastStarted: SectionId? = null
 
@@ -240,6 +243,11 @@ internal class Flow(
     val original: Int? get() = snap.originalId ?: state?.originalId
     val originalLost: Boolean get() = snap.originalLost
     fun title(s: SectionId): String = snap.survey.title(s)
+
+    /** Whether the touch tests of [id], if it has any, are not for the car that was chosen. */
+    fun isOtherCar(id: Int?): Boolean = isOtherCar(id, chosenCar ?: snap.profileKey)
+
+    private fun isOtherCar(id: Int?, key: String?): Boolean = id?.let(Profiles::forId)?.let { it.key != key } ?: false
 
     /** Whether the section of [run] is being recorded. Just after the start the state may not say so yet. */
     val recording: Boolean
@@ -382,7 +390,9 @@ internal class Flow(
         if (!r.entered || id == null) return !moved
         if (r.startId == null) {
             r.startId = id
-            saveStart(r.section, startOf(r.section).next(id, r.withoutTests, again = false))
+            val info = startOf(r.section).next(id, r.withoutTests, again = false, isOtherCar(id))
+            r.withoutTests = info.withoutTests
+            saveStart(r.section, info)
         } else if (id != r.startId) {
             if (!moved) car.step(START, StepKind.SIGNAL, "id=$id")
             moved = true
@@ -445,6 +455,12 @@ internal class Flow(
 
     /** [key] is a profile's, or [OTHER_CAR]. */
     fun chooseCar(key: String) {
+        // First, so that no kill leaves the car without it.
+        for (s in (snap.outcomes.keys + mine.keys.map { it.first }).filter { it.isRun }) {
+            val info = startOf(s)
+            if (isOtherCar(info.id, key) && !info.otherCar) saveStart(s, info.ofOtherCar())
+        }
+        chosenCar = key
         store.setProfile(key)
         if (editing) {
             place = Place.More
@@ -673,7 +689,7 @@ internal class Flow(
         }
         val info = StartInfo.of(saved(s, START)?.answers)
         val id = live
-        val viaStart = Place.Start(s, stepId, stayWithoutTests = info?.withoutTests ?: false)
+        val viaStart = Place.Start(s, stepId, stayWithoutTests = info?.carriedOn ?: false)
         if (!RunStart.resumesAt(id, expected(s, id), info)) {
             endRun()
             place = viaStart
@@ -793,7 +809,7 @@ internal class Flow(
             place = Place.Again(p.start, id, p.withoutTests)
         } else {
             logStart(p.start.section, "Resumed")
-            enterRun(p.start, id, info.withoutTests, p.start.again)
+            enterRun(p.start, id, info.carriedOn, p.start.again)
         }
     }
 
@@ -878,10 +894,10 @@ internal class Flow(
         val r = run ?: return
         val s = p.section
         r.startId = id
-        r.withoutTests = r.withoutTests || withoutTests
+        val info = startOf(s).next(id, r.withoutTests || withoutTests, again, isOtherCar(id))
+        r.withoutTests = info.withoutTests
         r.entered = true
         r.busy = null
-        val info = startOf(s).next(id, r.withoutTests, again)
         saveStart(s, info)
         car.step(START, StepKind.ANSWER, info.answers().entries.joinToString(" ") { "${it.key}=${it.value}" })
         car.step(START, StepKind.END, "done")

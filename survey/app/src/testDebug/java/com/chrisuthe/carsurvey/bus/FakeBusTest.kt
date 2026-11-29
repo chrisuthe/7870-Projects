@@ -242,7 +242,7 @@ class FakeBusTest {
             override fun bootCount() = 1
         }
         val log = LogThread(EventLog(tmp.root, { Long.MAX_VALUE }), clock)
-        val engine = Engine(bus, PressJournal(File(tmp.root, "press")), log, Progress(File(tmp.root, "progress")), clock)
+        val engine = Engine(bus, PressJournal(File(tmp.root, "press")), log, Progress(File(tmp.root, "progress")).also { it.profileKey = "cts-bnr" }, clock)
         val touches = CopyOnWriteArrayList<TouchEvent>()
         engine.addObserver(object : EngineObserver {
             override fun onState(s: EngineState) = Unit

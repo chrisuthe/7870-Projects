@@ -67,12 +67,13 @@ class EngineTest {
         tickEveryMs: Long? = null,
         onDisk: () -> Unit = {},
         private val journalFile: File = File(tmp.root, "press"),
+        car: String? = "cts-bnr",
     ) : EngineObserver {
         val bus = FakeBus()
         val dir = File(tmp.root, name)
         val journal = HookFile(journalFile)
         val progressFile = HookFile(File(tmp.root, "progress"))
-        val progress = Progress(progressFile)
+        val progress = Progress(progressFile).also { it.profileKey = car }
         val log = LogThread(
             EventLog(dir, { Long.MAX_VALUE }, 1L shl 40, 0L) { onDisk(); FileOutputStream(it, true) }, clock,
         )
@@ -921,6 +922,75 @@ class EngineTest {
         r.tick(20_000)
         assertEquals(r.refused(Refusal.LOCKED_OUT), r.touch())
         assertTrue(r.state.lockedOut)
+    }
+
+    @Test fun `every chosen car with every id, press and undo`() {
+        for (car in listOf(null, "other", "cts-bnr")) for (id in listOf(L, H, 25, OTHER)) {
+            val at = "$car-$id"
+            val r = Rig(name = at, journalFile = File(tmp.root, "press-$at"), car = car).ready(id)
+            val why = if (id != L && id != H) Refusal.WRONG_ID else if (car != "cts-bnr") Refusal.WRONG_CAR else null
+            for (undo in listOf(false, true)) {
+                val e = if (undo) r.undo() else r.touch()
+                assertEquals(at, if (why == null) TouchEvent.Accepted(tempUp, undo, 0) else r.refused(why, undo = undo), e)
+                if (why == null) { r.closed(); r.finish() }
+            }
+            assertEquals(at, if (why == null) listOf(press, release, 2 to 1, 2 to 0) else emptyList<Pair<Int, Int>>(), r.bus.sent())
+            r.down()
+        }
+    }
+
+    @Test fun `another car that is chosen between the gate's two answers is seen by the second, press and undo`() {
+        for (undo in listOf(false, true)) for (car in listOf("other", null)) {
+            val r = Rig(name = "$undo-$car", journalFile = File(tmp.root, "press-$undo-$car")).ready()
+            if (undo) { r.pressed(); r.finish(); r.bus.sends.clear() }
+            val b = block()
+            r.journal.hook = { if (Thread.currentThread().name == "press-sender") b() }
+            assertEquals(TouchEvent.Accepted(tempUp, undo, 0), if (undo) r.undo() else r.touch())
+            b.awaitEntered()
+            val allowed = r.pending().allowed
+            assertTrue(r.engine.touches.recheck(allowed))
+            r.progress.profileKey = car
+            assertFalse(r.engine.touches.recheck(allowed))
+            b.open()
+            r.closed()
+            r.tick(5_000)
+            assertEquals(TouchEvent.NotSent(tempUp, undo, 0), r.next())
+            assertEquals("$undo $car", 0, r.bus.sends.size)
+            assertEquals(r.refused(Refusal.WRONG_CAR), r.touch())
+            r.progress.profileKey = "cts-bnr"
+            r.down()
+        }
+    }
+
+    @Test fun `a release does not ask for the chosen car, nor does one that a kill left`() {
+        val r = Rig().ready()
+        r.bus.onSend = { if (it.value == 1) r.progress.profileKey = "other" }
+        r.pressed()
+        assertEquals(listOf(press, release), r.bus.sent())
+        r.down()
+        for (car in listOf(null, "other")) {
+            val file = File(tmp.root, "left-$car")
+            PressJournal(file).open(OpenPress(3, L, clock.boot, 0))
+            val next = Rig(name = "left-$car-log", journalFile = file, car = car)
+            next.connect()
+            next.closed()
+            assertEquals("$car", listOf(release), next.bus.sent())
+            next.down()
+        }
+    }
+
+    @Test fun `neither of the gate's answers waits for the disk that the chosen car is saved on`() {
+        val r = Rig().ready()
+        r.settled()
+        val b = block()
+        r.progressFile.hook = { b() }
+        val saving = thread(isDaemon = true) { r.progress.addedRuns = listOf("x") }
+        b.awaitEntered()
+        r.pressed()
+        assertEquals(listOf(press, release), r.bus.sent())
+        assertTrue(saving.isAlive)
+        b.open()
+        saving.join(10_000)
     }
 
     /** Accepted, and held between the gate's two answers in the sender: the journal cannot be opened yet. */

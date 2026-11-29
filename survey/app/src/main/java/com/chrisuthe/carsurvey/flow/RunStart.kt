@@ -43,24 +43,40 @@ internal enum class Note {
 
 /**
  * How a run was started: the latest start, all of them in order, and how often it was started [again], which is
- * what tells its steps apart: a step with another number is not done in this round.
+ * what tells its steps apart: a step with another number is not done in this round. [otherCar] is whether it is without
+ * tests because its id was not the chosen car's at a start, or the car was changed since: then it stays so until it is
+ * started again. [carriedOn] is whether it is without them, also, because the tester carried on without them.
  */
-internal data class StartInfo(val id: Int?, val withoutTests: Boolean, val starts: List<Pair<Int?, Boolean>>, val again: Int) {
+internal data class StartInfo(
+    val id: Int?, val withoutTests: Boolean, val starts: List<Pair<Int?, Boolean>>, val again: Int, val otherCar: Boolean = false,
+    val carriedOn: Boolean = withoutTests && !otherCar,
+) {
     fun answers(): Map<String, String> = LinkedHashMap<String, String>().also { a ->
         id?.let { a[ID] = it.toString() }
         a[WITHOUT_TESTS] = withoutTests.toString()
         a[STARTS] = starts.joinToString(" ") { "${it.first ?: "-"}:${it.second}" }
         if (again > 0) a[AGAIN] = again.toString()
+        if (otherCar) a[OTHER_CAR] = "true"
+        if (otherCar && carriedOn) a[CARRIED_ON] = "true"
     }
 
-    fun next(id: Int?, withoutTests: Boolean, again: Boolean) =
-        StartInfo(id, withoutTests, starts + (id to withoutTests), this.again + if (again) 1 else 0)
+    /** [otherCar] is whether the id is not the chosen car's. */
+    fun next(id: Int?, withoutTests: Boolean, again: Boolean, otherCar: Boolean): StartInfo {
+        val other = otherCar || (this.otherCar && !again)
+        val without = withoutTests || other
+        return StartInfo(id, without, starts + (id to without), this.again + if (again) 1 else 0, other, withoutTests)
+    }
+
+    /** The car was changed to one that its id is not of. */
+    fun ofOtherCar() = copy(withoutTests = true, otherCar = true)
 
     companion object {
         const val ID = "id"
         const val AGAIN = "again"
         private const val WITHOUT_TESTS = "withoutTests"
         private const val STARTS = "starts"
+        private const val OTHER_CAR = "otherCar"
+        private const val CARRIED_ON = "carriedOn"
 
         val NONE = StartInfo(null, false, emptyList(), 0)
 
@@ -73,7 +89,8 @@ internal data class StartInfo(val id: Int?, val withoutTests: Boolean, val start
                 val n = a.toIntOrNull()
                 if ((n == null && a != "-") || (b != "true" && b != "false")) null else n to (b == "true")
             } ?: listOf(id to without) // As it was saved before there was a list.
-            return StartInfo(id, without, starts, answers[AGAIN]?.toIntOrNull() ?: 0)
+            val other = answers[OTHER_CAR] == "true"
+            return StartInfo(id, without, starts, answers[AGAIN]?.toIntOrNull() ?: 0, other, without && (!other || answers[CARRIED_ON] == "true"))
         }
     }
 }

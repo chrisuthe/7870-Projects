@@ -583,5 +583,6 @@ internal object Words {
         Refusal.VETO_POWER -> "The climate is off. Switch it on with the car's own button, then try again."
         Refusal.STOPPED -> "The button tests of this part have ended. Use the car's own controls."
         Refusal.NOT_ON_LIST -> "This button cannot be pressed from here."
+        Refusal.WRONG_CAR -> "The tests are only for the car that they were made for, and that is not the one that you chose."
     }
 }

@@ -16,9 +16,9 @@ class SendGateTest {
     private fun undoable(test: TouchTest) = idle.copy(undoAllowed = test)
 
     /** Connected on a profile id, everything confirmed, no signal live, no GPS. Allows fan_up at [NOW]. */
-    private inner class Rig(id: Int? = L, confirms: Set<Confirm> = cts.confirms) {
+    private inner class Rig(id: Int? = L, confirms: Set<Confirm> = cts.confirms, var car: String? = cts.key) {
         val state = VehicleState()
-        val gate = SendGate(state)
+        val gate = SendGate(state) { car }
 
         init {
             state.onConnected()
@@ -71,7 +71,7 @@ class SendGateTest {
     // Connection and id
 
     @Test fun `never connected and disconnected are refused`() {
-        val s = VehicleState(); val g = SendGate(s); g.confirm(cts.confirms, NOW)
+        val s = VehicleState(); val g = SendGate(s) { cts.key }; g.confirm(cts.confirms, NOW)
         assertRefused(NOT_CONNECTED, g.press(fan_up, idle, NOW))
         assertRefused(NOT_CONNECTED, g.undo(fan_up, undoable(fan_up), NOW))
         assertRefused(NOT_CONNECTED, rig { state.onDisconnected() })
@@ -82,10 +82,40 @@ class SendGateTest {
         for (id in listOf(2687350, 379, 25, 1507706, 1573244, 852347)) assertRefused(WRONG_ID, withId(id))
     }
 
+    @Test fun `every chosen car with every id, press and undo`() {
+        for (car in listOf(null, "", "other", "CTS-BNR", "cts-bnr ", cts.key)) for (id in listOf(L, H, 25, 2687350)) for (t in cts.touches) {
+            val r = Rig(id = id, car = car)
+            for (result in listOf(r.press(t), r.undo(t))) {
+                if (id !in cts.ids) assertRefused(WRONG_ID, result)
+                else if (car != cts.key) assertRefused(WRONG_CAR, result)
+                else allowed(result)
+            }
+        }
+    }
+
+    @Test fun `the chosen car is asked for each time`() {
+        val r = ready()
+        allowed(r.press())
+        r.car = "other"
+        assertRefused(WRONG_CAR, r.press()); assertRefused(WRONG_CAR, r.undo())
+        r.car = null
+        assertRefused(WRONG_CAR, r.press()); assertRefused(WRONG_CAR, r.undo())
+        r.car = cts.key
+        allowed(r.press()); allowed(r.undo())
+    }
+
+    @Test fun `another car comes after the id and before everything else`() {
+        val r = Rig(car = "other")
+        val status = PressStatus(open = true, lockedOut = true, stopped = true, undoAllowed = null, lastPressAtMs = NOW)
+        assertRefused(WRONG_CAR, r.press(fan_up.copy(n = 23), status))
+        r.v(1000, 25); assertRefused(WRONG_ID, r.press())
+        r.state.onDisconnected(); assertRefused(NOT_CONNECTED, r.press())
+    }
+
     @Test fun `no id yet is refused`() = assertRefused(WRONG_ID, connectedNoId())
 
     @Test fun `the profile is the one for the id now, not the original id`() {
-        val s = VehicleState(originalId = L); val g = SendGate(s)
+        val s = VehicleState(originalId = L); val g = SendGate(s) { cts.key }
         s.onConnected(); g.confirm(cts.confirms, NOW)
         assertRefused(WRONG_ID, g.press(fan_up, idle, NOW))
         s.onValue(7, 1000, intArrayOf(25)); g.confirm(cts.confirms, NOW)
@@ -99,7 +129,7 @@ class SendGateTest {
 
     @Test fun `never confirmed is refused`() {
         val s = VehicleState(); s.onConnected(); s.onValue(7, 1000, intArrayOf(L))
-        assertRefused(NOT_CONFIRMED, SendGate(s).press(fan_up, idle, NOW))
+        assertRefused(NOT_CONFIRMED, SendGate(s) { cts.key }.press(fan_up, idle, NOW))
     }
 
     @Test fun `confirmation lasts ten minutes`() {

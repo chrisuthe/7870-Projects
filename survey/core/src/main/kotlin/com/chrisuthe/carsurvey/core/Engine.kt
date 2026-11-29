@@ -33,7 +33,7 @@ class Engine internal constructor(
     internal val memory = PressMemory.of(journal).also {
         check(it.owned.compareAndSet(false, true)) { "another engine has the journal" }
     }
-    private val gate = SendGate(vehicle)
+    private val gate = SendGate(vehicle) { progress.profileKey }
     internal val filter = PrivacyFilter()
     internal val touches = Touches(vehicle, gate, bus, memory, thread, log, clock, ::valuesNow, { section }, ::emit)
     internal val sequencer = try {
