@@ -216,11 +216,16 @@ internal class PageView(
         to.addView(edit, wide().apply { setMargins(0, dp(4), 0, dp(8)) })
     }
 
-    /** Two in a row; the one that is left over has a row of its own. */
+    /**
+     * Two in a row; the one that is left over has a row of its own. On a low, wide screen up to four, as otherwise
+     * there would be no room for what is asked.
+     */
     private fun addButtons(to: LinearLayout, buttons: List<Btn>, now: () -> List<Btn>) {
-        buttons.indices.chunked(2).forEach { pair ->
+        val c = resources.configuration
+        val inRow = if (c.screenHeightDp < LOW && c.screenWidthDp >= WIDE) 4 else 2
+        buttons.indices.chunked(inRow).forEach { some ->
             val row = LinearLayout(context)
-            for (i in pair) row.addView(button(buttons[i]) { now().getOrNull(i) }, LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            for (i in some) row.addView(button(buttons[i]) { now().getOrNull(i) }, LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             to.addView(row, wide())
             rows += row
         }
@@ -271,6 +276,8 @@ internal class PageView(
 
     private companion object {
         const val BUTTON = 72
+        const val LOW = 640
+        const val WIDE = 900
         const val SETTLE_MS = 400L
         const val HIDDEN_MS = 1_000L
         const val TYPED_MAX = 200

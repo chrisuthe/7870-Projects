@@ -34,7 +34,7 @@ internal object Words {
         "Usually: Settings > Car settings > CAN or Factory settings. Some units ask for a password; your seller can tell you. " +
             "If you can't find it, tap HOME: nothing is lost."
     const val PUT_BACK =
-        "Choose the CAN setting $WHERE that is on the first one you wrote down or photographed, then come back here."
+        "Choose the CAN setting $WHERE that you had before: the first one you wrote down or photographed. Then come back here."
     const val UNCHANGED = "It is still the one from when you tapped I'M CHANGING IT NOW."
     const val NOT_WRITTEN = "The recording is not being saved. Storage may be full or broken."
     const val DETAILS_LOST = "Storage is low: some details are not being saved."
