@@ -105,7 +105,10 @@ class MainActivity : Activity() {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         contacts.on(event.actionMasked == MotionEvent.ACTION_DOWN, event.pointerCount)
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) flow.touched()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            flow.touched()
+            flow.firstTouch(event.getToolType(0), event.source, event.flags, event.pointerCount)
+        }
         return super.dispatchTouchEvent(event)
     }
 

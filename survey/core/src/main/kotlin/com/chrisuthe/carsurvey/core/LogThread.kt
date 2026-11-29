@@ -18,8 +18,16 @@ enum class Trouble {
  * The one thread that touches [log], behind a bounded queue. Only [close] and [drained] wait for anything: the
  * lock is only ever held for moving something in or out of the queue, never across the disk. Lines carry
  * the time at which they were given. Only the engine that has it closes it.
+ *
+ * Each problem is also written into the steps, once for all that share [told], which has those that were. Of lines
+ * that were dropped that is at most once a minute for each kind.
  */
-class LogThread(private val log: EventLog, private val clock: Clock, private val capacity: Int = 20_000) {
+class LogThread(
+    private val log: EventLog,
+    private val clock: Clock,
+    private val capacity: Int = 20_000,
+    private val told: MutableSet<String> = HashSet(),
+) {
     private enum class Kind(val label: String) { RAW("raw frames"), VALUE("values"), STEP("steps"), ORDER("") }
 
     private class Item(val elapsedMs: Long, val wallMs: Long, val write: EventLog.(Item) -> Unit)
@@ -46,7 +54,13 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
 
     // Only used on the thread.
     private var lastMs = 0L
+    private var lastWallMs = 0L
     private var newSinceMs: Long? = null
+
+    /** Of its own problems, those whose turn has come. */
+    private val arrived = LinkedHashSet<String>()
+    private var untold: List<String> = emptyList()
+    private val toldDropped = HashMap<Kind, Pair<Long, Long>>()
 
     init {
         Thread({ run() }, "survey-log").apply { isDaemon = true }.start()
@@ -55,8 +69,10 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
     /** One line per problem, and one per kind of line that had to be dropped, with how many there were. */
     val problems: List<String>
         get() = lock.withLock {
-            own + dropped.map { (kind, n) -> "dropped $n ${kind.label}: storage too slow" } + logProblems
+            own + dropped.map { (kind, n) -> tooSlow(kind, n) } + logProblems
         }.toList()
+
+    private fun tooSlow(kind: Kind, n: Long) = "dropped $n ${kind.label}: storage too slow"
 
     /** What is wrong now. Waits for nothing. */
     val trouble: Set<Trouble>
@@ -99,7 +115,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
     }
 
     fun problem(text: String) {
-        lock.withLock { own.add(text) }
+        lock.withLock { if (own.add(text)) give(Kind.ORDER) { arrived += text } }
     }
 
     /**
@@ -141,6 +157,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
                 val item = next()
                 if (item != null) {
                     lastMs = item.elapsedMs
+                    lastWallMs = item.wallMs
                     if (newSinceMs == null) newSinceMs = clock.elapsedMs()
                     item.write(log, item)
                 } else if (lock.withLock { closing && queue.isEmpty() }) {
@@ -149,6 +166,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
                 newSinceMs?.let { if (clock.elapsedMs() - it >= FLUSH_MS) sync(log) }
                 if (item == null && newSinceMs == null) log.lookAgain(clock.elapsedMs())
                 logProblems = log.problems
+                tell(isNew = item != null)
             } catch (t: Throwable) {
                 problem("log: ${t.javaClass.simpleName}")
             }
@@ -181,8 +199,25 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         log.lookAgain(lastMs)
     }
 
+    /** What could not be written is tried again when there [isNew] something else to write, and not by itself. */
+    private fun tell(isNew: Boolean) {
+        val drops = lock.withLock { dropped.toList() }
+        val before = untold
+        untold = (arrived + logProblems).filter { it !in told }
+        if (!isNew && untold == before) return
+        for (text in untold) tell(text)
+        val now = clock.elapsedMs()
+        for ((kind, n) in drops) {
+            val (known, at) = toldDropped[kind] ?: (0L to now - TOLD_EVERY_MS)
+            if (n != known && now - at >= TOLD_EVERY_MS && tell(tooSlow(kind, n))) toldDropped[kind] = n to now
+        }
+    }
+
+    private fun tell(text: String): Boolean = log.problem(text, lastMs, lastWallMs).also { if (it) told += text }
+
     private companion object {
         const val EXTRA_STEPS = 2_000
+        const val TOLD_EVERY_MS = 60_000L
 
         /** A kill may cost 2 s of what was recorded: this leaves time for the polling and for the disk. */
         const val FLUSH_MS = 1_500L

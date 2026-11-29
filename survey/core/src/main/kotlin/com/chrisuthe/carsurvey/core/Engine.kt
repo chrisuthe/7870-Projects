@@ -226,12 +226,15 @@ class Engine internal constructor(
             disconnected()
             thread.guard { log.newSection() }
             record { filter.onConnected() }
+            busLine("connected")
         }
 
         override fun onDisconnected() = post {
+            val was = vehicle.connected
             vehicle.onDisconnected()
             thread.guard { sequencer.onDisconnected() }
             disconnected()
+            if (was) busLine("disconnected")
         }
 
         override fun onEvent(module: Int, code: Int, ints: IntArray?, floats: FloatArray?, strings: Array<String>?) =
@@ -239,6 +242,11 @@ class Engine internal constructor(
     }
 
     // On the engine thread.
+
+    /** So that a car that says nothing can be told from a service that is not there. */
+    private fun busLine(text: String) {
+        if (section != null) thread.guard { log.step("bus", StepKind.SIGNAL, text) }
+    }
 
     /** What was known of the car is not any more. */
     private fun disconnected() {

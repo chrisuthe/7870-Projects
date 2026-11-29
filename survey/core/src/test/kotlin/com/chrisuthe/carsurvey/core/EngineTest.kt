@@ -188,6 +188,46 @@ class EngineTest {
 
     private fun Rig.frame(type: Int, vararg payload: Int) = bus.event(7, 1019, *box(type, *payload))
 
+    // What the recording says of itself
+
+    @Test fun `a connection that comes or goes in a section is in the steps, and one outside is not`() {
+        val r = Rig()
+        r.connect()
+        r.bus.disconnect(); r.connect()
+        r.section()
+        r.bus.disconnect(); r.sync()
+        r.bus.disconnect(); r.sync()
+        clock.advance(700)
+        r.connect()
+        r.bus.connect(); r.sync()
+        r.engine.endSection(); r.sync()
+        r.bus.disconnect(); r.connect()
+        r.down()
+        assertEquals(listOf("bus SIGNAL disconnected", "bus SIGNAL connected", "bus SIGNAL connected"), r.steps().filter { it.startsWith("bus ") })
+        val bus = r.file("steps.jsonl").lines().filter { "\"step\":\"bus\"" in it }
+        val at = bus.map { it.substringAfter("\"t\":").substringBefore(',').toLong() }
+        assertEquals("with the time of each", 700, at[1] - at[0])
+    }
+
+    @Test fun `a section without a connection has no such line, until there is one`() {
+        val r = Rig()
+        r.section()
+        r.bus.disconnect(); r.sync()
+        assertTrue(r.steps().none { it.startsWith("bus ") })
+        r.connect()
+        r.down()
+        assertEquals(listOf("bus SIGNAL connected"), r.steps().filter { it.startsWith("bus ") })
+    }
+
+    @Test fun `what a broken observer throws is one line in the steps, also without a section`() {
+        val r = Rig()
+        r.onValueHook = { throw IllegalStateException("secret") }
+        r.connect()
+        r.value(200, 1); r.value(200, 2)
+        r.down()
+        assertEquals(listOf("problem SIGNAL engine: IllegalStateException"), r.steps())
+    }
+
     // Rule 1 and 14: threads and observers
 
     @Test fun `everything runs on one named daemon thread`() {

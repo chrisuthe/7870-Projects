@@ -78,6 +78,8 @@ internal class Exporter(private val app: Context) : Exports, ExportUnit {
 
     override val problems: List<String> get() = Recorder.problems
 
+    override val toldProblems: Set<String> get() = Recorder.toldProblems
+
     override fun flushLog(timeoutMs: Long): Boolean = Recorder.flushLog(timeoutMs)
 
     override val wallMs: Long get() = System.currentTimeMillis()

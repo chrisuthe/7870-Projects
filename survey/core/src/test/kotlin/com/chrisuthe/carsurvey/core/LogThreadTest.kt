@@ -56,6 +56,7 @@ class LogThreadTest {
     private fun raw() = Record.RawFrame(1019, 0x21, 1, intArrayOf(5), true, clock.elapsedMs())
     private fun summary() = Record.RawSummary(emptyMap())
     private fun lines(name: String) = File(dir, name).let { if (it.exists()) it.readLines() else emptyList() }
+    private fun stepLines() = lines("steps.jsonl").count { "\"step\":\"problem\"" !in it }
     private fun tooSlow(n: Int, what: String) = "dropped $n $what: storage too slow"
 
     @Test fun `one daemon thread makes every disk call`() {
@@ -285,7 +286,7 @@ class LogThreadTest {
         assertTrue(l.close(5_000))
         assertEquals(10, lines("events.jsonl").size)
         assertEquals(1, lines("events.jsonl").count { "\"raw\"" in it })
-        assertEquals(2_001, lines("steps.jsonl").size)
+        assertEquals(2_001, stepLines())
         assertFalse(lines("steps.jsonl").any { "too many" in it })
     }
 
@@ -309,7 +310,7 @@ class LogThreadTest {
         assertEquals(listOf(tooSlow(1, "steps")), l.problems)
         l.newSection()
         disk.open()
-        eventually("drained") { lines("steps.jsonl").size == 2_001 }
+        eventually("drained") { stepLines() == 2_001 }
         l.event(value())
         assertTrue(l.close(5_000))
         assertEquals(3, lines("events.jsonl").size)
@@ -384,6 +385,173 @@ class LogThreadTest {
         assertEquals(true, result)
         assertTrue(flag)
         assertEquals(2, lines("steps.jsonl").size)
+    }
+
+    // --- problems as lines ------------------------------------------------------------------------
+
+    private val told: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet())
+
+    private fun telling(capacity: Int = 20_000, onOpen: (File) -> Unit = {}): LogThread {
+        val events = EventLog(dir, { free }, 1L shl 40, 0L) { f -> onOpen(f); Full(f) { full } }
+        return LogThread(events, clock, capacity, told).also { made = it }
+    }
+
+    /** What is found when something is written is told of behind it. */
+    private fun LogThread.told() = repeat(2) { settle() }
+
+    /** What is written of problems, as "t text". */
+    private fun problemLines() = lines("steps.jsonl").filter { "\"step\":\"problem\"" in it }.map { l ->
+        assertTrue(l, "\"kind\":\"SIGNAL\"" in l)
+        l.substringAfter("{\"t\":").substringBefore(',') + " " + l.substringAfter("\"text\":\"").substringBefore('"')
+    }
+
+    @Test fun `a problem is written once, when it arises, and without anything being recorded`() {
+        val l = telling()
+        val t0 = clock.elapsedMs()
+        l.problem("gps: SecurityException")
+        clock.advance(5_000)
+        l.problem("gps: SecurityException")
+        l.problem("bus: the vendor service refused")
+        l.told()
+        assertEquals(listOf("$t0 gps: SecurityException", "${t0 + 5_000} bus: the vendor service refused"), problemLines())
+        assertEquals(listOf("gps: SecurityException", "bus: the vendor service refused"), l.problems)
+        assertEquals(l.problems.toSet(), told.toSet())
+        repeat(20) { l.event(value(v = it)) }
+        assertTrue(l.close(5_000))
+        assertEquals(2, problemLines().size)
+    }
+
+    @Test fun `no one who reports a problem waits for the disk`() {
+        val l = stuck(100)
+        val t = thread(isDaemon = true) { l.problem("gps: SecurityException") }
+        t.join(5_000)
+        assertFalse(t.isAlive)
+        disk.open()
+        assertTrue(l.close(5_000))
+        assertEquals(1, problemLines().size)
+        assertEquals(listOf("survey-log"), diskThreads.map { it.name }.distinct())
+    }
+
+    @Test fun `the log's own problems are written too`() {
+        val events = EventLog(dir, { Long.MAX_VALUE }, 10, 0L) { FileOutputStream(it, true) }
+        val l = LogThread(events, clock).also { made = it }
+        l.event(value())
+        repeat(5) { l.event(raw()) }
+        assertTrue(l.close(5_000))
+        assertEquals(listOf("raw frames stopped: size limit"), problemLines().map { it.substringAfter(' ') })
+    }
+
+    @Test fun `one file that fails is told of in the other`() {
+        val events = EventLog(dir, { Long.MAX_VALUE }, 1L shl 40, 0L) { f -> Full(f) { f.name == "events.jsonl" } }
+        val l = LogThread(events, clock).also { made = it }
+        l.event(value())
+        l.told()
+        assertTrue(l.close(5_000))
+        assertEquals(listOf("events: IOException"), problemLines().map { it.substringAfter(' ') })
+    }
+
+    @Test fun `a problem that cannot be written is no new problem, and is written with the next line that can be`() {
+        full = true
+        var opens = 0
+        val l = telling { opens++ }
+        l.problem("gps: SecurityException")
+        l.told()
+        assertEquals(listOf("gps: SecurityException"), l.problems)
+        assertEquals(emptyList<String>(), problemLines())
+        val before = opens
+        Thread.sleep(300)
+        assertEquals("nobody asked for anything", before, opens)
+        full = false
+        clock.advance(2_000)
+        l.step("s", StepKind.TAP, "x")
+        l.told()
+        assertEquals(listOf("gps: SecurityException"), problemLines().map { it.substringAfter(' ') })
+        assertEquals(listOf("gps: SecurityException"), l.problems)
+    }
+
+    @Test fun `nothing that can be written ever ends, and costs one try a second`() {
+        full = true
+        var opens = 0
+        val l = telling { opens++ }
+        repeat(1_000) { l.step("s", StepKind.TAP, "$it") }
+        l.told()
+        assertEquals(listOf("steps: IOException"), l.problems)
+        assertTrue("$opens", opens <= 2)
+        Thread.sleep(200)
+        assertTrue("$opens", opens <= 2)
+        full = false
+        clock.advance(2_000)
+        l.step("s", StepKind.TAP, "x")
+        assertTrue(l.close(5_000))
+        assertEquals(listOf("steps: IOException"), problemLines().map { it.substringAfter(' ') })
+    }
+
+    @Test fun `dropped lines are told of once a minute for each kind, with how many there are by then`() {
+        var slow: Block? = null
+        val events = EventLog(dir, { Long.MAX_VALUE }, 1L shl 40, 0L) { f ->
+            object : FileOutputStream(f, true) {
+                override fun write(b: ByteArray, off: Int, len: Int) { slow?.invoke(); super.write(b, off, len) }
+            }
+        }
+        val l = LogThread(events, clock, 5).also { made = it }
+
+        /** The disk is stuck in a step while these are given. */
+        fun given(values: Int, raws: Int) {
+            val b = Block()
+            slow = b
+            l.step("s", StepKind.TAP, "")
+            b.awaitEntered()
+            slow = null
+            repeat(values) { l.event(value(v = it)) }
+            repeat(raws) { l.event(raw()) }
+            b.open()
+            l.told()
+        }
+
+        given(8, 0) // 3 of them too many
+        assertEquals(listOf("dropped 3 values: storage too slow"), problemLines().map { it.substringAfter(' ') })
+        given(6, 0)
+        assertEquals("within the minute", 1, problemLines().size)
+        clock.advance(59_000)
+        given(6, 0)
+        assertEquals(1, problemLines().size)
+        given(0, 6)
+        assertEquals("another kind", "dropped 2 raw frames: storage too slow", problemLines().last().substringAfter(' '))
+        clock.advance(1_000)
+        given(6, 0)
+        assertEquals("dropped 6 values: storage too slow", problemLines().last().substringAfter(' '))
+        clock.advance(120_000)
+        given(1, 0)
+        assertEquals("no more than before", 3, problemLines().size)
+    }
+
+    @Test fun `the next log does not tell again what was told`() {
+        val l = telling()
+        l.problem("gps: SecurityException")
+        assertTrue(l.close(5_000))
+        val next = telling()
+        next.problem("gps: SecurityException")
+        next.problem("tone: IOException")
+        assertTrue(next.close(5_000))
+        assertEquals(listOf("gps: SecurityException", "tone: IOException"), problemLines().map { it.substringAfter(' ') })
+    }
+
+    @Test fun `a problem after the close is kept and not written`() {
+        val l = telling()
+        assertTrue(l.close(5_000))
+        l.problem("tone: IOException")
+        assertEquals(listOf("tone: IOException"), l.problems)
+        assertEquals(emptyList<String>(), problemLines())
+        assertEquals(emptySet<String>(), told)
+    }
+
+    @Test fun `a problem line counts as no line that was dropped`() {
+        val l = stuck(0)
+        repeat(50) { l.problem("p$it") }
+        assertEquals(50, l.problems.size)
+        disk.open()
+        assertTrue(l.close(5_000))
+        assertEquals(50, problemLines().size)
     }
 
     @Test fun `problems are its own and the log's, each once`() {

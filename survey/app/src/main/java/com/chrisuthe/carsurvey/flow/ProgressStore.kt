@@ -48,7 +48,7 @@ internal fun surveyOf(profileKey: String?, added: List<String>) =
 /**
  * The one [Progress] of the process, which every engine is given too. Everything here happens in order on one
  * thread of its own, so that the main thread never waits for the disk: it only reads [snapshot]. [onChange] is
- * called on that thread.
+ * called on that thread, and so is [onProblem], once for each thing that goes wrong.
  *
  * Beside it there is the [LastFile], with the section that RESUME goes to and a second copy of the original id. If
  * the progress has no id, or cannot be read, the id comes from there, or from what a save that did not end left,
@@ -61,6 +61,7 @@ internal class ProgressStore(
         Executors.newSingleThreadExecutor { Thread(it, "survey-store").apply { isDaemon = true } },
     private val lastFile: LastFile = LastFile(dir),
     private val list: (File) -> Array<String>? = { it.list() },
+    private val onProblem: (String) -> Unit = {},
     private val onChange: () -> Unit = {},
 ) {
     private val loading = FutureTask { open() }
@@ -69,6 +70,7 @@ internal class ProgressStore(
     private val own = LinkedHashSet<String>()
     private var last = LastFile.Content(null, null)
     private var lastWritten: LastFile.Content? = null
+    private val told = HashSet<String>()
 
     @Volatile
     var snapshot = Snap()
@@ -186,9 +188,15 @@ internal class ProgressStore(
             problem(t)
             snapshot.copy(loaded = true, problems = (snapshot.problems + own).distinct())
         }
+        for (p in now.problems) if (told.add(p)) tell(p)
         if (now == snapshot) return
         snapshot = now
         onChange()
+    }
+
+    private fun tell(problem: String) = try {
+        onProblem(problem)
+    } catch (_: Throwable) { // Nothing more can be done with it, and what was saved is to be seen all the same.
     }
 
     private fun saveLast(p: Progress) {

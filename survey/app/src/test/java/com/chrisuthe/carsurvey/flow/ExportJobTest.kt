@@ -47,6 +47,10 @@ class ExportJobTest {
         var deviceOf: () -> DeviceReading = { reading() }
         override var idNow: Int? = original
         override var problems: List<String> = listOf("bus: bind SecurityException")
+        var toldFails = false
+        var onTold: () -> Unit = {}
+        override var toldProblems: Set<String> = emptySet()
+            get() = if (toldFails) throw IllegalStateException("secret") else field.also { onTold() }
         var flushed = true
         override var wallMs = 1_795_961_159_000
         override var freeBytes = Long.MAX_VALUE
@@ -137,6 +141,56 @@ class ExportJobTest {
     }
 
     private fun problems(report: String) = report.substringAfter("== Problems ==\n").substringBefore("\n\n").lines()
+
+    // What earlier processes said of themselves
+
+    private fun told(text: String) = "{\"t\":1,\"w\":2,\"step\":\"problem\",\"kind\":\"SIGNAL\",\"text\":\"$text\"}\n"
+
+    @Test fun `the problems of earlier processes are in the report, behind this one's`() {
+        some()
+        put("steps.jsonl", told("gps: SecurityException") + "{\"step\":\"a\"}\n" + told("engine: Error") + told("bus: bind SecurityException"))
+        unit.toldProblems = setOf("bus: bind SecurityException")
+        unit.problems = listOf("bus: bind SecurityException")
+        val lines = problems(zipped()["report.txt"]!!)
+        assertEquals("bus: bind SecurityException", lines.first())
+        assertEquals(listOf("earlier: gps: SecurityException", "earlier: engine: Error"), lines.filter { "earlier" in it })
+        assertEquals("and as they are in the steps", 3, zip()["steps.jsonl"]!!.lines().count { "\"problem\"" in it })
+    }
+
+    @Test fun `at most 50 of them`() {
+        some()
+        put("steps.jsonl", (1..80).joinToString("") { told("p$it") })
+        val lines = problems(zipped()["report.txt"]!!).filter { "earlier" in it }
+        assertEquals((31..80).map { "earlier: p$it" }, lines)
+    }
+
+    @Test fun `without any there is nothing of them`() {
+        some()
+        assertFalse("earlier" in zipped()["report.txt"]!!)
+    }
+
+    @Test fun `only what is copied is read`() {
+        some()
+        put("steps.jsonl", told("a") + told("b").dropLast(1))
+        assertEquals(listOf("earlier: a"), problems(zipped()["report.txt"]!!).filter { "earlier" in it })
+    }
+
+    @Test fun `what this process told of may fail to be known, and the rest is written`() {
+        some()
+        put("steps.jsonl", told("a"))
+        unit.toldFails = true
+        val lines = problems(zipped()["report.txt"]!!)
+        assertTrue("$lines", "steps.jsonl: IllegalStateException" in lines)
+        assertEquals(listOf("report.txt", "device.json", "steps.jsonl", "events.jsonl"), zip().keys.toList())
+    }
+
+    @Test fun `stopped while they are read is stopped`() {
+        some()
+        put("steps.jsonl", told("a"))
+        unit.onTold = { work.stopped = true }
+        assertEquals(SaveResult.Stopped, save())
+        assertEquals(emptyList<String>(), out.list()!!.toList())
+    }
 
     // What is inside
 

@@ -2,6 +2,7 @@ package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.core.DeviceFacts
 import com.chrisuthe.carsurvey.core.DeviceParts
+import com.chrisuthe.carsurvey.core.EarlierProblems
 import com.chrisuthe.carsurvey.core.ExportNames
 import com.chrisuthe.carsurvey.core.ExportSpace
 import com.chrisuthe.carsurvey.core.Lack
@@ -36,6 +37,9 @@ internal interface ExportUnit {
     /** Reported in the current connection. */
     val idNow: Int?
     val problems: List<String>
+
+    /** Those that this process wrote into the steps. */
+    val toldProblems: Set<String>
 
     /** False if what was recorded is not all on the disk by then. */
     fun flushLog(timeoutMs: Long): Boolean
@@ -185,7 +189,7 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
             unread = "${Part.EVENTS.file}: ${nameOf(t)}"
             null
         }
-        val texts = texts(device, r, versions ?: RecordedVersions(null, null), flushed, work, unread)
+        val texts = texts(device, r, versions ?: RecordedVersions(null, null), flushed, work, listOfNotNull(unread) + earlier(r, work))
         val parts = texts.parts.map { (part, bytes) -> ZipPart(part.file, bytes.size.toLong()) { bytes.inputStream() } } +
             r.files.map { f -> ZipPart(f.part.file, f.size) { f.stream() } }
         val bytes = parts.sumOf { it.size }
@@ -201,6 +205,15 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         val main = file.remembered(LastExport.Info(now, file.name, null))
         val vendor = if (wanted.isEmpty()) VendorResult.NotAsked else vendorFile(main, now, now, wanted, work)
         return SaveResult.Done(main, r.lacks, Part.entries.filter { it.file in early }, usage, vendor)
+    }
+
+    /** Of the steps as they are copied. What cannot be read of it is a problem of this process. */
+    private fun earlier(r: Recorded, work: Work): List<String> = try {
+        r[Part.STEPS]?.stream()?.let { s -> EarlierProblems.read(s, unit.toldProblems) { work.stopped } }.orEmpty().map { "earlier: $it" }
+    } catch (t: Stopped) {
+        throw t
+    } catch (t: Throwable) {
+        listOf("${Part.STEPS.file}: ${nameOf(t)}")
     }
 
     private fun vendorFile(main: SavedFile, mainMs: Long, now: Long, wanted: List<Contents.Offer>, work: Work): VendorResult = try {
@@ -228,7 +241,7 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
     }
 
     private fun texts(
-        device: DeviceReading, r: Recorded, versions: RecordedVersions, flushed: String?, work: Work, unread: String? = null,
+        device: DeviceReading, r: Recorded, versions: RecordedVersions, flushed: String?, work: Work, read: List<String> = emptyList(),
     ): Texts {
         val parts = device.parts.copy()
         var idNow: Int? = null
@@ -255,7 +268,7 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
                 device.build, device.display, versions.mcu, versions.box, listOfNotNull(idNow), device.packages.mapNotNull { it.apk() },
             )
             val lost = listOf(NO_ANSWERS).filter { p == null }
-            val problems = lost + around + own + answers + parts.problems + now.problems + r.lacks.map { it.text } + listOfNotNull(flushed, unread) + late
+            val problems = lost + around + own + answers + parts.problems + now.problems + r.lacks.map { it.text } + listOfNotNull(flushed) + late + read
             return Texts(Report.text(progress, survey, facts, problems.distinct()).toByteArray(), parts.json().toByteArray())
         }
         return try {

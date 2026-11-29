@@ -107,11 +107,20 @@ class EventLog internal constructor(
     }
 
     fun step(stepId: String, kind: StepKind, text: String, elapsedMs: Long, wallMs: Long) = guarded(steps) {
-        val line = linkedMapOf<String, Any?>(
-            "t" to elapsedMs, "w" to wallMs, "step" to stepId, "kind" to kind.name, "text" to text,
-        )
-        steps.write(Json.write(line), elapsedMs, flushNow = true)
+        steps.write(Json.write(stepLine(stepId, kind, text, elapsedMs, wallMs)), elapsedMs, flushNow = true)
     }
+
+    /**
+     * One of the app's own problems, among the steps. False if it could not be written now. That is no problem of its
+     * own: it would be one more to write.
+     */
+    internal fun problem(text: String, elapsedMs: Long, wallMs: Long): Boolean = synchronized(lock) {
+        !closed && steps.write(Json.write(stepLine("problem", StepKind.SIGNAL, text, elapsedMs, wallMs)), elapsedMs, flushNow = true, quiet = true)
+    }
+
+    private fun stepLine(stepId: String, kind: StepKind, text: String, elapsedMs: Long, wallMs: Long) = linkedMapOf<String, Any?>(
+        "t" to elapsedMs, "w" to wallMs, "step" to stepId, "kind" to kind.name, "text" to text,
+    )
 
     /** Forgets the last value of every module and code, so the next section starts with a full snapshot. */
     fun newSection() = guarded(events) { lastValues.clear() }
@@ -186,6 +195,7 @@ class EventLog internal constructor(
         private var failedAtMs: Long? = null
         private var size = -1L
         private var reported = false
+        private var unreported: Throwable? = null
 
         /** Set by a failure, until something that was written after it is on the disk. */
         @Volatile var failing = false
@@ -197,8 +207,13 @@ class EventLog internal constructor(
             return size
         }
 
-        fun write(line: String, elapsedMs: Long, flushNow: Boolean): Boolean {
-            val o = out ?: (if (reopen(elapsedMs)) out else null) ?: return false
+        /** With [quiet] a failure is not reported. */
+        fun write(line: String, elapsedMs: Long, flushNow: Boolean, quiet: Boolean = false): Boolean {
+            val o = out ?: (if (reopen(elapsedMs, quiet)) out else null)
+            if (o == null) {
+                if (!quiet) unreported?.let(::report) // It is this one's failure too: it was not tried again so soon.
+                return false
+            }
             val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
             return try {
                 o.write(bytes)
@@ -207,7 +222,7 @@ class EventLog internal constructor(
                 unsynced = true
                 true
             } catch (e: Throwable) {
-                fail(e, elapsedMs)
+                fail(e, elapsedMs, quiet)
                 false
             }
         }
@@ -240,8 +255,8 @@ class EventLog internal constructor(
             problemLines.add("$label: ${e.javaClass.simpleName.ifEmpty { "Exception" }}")
         }
 
-        private fun fail(e: Throwable, elapsedMs: Long) {
-            report(e)
+        private fun fail(e: Throwable, elapsedMs: Long, quiet: Boolean = false) {
+            if (quiet) unreported = e else report(e)
             closeQuietly()
             failing = true
             unsynced = false
@@ -266,7 +281,7 @@ class EventLog internal constructor(
             out = null
         }
 
-        private fun reopen(elapsedMs: Long): Boolean {
+        private fun reopen(elapsedMs: Long, quiet: Boolean): Boolean {
             val failed = failedAtMs
             if (failed != null && elapsedMs >= failed && elapsedMs - failed < RETRY_MS) return false
             try {
@@ -284,7 +299,7 @@ class EventLog internal constructor(
                 failedAtMs = null
                 return true
             } catch (e: Throwable) {
-                fail(e, elapsedMs)
+                fail(e, elapsedMs, quiet)
                 return false
             }
         }

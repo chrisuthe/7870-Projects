@@ -33,6 +33,13 @@ object Recorder {
     private val own: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
     private val asking = AtomicBoolean()
 
+    /** The problems that are written as lines already, by this log or one before it. */
+    private val told: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
+
+    /** The one that the problems are given to, also while its engine is still being made. */
+    @Volatile
+    private var log: LogThread? = null
+
     /** The application, from its first moment. */
     @Volatile
     lateinit var app: Context
@@ -113,17 +120,22 @@ object Recorder {
     internal val logProblems: List<String>
         get() = synchronized(own) { own.toList() } + keeper.current?.log?.problems.orEmpty()
 
+    /** What of [problems] this process wrote into the steps. Never waits. */
+    internal val toldProblems: Set<String> get() = synchronized(told) { told.toSet() }
+
     /** Waits until what was recorded until now is on the disk: never on the main thread. False if it was not in time. */
     internal fun flushLog(timeoutMs: Long): Boolean = keeper.current?.log?.drained(timeoutMs) ?: true
 
+    /** It is only handed over here, so that this may be called on any thread. */
     internal fun problem(text: String) {
         own.add(text)
+        log?.problem(text)
     }
 
     /** Called once, first of all, on the main thread. */
     internal fun attach(application: Context) {
         app = application
-        store = ProgressStore(filesDir(application), onChange = Hub::wake).also { it.load() }
+        store = ProgressStore(filesDir(application), onProblem = ::problem, onChange = Hub::wake).also { it.load() }
     }
 
     fun filesDir(context: Context): File = File(context.filesDir, "survey")
@@ -183,7 +195,10 @@ object Recorder {
         val dir = filesDir(context)
         dir.mkdirs()
         val clock = AndroidClock(context)
-        val log = LogThread(EventLog(dir, { dir.usableSpace }), clock)
+        val log = LogThread(EventLog(dir, { dir.usableSpace }), clock, told = told)
+        this.log = log
+        // Those from before there was one. How many lines the one before dropped it has told of itself.
+        synchronized(own) { own.toList() }.filterNot { it.startsWith("dropped ") }.forEach(log::problem)
         try {
             val progress = store.await()
             val engine = Engine(bus, PressJournal(File(dir, "press")), log, progress, clock)

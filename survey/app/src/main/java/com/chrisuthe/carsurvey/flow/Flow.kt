@@ -161,6 +161,9 @@ internal class Flow(
         /** The busy codes of its snapshot, if it was taken now. */
         var busy: Set<Int>? = null
         var raw = false
+
+        /** It was written what a touch on it is like. */
+        var touched = false
     }
 
     var place: Place = Place.Loading
@@ -1064,6 +1067,17 @@ internal class Flow(
     /** The screen was touched, anywhere. */
     fun touched() {
         if (onRunScreen) car.touched()
+    }
+
+    /**
+     * A contact on the window. The first of each section that is recorded is written, in Android's numbers: what a
+     * panel calls a finger can only be seen in the car. It decides nothing.
+     */
+    fun firstTouch(tool: Int, source: Int, flags: Int, pointers: Int) {
+        val r = run ?: return
+        if (r.touched || state?.section != r.section) return
+        r.touched = true
+        car.step("input", StepKind.SIGNAL, "tool=$tool source=$source flags=$flags pointers=$pointers")
     }
 
     /** Nobody who drives is asked anything. */

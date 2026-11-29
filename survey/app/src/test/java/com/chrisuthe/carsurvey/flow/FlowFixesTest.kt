@@ -1208,4 +1208,53 @@ class FlowFixesTest : FlowRig() {
         assertEquals(Restored.SAID_SO, progress.restored(ctsH))
         assertEquals(Place.Home, flow.place)
     }
+
+    // ---- what the first touch of a section is like ----
+
+    private fun inputs() = said.filter { it.startsWith("input ") }
+
+    @Test fun `the first touch of each section is written, with numbers only, and no other`() {
+        atHome()
+        flow.firstTouch(1, 4098, 0, 1)
+        assertEquals("nothing is recorded there", emptyList<String>(), inputs())
+        flow.open(cur); flow.proceed()
+        flow.firstTouch(1, 4098, 0, 1)
+        flow.firstTouch(0, 4098, 2049, 2)
+        later(60_000)
+        flow.firstTouch(3, 8194, 0, 1)
+        assertEquals(listOf("input SIGNAL tool=1 source=4098 flags=0 pointers=1"), inputs())
+        flow.home()
+        flow.firstTouch(1, 4098, 0, 1)
+        flow.open(SectionId.AUDIO); flow.beginSection()
+        flow.firstTouch(0, 20_482, 2, 1)
+        assertEquals("input SIGNAL tool=0 source=20482 flags=2 pointers=1", inputs().last())
+        assertEquals(2, inputs().size)
+        flow.home()
+        flow.resume(cur); flow.resumeNow()
+        flow.firstTouch(1, 4098, 0, 3)
+        assertEquals("the same section, begun once more", 3, inputs().size)
+    }
+
+    @Test fun `a touch that comes before the section is recorded does not count as its first`() {
+        atHome()
+        car.outcome = null
+        flow.open(cur); flow.proceed()
+        flow.firstTouch(1, 4098, 0, 1)
+        car.answer(com.chrisuthe.carsurvey.StartOutcome.STARTED)
+        car.set(section = null) // The engine has not begun it yet.
+        flow.firstTouch(2, 4098, 0, 1)
+        car.set(section = cur)
+        flow.firstTouch(3, 4098, 0, 1)
+        assertEquals(listOf("input SIGNAL tool=3 source=4098 flags=0 pointers=1"), inputs())
+    }
+
+    @Test fun `what it is like changes nothing`() {
+        inCurrent()
+        val before = flow.drawn()
+        car.did.clear()
+        flow.firstTouch(0, 0, 4095, 9)
+        assertEquals(before, flow.drawn())
+        assertEquals(emptyList<String>(), car.did)
+        assertEquals(0, car.sent.size)
+    }
 }

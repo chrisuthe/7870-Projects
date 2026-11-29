@@ -583,6 +583,46 @@ class ProgressStoreTest {
         assertTrue(st.snapshot.saving)
     }
 
+    @Test fun `each problem is told once, when it is there`() {
+        val told = ArrayList<String>()
+        file("progress").writeText("rubbish")
+        val st = ProgressStore(tmp.root, Executor { it.run() }, onProblem = { told += it }).also { it.load() }
+        assertEquals(listOf("progress: could not be read"), told)
+        st.refresh(); st.setProfile("cts-bnr"); st.addRun("x")
+        assertEquals(1, told.size)
+        val bak = file("progress.bak")
+        bak.deleteRecursively(); bak.mkdir(); File(bak, "x").writeText("x")
+        st.addRun("y"); st.addRun("z")
+        assertEquals(st.snapshot.problems, told)
+        assertEquals(2, told.size)
+    }
+
+    @Test fun `what the engine's saves leave is told with the next look at it`() {
+        val told = ArrayList<String>()
+        val st = ProgressStore(tmp.root, Executor { it.run() }, onProblem = { told += it }).also { it.load() }
+        val bak = file("progress.bak")
+        st.setProfile("a")
+        bak.deleteRecursively(); bak.mkdir(); File(bak, "x").writeText("x")
+        st.await().seenId(s, 5)
+        assertEquals(emptyList<String>(), told)
+        st.refresh()
+        assertEquals(1, told.size)
+    }
+
+    @Test fun `what goes wrong around the progress is told too`() {
+        val told = ArrayList<String>()
+        ProgressStore(tmp.root, Executor { it.run() }, list = { throw OutOfMemoryError("secret") }, onProblem = { told += it }).load()
+        assertEquals(listOf("store: OutOfMemoryError"), told)
+    }
+
+    @Test fun `whoever is told may throw`() {
+        file("progress").writeText("rubbish")
+        val st = ProgressStore(tmp.root, Executor { it.run() }, onProblem = { throw IllegalStateException() }).also { it.load() }
+        assertTrue(st.snapshot.read)
+        st.setProfile("cts-bnr")
+        assertEquals("cts-bnr", st.snapshot.profileKey)
+    }
+
     @Test fun `a run is renamed`() {
         val st = store()
         st.addRun("One"); st.addRun("Two")
