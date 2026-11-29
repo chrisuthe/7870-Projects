@@ -45,7 +45,7 @@ you switch it on, tap SKIP.
 
 ## In the car
 
-1. Say which car it is. If yours is not listed, choose ANOTHER CAR.
+1. Say which car it is. Choose Cadillac CTS (BNR) only if yours is one. If yours is not listed, choose ANOTHER CAR.
 2. Begin with **Current setting** and leave the CAN setting as it is. Follow the screen. For a button, tap I'M DOING
    IT NOW and then press the car's own button, not the screen. If your car does not have it, tap NOT FITTED.
 3. Before a run with another CAN setting the app tells you which one to choose, and waits for you to come back. While
@@ -64,9 +64,12 @@ Where you type something: no names and no addresses, please.
 
 ## The tests that press buttons
 
-They come at the end of a run, and only on two CAN settings, those of a Cadillac CTS with a BNR box. The CAN setting
-decides that, and not which car you chose. **If your car is not a Cadillac CTS and they are offered, tap SKIP ALL
-TESTS.**
+They come at the end of a run, and only if both are so: you chose Cadillac CTS (BNR) in the app, and one of the two
+CAN settings of a Cadillac CTS with a BNR box is chosen on the unit. With ANOTHER CAR there are none. **Choose the
+Cadillac only if your car is one. If they are offered in another car, tap SKIP ALL TESTS.**
+
+If you chose the wrong car: MORE on Home, CHANGE THE CAR. A run that was begun before that has no tests any more. Do
+it all again if you want them.
 
 One tap on SEND ONE PRESS presses one climate button once and lets it go again: temperature, fan, A/C or
 recirculation. Then you say whether the car really changed. You can leave out all of them.

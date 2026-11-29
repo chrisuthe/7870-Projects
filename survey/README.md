@@ -132,8 +132,14 @@ So a zip is for the person it was meant for, and not for a public issue.
 
 ## Touch tests
 
-They are offered only in a run whose CAN id is exactly one of a profile's. **The id decides, and not the car that was
-chosen at the start.** A run that was carried on without tests has none.
+They are offered only in a run whose CAN id is exactly one of a profile's, and only if that profile's car is the one
+that was chosen in the app. **Both decide:** anybody can set a CAN id, and which car it is only the tester knows. A
+run that was carried on without tests has none.
+
+A run that is begun with another car chosen is begun without tests, without asking. The same happens to a run if the
+car is changed after it was begun. It stays so, also if the car is changed back, until the run is started again (DO IT
+ALL AGAIN, or START THIS RUN AGAIN at another id). What was saved of earlier tests stays, and a press that a kill left
+open is let go whatever car is chosen.
 
 The one profile is *Cadillac CTS (BNR)*, ids 1507707 and 1573243, command code 10:
 
@@ -152,7 +158,7 @@ anyway, and another one when it returns.
 
 **The gate** is asked at the tap and again right before sending. It refuses unless all of this is so:
 
-- connected, and the id that this connection reported is one of the profile's;
+- connected, the id that this connection reported is one of the profile's, and the chosen car is that profile's;
 - confirmed in the last 10 minutes, and since the last connection or id change: in Park with the brake on, engine
   running, climate on, AUTO off, fan and temperature in the middle;
 - GPS below 3 mph, if there is a fix less than 5 s old, and signal 1031 below 5, if it is live (its unit is not
@@ -189,7 +195,7 @@ a file or the network. Without one a car can be recorded, only without touch tes
 What a review must look at:
 
 1. **The ids.** Each one is the exact CAN id (base in the low 16 bits, type in the high 16). Two profiles may not
-   share one. Whoever has that id gets these tests, whatever car it is.
+   share one. Whoever has that id and chose that car gets these tests, whatever car it really is.
 2. **The command code.** Read from the handler of exactly these ids, not taken over from another car. The code refuses
    6 and everything from 1000 up: 1000 sets the unit's CAN id, and 6 is another message on the handler of the first
    profile. Below 1000 nothing but the review knows what a code does.
@@ -252,8 +258,10 @@ a release, and after changing a `Regex`, run them on Android too. The app does n
      app_process -Djava.io.tmpdir=/data/local/tmp/t / org.junit.runner.JUnitCore com.chrisuthe.carsurvey.core.PrivacyFilterTest'
    ```
 
-For 0.1.0 all 1326 were run like this on an Android 15 emulator, and all but one passed. The one is "30 MB of events
-are not held in memory" in `ExportJobTest`: it counts memory with `java.lang.management`, which Android does not have.
+For 0.1.0 all 1326 that there were then were run like this on an Android 15 emulator, and all but one passed. The one
+is "30 MB of events are not held in memory" in `ExportJobTest`: it counts memory with `java.lang.management`, which
+Android does not have. After a later change to the touch tests (1353 tests now), only the classes of the gate, the
+engine, the saved progress and the flow that it touches were run on Android again, and they passed.
 
 ## Reading a zip
 
@@ -291,8 +299,10 @@ which it arrived, so `t` can go back, and START can be a millisecond later than 
 
 `step` is the step, `kind` is START, PROMPT (what was on the screen), TAP, ANSWER, SIGNAL, SENT or END, and `text` is
 what was said. The START and END of a section itself have its key as the step, such as `run:current`. `start` is the
-page before a run and `raw` the page with the tick. In a button's step, `changed=21:3>4` is: code 21 was 3, and then
-4. A `-` is "no value before"; `21:3>4>3` went and came back.
+page before a run and `raw` the page with the tick. A run's `start` in the report has `withoutTests` true if touch
+tests are left out, `otherCar` if that is because of the chosen car, and then `carriedOn` if the tester had carried on
+without them as well. `starts` is each start as `id:withoutTests`. In a button's step, `changed=21:3>4` is: code 21
+went from 3 to 4; `-` is "no value before"; `21:3>4>3` went and came back.
 
 A press has two kinds of lines:
 
