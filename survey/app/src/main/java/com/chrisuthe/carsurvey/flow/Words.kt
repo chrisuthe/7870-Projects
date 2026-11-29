@@ -9,6 +9,7 @@ import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StopReason
 import com.chrisuthe.carsurvey.core.TouchWatch
 import com.chrisuthe.carsurvey.core.Trouble
+import com.chrisuthe.carsurvey.core.Unseen
 
 /** One thing that is wrong. [red] is for what makes a recording useless. */
 internal data class Line(val text: String, val red: Boolean = false)
@@ -154,13 +155,13 @@ internal object Words {
             AnswerKeys.CAMERA -> listOf("Camera picture: " + plain(value))
             StepRun.SETTING -> listOf("Temperature setting: " + plain(value))
             AnswerKeys.NOTE -> listOf("Your note: $value")
-            AnswerKeys.SENT -> listOf("The button was pressed once")
+            AnswerKeys.SENT -> listOf(arrived(answers).trimEnd('.'))
             AnswerKeys.BEFORE -> listOf("Signal before: $value")
             AnswerKeys.AFTER -> listOf("Signal after: $value")
             AnswerKeys.MOVED -> listOf(if (value == "true") "The signal changed" else "The signal did not change")
             AnswerKeys.ANSWER -> listOf("Did the car really change: " + plain(value))
             AnswerKeys.STOP -> listOf(stopped(value))
-            AnswerKeys.UNDO -> listOf("It was undone")
+            AnswerKeys.UNDO -> listOf(if (answers[AnswerKeys.UNDO_MAYBE] == "true") "The undo may have been sent" else "It was undone")
             else -> emptyList()
         }
     }
@@ -246,7 +247,13 @@ internal object Words {
     const val WARNING = "This presses a real climate button in your car. Use the car's own controls if anything looks wrong."
     const val CYCLED = "Did you switch the ignition off, and on again?"
     const val TESTS_END = "Tests end for this run. Use the car's own controls."
-    const val NOT_SEEN = "It was sent, but the car's answer was not seen."
+    const val MAYBE = "The button may have been pressed once."
+    private const val FAILED = "The press may not have arrived."
+    private const val UNDO_NOT_SENT = "The undo was not sent."
+    private const val HELD_OPEN = "A button press may not have been let go."
+    private const val OUT_OF_REACH =
+        "A button press may not have been let go, and the app can't reach the car now. Use the car's own controls. " +
+            "If a button seems held, switch the car off and on."
     const val CHANGED = "Did the car really change? Look and listen, do not go by the screen."
     const val CHANGED_BEFORE = "Before you undid it: did the car really change?"
     private const val MINUTE = "One moment."
@@ -261,15 +268,30 @@ internal object Words {
         Confirm.TEMP_MIDDLE -> "The temperature is in the middle of its range."
     }
 
+    /** What is known of a press, from what was saved of it. */
+    private fun arrived(answers: Map<String, String>): String = when {
+        answers[AnswerKeys.SEND_FAILED] == "true" -> FAILED
+        answers[AnswerKeys.WHY].orEmpty().split(", ").any { it in Unseen.ALL } -> MAYBE
+        else -> "The button was pressed once."
+    }
+
+    /** As [refusal], where it is said of the undo. */
+    private fun undoRefusal(why: Refusal): String = when (why) {
+        Refusal.NOT_ON_LIST -> "It can't be undone from here any more. Use the car's own controls."
+        Refusal.WRONG_ID -> "Another CAN setting is chosen $WHERE now."
+        Refusal.STOPPED -> "The button tests of this part have ended. Use the car's own controls."
+        else -> refusal(why)
+    }
+
     /** Why the tests of a run have ended, as it was saved. */
     fun stopped(reason: String?): String = when (StopReason.entries.firstOrNull { it.name == reason }) {
-        StopReason.POWER -> "The climate control went on or off."
-        StopReason.DEFROST -> "A defroster went on or off."
-        StopReason.AUTO -> "AUTO went on or off."
-        StopReason.WRONG_WAY -> "The car changed in the wrong direction."
+        StopReason.POWER -> "The signal of climate on and off changed."
+        StopReason.DEFROST -> "The signal of a defroster changed."
+        StopReason.AUTO -> "The signal of AUTO changed."
+        StopReason.WRONG_WAY -> "The signal changed in the wrong direction."
         null -> when (reason) {
-            TouchSaves.NOT_WATCHED -> NOT_SEEN
-            TouchSaves.KILLED -> "The app was closed while a press was being watched, so the car's answer was not seen."
+            TouchSaves.NOT_WATCHED -> "The car's answer was not seen. $MAYBE"
+            TouchSaves.KILLED -> "The app was closed while a press was being watched, so the car's answer was not seen. $MAYBE"
             else -> "The tests of this run were stopped before."
         }
     }
@@ -288,8 +310,9 @@ internal object Words {
         val r = v.undoResult
         return listOf(
             when {
-                r == null -> Said("Undone, but the car's answer was not seen.", warn = true)
-                v.undoCut -> Said("Undone, but the car's data was interrupted.", warn = true)
+                r == null -> Said("The undo may have been sent, but the car's answer was not seen.", warn = true)
+                v.undoCut -> Said("The undo may have been sent, but the car's data was interrupted.", warn = true)
+                v.undoFailed -> Said("The undo may not have arrived. " + signal(v.test.code, r), warn = true)
                 r.moved && r.before != null && r.after != null && r.before != r.after -> Said("Undone: ${r.before} -> ${r.after}")
                 else -> Said("The undo was pressed. " + signal(v.test.code, r))
             },
@@ -301,8 +324,8 @@ internal object Words {
         val label = v.test.label
         val undo = tests.undoLabel(v.test)
         v.notTaken?.let { add(Said(it.text, warn = true)) }
-        v.refusal?.let { add(Said(refusal(it), warn = true)) }
-        if (v.notSent) add(Said("It was not sent.", warn = true))
+        v.refusal?.let { add(Said(if (v.ofUndo) "$UNDO_NOT_SENT " + undoRefusal(it) else refusal(it), warn = true)) }
+        if (v.notSent) add(Said(if (v.ofUndo) UNDO_NOT_SENT else "It was not sent.", warn = true))
         val result = v.result
         when (page) {
             TestPage.LOCKOUT -> when {
@@ -311,8 +334,10 @@ internal object Words {
                     add(Said("A button press may not have been let go: switch the car off and on before continuing.", strong = true))
                     add(Said("Until then nothing more is pressed."))
                 }
+                // Nothing is ever sent on another id than the press was.
+                state?.connected != true || state.id != v.id -> add(Said(OUT_OF_REACH, strong = true))
                 else -> {
-                    add(Said("A button press may not have been let go. The app is trying to let it go.", strong = true))
+                    add(Said("$HELD_OPEN The app is trying to let it go.", strong = true))
                     add(Said(MINUTE))
                 }
             }
@@ -343,9 +368,10 @@ internal object Words {
                 add(Said("$label, one press."))
                 if (result != null) add(Said(signal(v.test.code, result)))
                 addAll(undone(v))
+                if (v.sendFailed) add(Said(FAILED, warn = true))
                 add(Said(if (v.undone) CHANGED_BEFORE else CHANGED, strong = true))
             }
-            TestPage.CUT -> add(Said("$INTERRUPTED The button was pressed once.", strong = true))
+            TestPage.CUT -> add(Said("$INTERRUPTED $MAYBE", strong = true))
             TestPage.OFFER_STOP -> add(Said("The car does not seem to take these presses.", strong = true))
             TestPage.UNDONE -> {
                 add(Said("$label, one press."))
@@ -371,7 +397,8 @@ internal object Words {
 
     private fun recorded(v: TouchRun): List<Said> = buildList {
         val r = v.result ?: return@buildList
-        add(Said(if (v.cut) "$INTERRUPTED The button was pressed once." else signal(v.test.code, r)))
+        add(Said(if (v.cut) "$INTERRUPTED $MAYBE" else signal(v.test.code, r)))
+        if (v.sendFailed) add(Said(FAILED))
         v.answer?.let { a ->
             add(Said("You said: " + when (a) {
                 Answer.YES -> "the car did change."

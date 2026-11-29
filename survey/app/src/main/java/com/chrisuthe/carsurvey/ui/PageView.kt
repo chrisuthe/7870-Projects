@@ -35,8 +35,14 @@ internal class PageView(
         /** What the page was made for. */
         val drawn: Any
 
+        /** Whether there is, or was in this gesture, more than one contact on the window. */
+        val manyContacts: Boolean
+
         /** A tap on what was on the screen when [drawn] was [seen], if it is [still] what it was. */
         fun tapped(label: String, seen: Any, still: () -> Boolean, what: () -> Unit)
+
+        /** The same, of a finger on the button [name]. */
+        fun pressed(name: String, label: String, seen: Any, still: () -> Boolean, what: () -> Unit)
 
         /** A finger on a button, that does not count. */
         fun notTaken(name: String, why: Finger.No, seen: Any)
@@ -133,11 +139,11 @@ internal class PageView(
     }
 
     private fun build(p: Page, n: Notice?) {
+        generation++ // First: a button that is taken away from under a finger is told so meanwhile.
         removeAllViews()
         paras.clear()
         rows.clear()
         ticks.clear()
-        generation++
         status = null
         if (built) builtMs = SystemClock.elapsedRealtime()
         built = true
@@ -270,15 +276,25 @@ internal class PageView(
     private fun fingerButton(b: Btn, name: String, still: () -> Boolean, what: () -> Unit) = FingerButton(
         context,
         ready = { ready() && SystemClock.elapsedRealtime() >= hiddenUntilMs },
-        seen = { taps.drawn to generation },
+        many = { taps.manyContacts },
+        seen = { Seen(taps.drawn, generation) },
         onEnd = { end, at ->
-            val (drawn, when_) = at as Pair<*, *>
-            if (when_ == generation && drawn != null && still()) when (end) {
-                is Finger.End.Taken -> taps.tapped(b.label, drawn, still, what)
-                is Finger.End.Refused -> taps.notTaken(name, end.why, drawn)
+            at as Seen
+            when {
+                at.generation != generation || !still() -> taps.notTaken(name, Finger.No.PAGE_CHANGED, at.drawn)
+                end is Finger.End.Refused -> taps.notTaken(name, end.why, at.drawn)
+                else -> taps.pressed(name, b.label, at.drawn, still, what)
             }
         },
+        // Not now: it may come in the middle of making the page.
+        onLost = { at -> if (changedSince(at as Seen)) post { taps.notTaken(name, Finger.No.PAGE_CHANGED, at.drawn) } },
     ).apply { dress(b) }
+
+    /** What was on the screen when a finger came down. */
+    private class Seen(val drawn: Any, val generation: Int)
+
+    /** Android also takes a finger away where the page is the same. */
+    private fun changedSince(s: Seen) = s.generation != generation || !isAttachedToWindow || taps.drawn != s.drawn
 
     private fun TextView.dress(b: Btn) {
         text = b.label

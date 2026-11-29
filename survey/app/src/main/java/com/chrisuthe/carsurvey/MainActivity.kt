@@ -8,6 +8,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import com.chrisuthe.carsurvey.core.Step
+import com.chrisuthe.carsurvey.flow.Contacts
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.ui.AgainScreen
 import com.chrisuthe.carsurvey.ui.CarScreen
@@ -39,6 +40,7 @@ import com.chrisuthe.carsurvey.ui.WelcomeScreen
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val flow get() = Session.flow
+    internal val contacts = Contacts()
     private var asked = false
     private var shownFor: Any? = null
     private var screen: Screen? = null
@@ -84,6 +86,7 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        contacts.on(event.actionMasked == MotionEvent.ACTION_DOWN, event.pointerCount)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) flow.touched()
         return super.dispatchTouchEvent(event)
     }

@@ -198,18 +198,25 @@ val checkSendSite by tasks.registering {
         if (calls != expected) problems += "SyuBus calls transact with $calls; it must be $expected"
 
         // The engine presses something in two calls, and each is made in one place, through a button that only a finger
-        // can use. The bus has no engine, and an undo of its own that is none of these.
-        val (inBus, outside) = files.partition { it.parentFile.name == "bus" }
-        for (f in inBus) if (Regex("""\bEngine\b""").containsMatchIn(code(f))) problems += "${f.name} knows the engine"
-        fun uses(pattern: String) = outside.flatMap { f -> Regex(pattern).findAll(code(f)).map { f.name } }.sorted()
+        // can use. This guards against a mistake, not against somebody who wants to get around it. The bus knows none of
+        // those who have the engine; what it calls undo and send itself is in these files.
+        for (f in files.filter { it.parentFile.name == "bus" }) for (name in listOf("Engine", "Recorder", "Session")) {
+            if (Regex("""\b$name\b""").containsMatchIn(code(f))) problems += "${f.name} knows $name"
+        }
+        fun uses(pattern: String) = files.flatMap { f -> Regex(pattern).findAll(code(f)).map { f.name } }.sorted()
         fun only(what: String, pattern: String, vararg expected: String) {
             val found = uses(pattern)
             if (found != expected.toList()) problems += "$what is used in $found; it must be ${expected.toList()}"
         }
-        for (name in listOf("touch", "undo")) only("Engine.$name", """\b$name`?\s*\(|::\s*`?$name\b""", "Session.kt")
+        fun called(name: String) = """\b$name`?\s*\(|::\s*`?$name\b"""
+        only("Engine.touch", called("touch"), "Session.kt")
+        only("Engine.undo", called("undo"), "Registrar.kt", "Registrar.kt", "Session.kt", "SyuBus.kt")
+        // The one in Words is a step's, and nothing that runs.
+        only("a button's action", """\.\s*action\b""", "PageView.kt", "PageView.kt", "Words.kt")
         for (name in listOf("sendPress", "sendUndo")) only(name, """\b$name\b""", "Flow.kt", "Session.kt", "TouchFlow.kt")
+        only("TouchFlow.send", called("send"), "FakeBus.kt", "SyuBus.kt", "TouchFlow.kt", "TouchScreens.kt")
+        only("TouchFlow.takeBack", called("takeBack"), "TouchFlow.kt", "TouchScreens.kt")
         for (name in listOf("send", "takeBack")) {
-            only("TouchFlow.$name", """\b$name`?\s*\(|::\s*`?$name\b""", "TouchFlow.kt", "TouchScreens.kt")
             only("the button for $name", """finger\("", "", \S+\) \{ tests\.$name\(\) \}""", "TouchScreens.kt")
         }
 

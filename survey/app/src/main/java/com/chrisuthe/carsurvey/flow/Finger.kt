@@ -12,6 +12,8 @@ internal class Finger {
         SECOND("That did not count: a second finger was on the screen. Tap with one finger.", "a second finger"),
         SLIPPED("That did not count: the finger slipped off the button. Tap again.", "slipped off"),
         TOO_LONG("That did not count: the finger was on the button for too long. Tap it briefly.", "too long"),
+        PAGE_CHANGED("The page changed while your finger was on the button. Tap again.", "the page changed"),
+        TOO_SOON("Wait two seconds, then tap again.", "too soon"),
     }
 
     sealed interface End {

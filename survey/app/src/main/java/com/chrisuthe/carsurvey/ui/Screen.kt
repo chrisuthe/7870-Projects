@@ -35,6 +35,10 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
     private var drawn = flow.drawn()
     private val taps = object : PageView.Taps {
         override val drawn: Any get() = this@PageScreen.drawn
+        override val manyContacts: Boolean get() = host.contacts.many
+        override fun pressed(name: String, label: String, seen: Any, still: () -> Boolean, what: () -> Unit) =
+            this@PageScreen.pressed(name, label, seen as Flow.Drawn, still, what)
+
         override fun tapped(label: String, seen: Any, still: () -> Boolean, what: () -> Unit) =
             this@PageScreen.tapped(label, seen as Flow.Drawn, still, what)
 
@@ -76,6 +80,15 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
         val there = flow.drawn() == before
         if (there) refresh() // Within a step the buttons may be others by now.
         flow.tap(label, before, there && still(), what)
+        host.redraw()
+    }
+
+    /** As [tapped], but a finger is told if the page is another one by now. */
+    private fun pressed(name: String, label: String, before: Flow.Drawn, still: () -> Boolean, what: () -> Unit) {
+        Hub.flush()
+        val there = flow.drawn() == before
+        if (there) refresh()
+        if (there && still()) flow.tap(label, before, same = true, what) else flow.tests.notTaken(name, Finger.No.PAGE_CHANGED, before)
         host.redraw()
     }
 

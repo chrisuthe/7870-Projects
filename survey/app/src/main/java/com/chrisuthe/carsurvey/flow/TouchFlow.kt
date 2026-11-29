@@ -110,6 +110,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     /** Why, as it is saved. */
     fun stopReason(s: SectionId): String? = saves.record(s).stopped
 
+    /** Whether there is nothing left to do of [test] in the round [round]. */
+    fun settled(s: SectionId, test: Step, round: Int): Boolean = saves.settled(s, test.id, round)
+
     /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */
     fun testsOf(s: SectionId): List<Step.Touch> = saves.testsOf(s)
 
@@ -143,8 +146,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             is TouchEvent.Refused -> {
                 if (p.over) return
                 p.over = true
-                saves.watched(v)
                 v.refused(p.isUndo, e.why)
+                saves.watched(v)
                 if (e.why == Refusal.NOT_CONFIRMED) dropConfirmation()
                 log(v, StepKind.SIGNAL, (if (p.isUndo) "undo " else "") + "refused: ${e.why.name}")
             }
@@ -153,7 +156,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
                 p.accepted = true
                 if (!p.isUndo) v.before = flow.saved(v.section, v.step.id)
                 v.accepted(p.isUndo, atMs)
-                saves.setRecord(v.section, saves.record(v.section).copy(watching = v.test.key))
+                saves.watch(v, p.isUndo)
                 // They left before the undo was accepted, and will not answer any more.
                 if (p.isUndo && v !== visit && !v.saved) saves.saveDone(v)
                 saves.keep(v, if (p.isUndo) TouchSaves.UNDO_WATCHED else TouchSaves.WATCHED_NOW)
@@ -161,26 +164,29 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             is TouchEvent.NotSent -> {
                 p.over = true
                 v.notSent(p.isUndo)
+                if (p.isUndo) saves.reopen(v) else saves.forgetPress(v)
                 saves.watched(v)
-                if (p.isUndo) saves.keep(v, TouchSaves.NOT_ANSWERED) else saves.forgetPress(v)
             }
             is TouchEvent.Finished -> {
                 p.over = true
-                v.finished(p.isUndo, e.result, e.cut)
-                saves.watched(v)
+                v.finished(p.isUndo, e.result, e.cut, e.sendFailed)
                 val stop = e.result.stop
+                if (stop != null) saves.stopped(v, stop.name)
                 if (v.cut && v.result?.stop != null && !v.saved) saves.saveDone(v) else saves.keep(v, if (v.cut) TouchSaves.INTERRUPTED else TouchSaves.NOT_ANSWERED)
-                if (stop != null) saves.stop(v, stop.name)
+                saves.watched(v)
+                if (stop != null) skipOthers(v)
             }
             is TouchEvent.NotWatched -> {
                 p.over = true
-                v.notWatched(p.isUndo)
-                saves.watched(v)
+                v.notWatched(p.isUndo, e.sendFailed)
+                saves.stopped(v, TouchSaves.NOT_WATCHED)
                 if (p.isUndo) saves.keep(v, TouchSaves.NOT_ANSWERED) else saves.saveDone(v)
-                saves.stop(v, TouchSaves.NOT_WATCHED)
+                skipOthers(v)
             }
         }
     }
+
+    private fun skipOthers(v: TouchRun) = saves.skipRest(v.section, v.round, TouchSaves.STOPPED, except = v.step.id)
 
     /** The connection or the CAN id is not what it was. The engine knows that by itself. */
     fun onBreak() {
@@ -196,8 +202,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             // The engine refuses a tap that is older than 2 s, so nothing becomes of this one any more.
             if (p.over || p.accepted || state?.touching == true || nowMs() - p.tappedMs < NO_ANSWER_MS) continue
             p.over = true
-            saves.watched(p.visit)
             p.visit.notSent(p.isUndo)
+            saves.watched(p.visit)
         }
         if (confirmedMs != null && !confirmed) dropConfirmation()
         if (lockedOut) {
@@ -218,7 +224,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         dropConfirmation()
         streak = DeadStreak()
         val r = saves.record(s)
-        if (r.watching != null && presses.values.none { !it.over && it.visit.section == s }) saves.killed(s, r.watching)
+        if (r.watching != null && presses.values.none { !it.over && it.visit.section == s }) saves.killed(s)
         if (saves.record(s).stopped != null) car.keepStopped(s)
     }
 
@@ -291,31 +297,37 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     /** A finger on SEND ONE PRESS. */
     fun send() {
         val v = visit ?: return
-        if (!maySend(v) || page != TestPage.TEST) return
+        if (!maySend(v) || page != TestPage.TEST || tooSoon("SEND")) return
         car.sendPress(v.test, tapped(v, isUndo = false))
     }
 
     /** A finger on UNDO. */
     fun takeBack() {
         val v = visit ?: return
-        if (!maySend(v) || !undoOffered) return
+        if (!maySend(v) || !undoOffered || tooSoon("UNDO")) return
         car.sendUndo(v.test, tapped(v, isUndo = true))
     }
 
     private fun maySend(v: TouchRun): Boolean {
         val r = flow.run ?: return false
         val s = state ?: return false
-        val since = lastTapMs
         return mayAct() && s.connected && s.id == v.id && r.startId == v.id && r.section == v.section && s.section == v.section &&
-            !r.withoutTests && s.profile?.touches.orEmpty().contains(v.test) && !lockedOut && !otherPress &&
-            (since == null || nowMs() - since >= SPACING_MS)
+            !r.withoutTests && s.profile?.touches.orEmpty().contains(v.test) && !lockedOut && !otherPress
+    }
+
+    /** Nothing within 2 s of the last tap that was taken. */
+    private fun tooSoon(label: String): Boolean {
+        val since = lastTapMs ?: return false
+        if (nowMs() - since >= SPACING_MS) return false
+        notTaken(label, Finger.No.TOO_SOON, flow.drawn())
+        return true
     }
 
     private fun tapped(v: TouchRun, isUndo: Boolean): Tap {
         val no = ++lastNo
         lastTapMs = nowMs()
         presses[no] = Press(v, isUndo, nowMs())
-        saves.setRecord(v.section, saves.record(v.section).copy(watching = v.test.key)) // Before it is sent: there may be a kill.
+        saves.watch(v, isUndo)
         v.tapped(isUndo)
         logPage()
         return Tap(no, v.section, v.id)
@@ -323,9 +335,10 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
 
     /** A touch of [label] that did not count, on a page that was drawn for [drawn]. */
     fun notTaken(label: String, why: Finger.No, drawn: Flow.Drawn) {
-        val v = visit ?: return
-        car.step(v.step.id, StepKind.TAP, "$label (refused: ${why.log})")
-        if (drawn == flow.drawn()) v.notTaken = why
+        val on = drawn.test ?: return
+        car.step(on.step.id, StepKind.TAP, "$label (refused: ${why.log})")
+        // That the page is another one by now is what one of them says.
+        if (drawn == flow.drawn() || (why == Finger.No.PAGE_CHANGED && on === visit)) on.notTaken = why
     }
 
     /** YES, NO or NOT SURE. */
@@ -333,7 +346,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         val v = visit ?: return
         if (page != TestPage.ASKING || !mayAct()) return
         val r = v.result ?: return
-        val dead = streak.record(r.moved, a)
+        val dead = !v.sendFailed && streak.record(r.moved, a)
         v.answered(a, offerStop = dead)
         log(v, StepKind.ANSWER, "${AnswerKeys.ANSWER}=${a.name}")
         v.saved = true
@@ -354,6 +367,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         val v = visit ?: return
         if (page != TestPage.OFFER_STOP || !mayAct()) return
         car.step(TouchSaves.TESTS, StepKind.ANSWER, "stop")
+        saves.end(v.section, v.round)
         saves.skipRest(v.section, v.round, TouchSaves.NO_EFFECT)
         flow.endOfRun(v.section)
     }
@@ -402,6 +416,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     fun skipAll() {
         val v = visit ?: return
         if ((page != TestPage.INTRO && page != TestPage.CONFIRM) || v.needsConfirm || !mayAct()) return
+        saves.end(v.section, v.round)
         saves.skipRest(v.section, v.round, TouchSaves.SKIPPED_ALL)
         log(v, StepKind.END, Outcome.SKIPPED.name)
         flow.endOfRun(v.section)
@@ -446,10 +461,11 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     private fun logPage() {
         val v = visit ?: return
         val p = page ?: return
-        val now = Triple(v, p, v.undone)
+        val text = text().joinToString(" ") { it.text }
+        val now = Triple(v, p, if (p == TestPage.LOCKOUT) text else v.undone)
         if (now == logged) return
         logged = now
-        log(v, StepKind.PROMPT, text().joinToString(" ") { it.text })
+        log(v, StepKind.PROMPT, text)
     }
 
     companion object {

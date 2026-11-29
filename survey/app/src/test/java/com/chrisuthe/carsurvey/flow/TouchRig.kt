@@ -3,7 +3,6 @@ package com.chrisuthe.carsurvey.flow
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.core.Progress
-import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StopReason
 import com.chrisuthe.carsurvey.core.TouchEvent
@@ -79,9 +78,10 @@ abstract class TouchRig : FlowRig() {
 
     internal fun finish(
         before: Int?, after: Int?, stop: StopReason? = null, cut: Boolean = false, undo: Boolean = false, test: String = tests[0],
+        failed: Boolean = false,
     ) {
         now += 5_000
-        said(TouchEvent.Finished(step(test), undo, result(before, after, stop), cut, false, no))
+        said(TouchEvent.Finished(step(test), undo, result(before, after, stop), cut, failed, no))
     }
 
     internal fun allowUndo(id: String? = tests[0]) {
@@ -131,6 +131,4 @@ abstract class TouchRig : FlowRig() {
         entries.keys.removeAll { (it as Pair<*, *>).second == step }
         rawIncluded = rawIncluded // Which saves it.
     }
-
-    internal fun at(s: SectionId, step: String) = progress.outcome(s, step)
 }

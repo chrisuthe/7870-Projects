@@ -84,13 +84,17 @@ class TouchFlowTest : TouchRig() {
         assertEquals("no introduction again", TestPage.CONFIRM, t.page)
     }
 
-    @Test fun `a resume at another id goes through the start, and without tests it ends`() {
+    @Test fun `a resume at another id goes through the start, and is asked there`() {
         atTest()
         flow.home()
         chosen(strange)
         flow.resume(cur); flow.resumeNow()
         assertEquals(cur, start().section)
         assertNull(t.visit)
+        flow.proceed()
+        assertTrue("and is asked there", flow.place is Place.Again)
+        assertNull(t.visit)
+        assertEquals(0, car.sent.size)
     }
 
     @Test fun `looking through a run shows the tests too`() {
@@ -287,6 +291,8 @@ class TouchFlowTest : TouchRig() {
         later(1_999)
         t.send()
         assertEquals(1, car.sent.size)
+        assertTrue(text(), "Wait two seconds, then tap again." in text())
+        assertEquals("touch:temp_up TAP SEND (refused: too soon)", said.last())
         later(1)
         t.send()
         assertEquals(2, car.sent.size)
@@ -364,6 +370,86 @@ class TouchFlowTest : TouchRig() {
         t.notTaken("SEND", Finger.No.SLIPPED, drawn)
         assertFalse("slipped" in text())
         assertEquals("touch:temp_up TAP SEND (refused: slipped off)", said.last())
+    }
+
+    @Test fun `a finger that was on it when the page changed`() {
+        atTest()
+        val drawn = flow.drawn()
+        flow.update(listOf(News.Break(now)))
+        assertFalse(drawn == flow.drawn())
+        t.notTaken("SEND", Finger.No.PAGE_CHANGED, drawn)
+        assertTrue(text(), Finger.No.PAGE_CHANGED.text in text())
+        assertEquals("touch:temp_up TAP SEND (refused: the page changed)", said.last())
+        assertEquals(0, car.sent.size)
+        settle(); confirmed()
+        t.skip()
+        onStep("touch:temp_down")
+        t.notTaken("SEND", Finger.No.PAGE_CHANGED, drawn)
+        assertEquals("under the one that the finger was on", "touch:temp_up TAP SEND (refused: the page changed)", said.last())
+        assertFalse("and not on another test's page", Finger.No.PAGE_CHANGED.text in text())
+    }
+
+    // Whether it arrived
+
+    @Test fun `a press that may not have arrived is asked about, with a line before it`() {
+        atTest()
+        press(); finish(220, 225, failed = true)
+        assertEquals(TestPage.ASKING, t.page)
+        assertTrue(text(), text().indexOf("The press may not have arrived.") in 0 until text().indexOf("Did the car really change?"))
+        assertEquals("true", answers("touch:temp_up")["sendFailed"])
+        t.answer(Answer.NO)
+        assertTrue(text(), "The press may not have arrived." in text())
+        assertEquals("true", answers("touch:temp_up")["sendFailed"])
+        assertEquals("true", answers("touch:temp_up")["sent"])
+        t.next()
+        press(tests[1]); finish(225, 230, test = tests[1])
+        assertFalse(text(), "may not have arrived" in text())
+        assertFalse("sendFailed" in answers("touch:temp_down"))
+    }
+
+    @Test fun `it does not count in the dead streak, neither as one nor as the end of one`() {
+        atTest()
+        press(); finish(220, null); t.answer(Answer.NO); t.next()
+        press(tests[1]); finish(220, null, test = tests[1], failed = true); t.answer(Answer.NO)
+        assertEquals("not as one", TestPage.RECORDED, t.page)
+        t.next()
+        press(tests[2]); finish(3, 4, test = tests[2], failed = true); t.answer(Answer.YES); t.next()
+        press(tests[3]); finish(3, null, test = tests[3]); t.answer(Answer.NO)
+        assertEquals("nor as the end of one", TestPage.OFFER_STOP, t.page)
+    }
+
+    @Test fun `what is shown of it later does not say more than is known`() {
+        fun saved(vararg a: Pair<String, String>) = Words.saved(mapOf("sent" to "true") + a).first()
+        assertEquals("The button was pressed once", saved())
+        assertEquals("The button was pressed once", saved("why" to "not answered"))
+        assertEquals("The press may not have arrived", saved("sendFailed" to "true"))
+        for (why in listOf("interrupted", "killed in the watch", "not watched", "being watched", "interrupted, skipped")) {
+            assertEquals("The button may have been pressed once", saved("why" to why))
+        }
+        assertEquals(listOf("It was undone"), Words.saved(mapOf("undo" to "true")))
+        assertEquals(listOf("The undo may have been sent"), Words.saved(mapOf("undo" to "true", "undoMaybe" to "true")))
+        for (reason in listOf(TouchSaves.KILLED, TouchSaves.NOT_WATCHED)) {
+            assertTrue(Words.stopped(reason), Words.stopped(reason).endsWith("The button may have been pressed once."))
+        }
+    }
+
+    @Test fun `an undo that may not have arrived is not called undone`() {
+        atTest()
+        press(); finish(220, 225); allowUndo(); t.answer(Answer.YES)
+        t.takeBack(); accepted(undo = true); allowUndo(null)
+        assertEquals("not known yet", "true", answers("touch:temp_up")["undoMaybe"])
+        finish(225, null, undo = true, failed = true)
+        assertTrue(text(), "The undo may not have arrived." in text())
+        assertFalse(text(), "Undone" in text() || "The undo was pressed" in text())
+        assertEquals("true", answers("touch:temp_up")["undoMaybe"])
+        assertFalse("the press did", "sendFailed" in answers("touch:temp_up"))
+        t.again()
+        t.next()
+        press(tests[1]); finish(225, 220, test = tests[1]); allowUndo(tests[1]); t.answer(Answer.YES)
+        t.takeBack(); accepted(tests[1], undo = true); allowUndo(null)
+        finish(220, 225, test = tests[1], undo = true)
+        assertTrue(text(), "Undone: 220 -> 225" in text())
+        assertFalse("undoMaybe" in answers("touch:temp_down"))
     }
 
     // What becomes of a press
@@ -467,7 +553,7 @@ class TouchFlowTest : TouchRig() {
         said(TouchEvent.NotSent(test, false, no))
         assertEquals(TestPage.TEST, t.page)
         assertTrue("It was not sent." in text())
-        assertEquals(1, flow.count(cur).let { it.tests - it.testsDone - 5 })
+        assertEquals("none of the six is done", 0, flow.count(cur).testsDone)
     }
 
     @Test fun `what was not watched ends the tests`() {
@@ -478,7 +564,8 @@ class TouchFlowTest : TouchRig() {
         assertEquals("until it is told", TestPage.WATCHING, t.page)
         said(TouchEvent.NotWatched(test, false, false, no))
         assertEquals(TestPage.STOP, t.page)
-        assertTrue("It was sent, but the car's answer was not seen." in text())
+        assertTrue(text(), "The car's answer was not seen. The button may have been pressed once." in text())
+        assertFalse(text(), "It was sent" in text())
         assertTrue("Tests end for this run. Use the car's own controls." in text())
         assertEquals("not watched", answers("touch:temp_up")["why"])
         assertEquals("stopped", answers("touch:fan_up")["why"])
@@ -570,7 +657,7 @@ class TouchFlowTest : TouchRig() {
         flow.update(listOf(News.Break(now), News.Break(now)))
         finish(220, null, cut = true)
         assertEquals(TestPage.CUT, t.page)
-        assertTrue("The car's data was interrupted, so this one does not count. The button was pressed once." in text())
+        assertTrue("The car's data was interrupted, so this one does not count. The button may have been pressed once." in text())
         assertFalse(t.undoOffered)
         t.answer(Answer.NO)
         assertEquals(TestPage.CUT, t.page)
@@ -711,11 +798,27 @@ class TouchFlowTest : TouchRig() {
         t.takeBack()
         flow.home()
         assertEquals("not answered", answers("touch:temp_up")["why"])
+        val without = answers("touch:temp_up")
         accepted(undo = true)
         assertEquals(Outcome.DONE, progress.outcome(cur, "touch:temp_up"))
         said(TouchEvent.NotSent(test, true, no))
-        assertFalse("undo" in answers("touch:temp_up"))
-        assertEquals("true", answers("touch:temp_up")["sent"])
+        assertEquals("as it would have been without the undo", without, answers("touch:temp_up"))
+        assertEquals(Outcome.SKIPPED, progress.outcome(cur, "touch:temp_up"))
+        assertEquals(cur, flow.resumable())
+        resume()
+        onStep("touch:temp_up")
+    }
+
+    @Test fun `the same if it was accepted before they left`() {
+        atTest()
+        press(); finish(220, 225); allowUndo()
+        val without = answers("touch:temp_up")
+        t.takeBack(); accepted(undo = true)
+        flow.home()
+        assertEquals(Outcome.DONE, progress.outcome(cur, "touch:temp_up"))
+        said(TouchEvent.NotSent(test, true, no))
+        assertEquals(without, answers("touch:temp_up"))
+        assertEquals(Outcome.SKIPPED, progress.outcome(cur, "touch:temp_up"))
     }
 
     @Test fun `an undo that is refused, or not sent, changes nothing that was saved`() {
@@ -726,14 +829,38 @@ class TouchFlowTest : TouchRig() {
         t.takeBack()
         said(TouchEvent.Refused(test, true, Refusal.MOVING, no))
         assertEquals(TestPage.RECORDED, t.page)
-        assertTrue(Words.refusal(Refusal.MOVING) in text())
+        assertTrue(text(), "The undo was not sent. " + Words.refusal(Refusal.MOVING) in text())
         later(2_000)
         t.takeBack(); accepted(undo = true)
         assertEquals("true", answers("touch:temp_up")["undo"])
         said(TouchEvent.NotSent(test, true, no))
         assertEquals(TestPage.RECORDED, t.page)
-        assertTrue("It was not sent." in text())
+        assertTrue(text(), "The undo was not sent." in text())
+        assertFalse(text(), "It was not sent." in text())
         assertEquals(saved, answers("touch:temp_up"))
+    }
+
+    @Test fun `no sentence after an undo reads as one about the press`() {
+        atTest()
+        press(); finish(220, 225); allowUndo()
+        for (why in Refusal.entries - Refusal.NOT_CONFIRMED) {
+            later(2_000)
+            t.takeBack()
+            said(TouchEvent.Refused(test, true, why, no))
+            assertTrue(text(), text().contains("The undo was not sent. "))
+            assertFalse(text(), "This button cannot be pressed" in text())
+            assertFalse(text(), "This test is not for" in text())
+        }
+        later(2_000)
+        t.takeBack()
+        later(TouchFlow.NO_ANSWER_MS)
+        assertTrue("given up: " + text(), "The undo was not sent." in text() && "It was not sent." !in text())
+        t.answer(Answer.YES)
+        later(2_000)
+        t.takeBack()
+        said(TouchEvent.Refused(test, true, Refusal.NOT_CONFIRMED, no))
+        assertEquals(TestPage.CONFIRM, t.page)
+        assertTrue(text(), "The undo was not sent. " + Words.refusal(Refusal.NOT_CONFIRMED) in text())
     }
 
     @Test fun `an undo that has to be confirmed again goes back to its page`() {
@@ -764,7 +891,7 @@ class TouchFlowTest : TouchRig() {
         t.takeBack(); accepted(undo = true); allowUndo(null)
         finish(225, null, undo = true, cut = true)
         assertEquals(TestPage.UNDONE, t.page)
-        assertTrue("Undone, but the car's data was interrupted." in text())
+        assertTrue(text(), "The undo may have been sent, but the car's data was interrupted." in text())
         assertFalse("undoMoved" in answers("touch:temp_up"))
         t.next()
         press(tests[1]); finish(225, 220, test = tests[1]); allowUndo(tests[1])
@@ -781,8 +908,8 @@ class TouchFlowTest : TouchRig() {
 
     @Test fun `with a stop it is still asked, and then the tests end`() {
         for ((reason, words) in listOf(
-            StopReason.POWER to "The climate control went on or off.", StopReason.DEFROST to "A defroster went on or off.",
-            StopReason.AUTO to "AUTO went on or off.", StopReason.WRONG_WAY to "The car changed in the wrong direction.",
+            StopReason.POWER to "The signal of climate on and off changed.", StopReason.DEFROST to "The signal of a defroster changed.",
+            StopReason.AUTO to "The signal of AUTO changed.", StopReason.WRONG_WAY to "The signal changed in the wrong direction.",
         )) assertEquals(words, Words.stopped(reason.name))
         atTest()
         press()
@@ -792,7 +919,7 @@ class TouchFlowTest : TouchRig() {
         assertEquals(TestPage.ASKING, t.page)
         t.answer(Answer.YES)
         assertEquals(TestPage.STOP, t.page)
-        assertTrue("The car changed in the wrong direction." in text())
+        assertTrue("The signal changed in the wrong direction." in text())
         assertTrue("Tests end for this run. Use the car's own controls." in text())
         assertEquals("WRONG_WAY", answers("touch:temp_up")["stop"])
         assertTrue(t.undoOffered)
@@ -863,6 +990,39 @@ class TouchFlowTest : TouchRig() {
         next.skipSteps()
         assertEquals(TestPage.STOP, next.t.page)
         assertTrue("wrong direction" in next.text())
+    }
+
+    @Test fun `SKIP ALL in a later round finishes it, and the answers stay`() {
+        atTest()
+        press(); finish(220, 225); t.answer(Answer.YES); t.next()
+        repeat(5) { t.skip() }
+        flow.back(); flow.open(cur); flow.allAgain(); flow.proceed()
+        skipSteps()
+        assertEquals(TestPage.INTRO, t.page)
+        t.skipAll()
+        assertEquals(Place.Finished(cur), flow.place)
+        assertEquals("YES", answers("touch:temp_up")["answer"])
+        assertNull(flow.resumable())
+        assertEquals(6, flow.count(cur).testsDone)
+        flow.back(); flow.open(cur)
+        assertEquals(Place.FinishedRun(cur), flow.place)
+        flow.allAgain(); flow.proceed()
+        assertEquals("a round after that has them all again", 0, flow.count(cur).testsDone)
+        skipSteps()
+        assertEquals(TestPage.INTRO, t.page)
+    }
+
+    @Test fun `so does STOP THE TESTS`() {
+        atTest()
+        for (i in 0..1) { press(tests[i]); finish(220, 225, test = tests[i]); t.answer(Answer.YES); t.next() }
+        repeat(4) { t.skip() }
+        flow.back(); flow.open(cur); flow.allAgain(); flow.proceed()
+        skipSteps(); t.begin(); confirmed()
+        t.next(); t.next()
+        for (i in 2..3) { press(tests[i]); finish(3, null, test = tests[i]); t.answer(Answer.NO); if (i == 2) t.next() }
+        t.stopTests()
+        assertNull(flow.resumable())
+        assertEquals("YES", answers("touch:temp_up")["answer"])
     }
 
     @Test fun `a run that the engine says is stopped is so, whatever is saved`() {
@@ -982,6 +1142,28 @@ class TouchFlowTest : TouchRig() {
         assertTrue(car.confirmed.last().first.isEmpty())
     }
 
+    @Test fun `while the app cannot reach the car the lockout page does not say that it tries`() {
+        atTest()
+        press()
+        val untrue = "The app is trying to let it go."
+        val cannot = "A button press may not have been let go, and the app can't reach the car now. Use the car's own controls. " +
+            "If a button seems held, switch the car off and on."
+        val fine = car.state!!.copy(open = true, touching = false)
+        for (there in listOf(fine.copy(connected = false, id = null), fine.copy(id = null), fine.copy(id = h))) {
+            car.state = there
+            assertEquals(TestPage.LOCKOUT, t.page)
+            assertTrue(text(), cannot in text())
+            assertFalse(text(), untrue in text())
+            later(1)
+            assertTrue("touch:temp_up PROMPT $cannot" in said || car.state!!.section == null)
+        }
+        car.state = fine
+        assertTrue(text(), untrue in text())
+        assertFalse(text(), cannot in text())
+        car.state = fine.copy(connected = false, id = null, lockedOut = true)
+        assertTrue(text(), "switch the car off and on before continuing" in text())
+    }
+
     @Test fun `also while the engine still watches, and while nothing is recorded`() {
         atTest()
         press()
@@ -1080,16 +1262,38 @@ class TouchFlowTest : TouchRig() {
         assertEquals("skipped all", answers("touch:temp_down")["why"])
     }
 
-    @Test fun `a run that is resumed without tests and has nothing else left ends`() {
+    @Test fun `a run that is gone on with and has nothing left ends, with its section`() {
         atTest()
-        flow.home()
-        chosen(strange)
-        flow.open(cur); flow.proceed()
-        assertTrue(flow.place is Place.Again)
+        t.skip()
+        press(tests[1]); finish(225, 220, test = tests[1])
+        // Killed in the watch, and then opened by CONTINUE: what is left is only known once it has begun.
+        t.answer(Answer.YES); t.next()
+        press(tests[2])
+        val next = another()
+        next.flow.open(cur)
+        next.flow.proceed()
+        assertEquals(Place.Finished(cur), next.flow.place)
+        assertNull(next.t.visit)
+        assertNull(next.flow.run)
+        assertNull(next.car.state!!.section)
+        assertEquals(0, next.car.sent.size)
+    }
+
+    @Test fun `a run without tests ends with its last step, also when it is resumed`() {
+        atHome(id = h)
+        flow.open(ctsH); flow.changing()
         id(null)
-        flow.back(); flow.home()
-        flow.open(cur); flow.carryOn(); flow.sure()
-        assertTrue("${flow.place}", flow.place is Place.NoId)
+        flow.carryOn(); flow.sure()
+        skipSteps()
+        assertEquals(Place.PutBack, flow.place)
+        assertEquals(emptyList<Any>(), t.testsOf(ctsH))
+        assertNull(flow.resumable())
+        flow.resume(ctsH); flow.resumeNow()
+        assertEquals("it has no id, so it goes through the start", ctsH, start().section)
+        flow.changing(); carryOn()
+        assertEquals("and there is nothing left", Place.PutBack, flow.place)
+        assertNull(flow.run)
+        assertNull(t.visit)
     }
 
     @Test fun `what is said is recorded, page by page, under its own step`() {
@@ -1105,6 +1309,83 @@ class TouchFlowTest : TouchRig() {
     }
 
     // A kill
+
+    private class Case(
+        val name: String, val stops: Boolean = false, val accepted: Boolean = true, val undo: Boolean = false, val answered: Boolean = false,
+        val what: TouchRig.() -> Unit,
+    )
+
+    /** Every way in which a press or an undo can end, with a kill after each of its saves. */
+    @Test fun `a kill between two saves forgets neither a stop nor a press`() {
+        val way = StopReason.WRONG_WAY
+        val presses = listOf(
+            Case("tap", accepted = false) { t.send() },
+            Case("accepted") { t.send(); accepted() },
+            Case("refused", accepted = false) { t.send(); said(TouchEvent.Refused(test, false, Refusal.MOVING, no)) },
+            Case("not sent", accepted = false) { t.send(); accepted(); said(TouchEvent.NotSent(test, false, no)) },
+            Case("finished") { t.send(); accepted(); finish(220, 225) },
+            Case("finished, answered") { t.send(); accepted(); finish(220, 225); t.answer(Answer.YES) },
+            Case("failed") { t.send(); accepted(); finish(220, null, failed = true) },
+            Case("stop", stops = true) { t.send(); accepted(); finish(220, 215, way) },
+            Case("stop, answered", stops = true) { t.send(); accepted(); finish(220, 215, way); t.answer(Answer.YES) },
+            Case("cut") { t.send(); accepted(); finish(220, null, cut = true) },
+            Case("cut with a stop", stops = true) { t.send(); accepted(); finish(220, 215, way, cut = true) },
+            Case("not watched", stops = true) { t.send(); accepted(); said(TouchEvent.NotWatched(test, false, false, no)) },
+            Case("stop after HOME", stops = true) { t.send(); accepted(); flow.home(); finish(220, 215, way) },
+        )
+        val undos = listOf(false, true).flatMap { a ->
+            listOf(
+                Case("undo tap", accepted = false, undo = true, answered = a) { t.takeBack() },
+                Case("undo refused", accepted = false, undo = true, answered = a) { t.takeBack(); said(TouchEvent.Refused(test, true, Refusal.MOVING, no)) },
+                Case("undo not sent", accepted = false, undo = true, answered = a) { t.takeBack(); accepted(undo = true); said(TouchEvent.NotSent(test, true, no)) },
+                Case("undo accepted", undo = true, answered = a) { t.takeBack(); accepted(undo = true) },
+                Case("undo finished", undo = true, answered = a) { t.takeBack(); accepted(undo = true); finish(225, 220, undo = true) },
+                Case("undo left", undo = true, answered = a) { t.takeBack(); accepted(undo = true); flow.home(); finish(225, 220, undo = true) },
+                Case("undo stop", stops = true, undo = true, answered = a) { t.takeBack(); accepted(undo = true); finish(225, 230, way, undo = true) },
+                Case("undo cut", undo = true, answered = a) { t.takeBack(); accepted(undo = true); finish(225, null, undo = true, cut = true) },
+                Case("undo not watched", stops = true, undo = true, answered = a) {
+                    t.takeBack(); accepted(undo = true); said(TouchEvent.NotWatched(test, true, false, no))
+                },
+            )
+        }
+        atTests()
+        flow.home()
+        var kills = 0
+        val wrong = ArrayList<String>()
+        for (c in presses + undos) {
+            var k = 1
+            while (true) {
+                val rig = another()
+                rig.resume()
+                rig.t.begin(); rig.confirmed()
+                if (c.undo) {
+                    rig.press(); rig.finish(220, 225); rig.allowUndo()
+                    if (c.answered) rig.t.answer(Answer.YES)
+                }
+                rig.later(2_000)
+                rig.slow = true
+                c.what(rig)
+                val all = rig.queue.size
+                if (k > all) break
+                repeat(k) { rig.queue.removeFirst().run() }
+                val next = rig.another()
+                next.resume()
+                kills++
+                val a = next.answers("touch:temp_up")
+                val at = "${c.name}${if (c.answered) " after the answer" else ""}, killed after $k of $all: $a ${next.answers("tests")}"
+                if (c.stops && !(next.t.stopped(cur) && cur in next.car.kept)) wrong += "unstopped: $at"
+                if ((c.accepted || c.undo) && a["sent"] != "true") wrong += "unsent: $at"
+                if (c.undo && c.accepted && a["undo"] != "true") wrong += "no undo: $at"
+                if (c.undo && (a["before"] != "220" || a["after"] != "225")) wrong += "lost: $at"
+                if (c.answered && a["answer"] != "YES") wrong += "answer lost: $at"
+                next.t.send()
+                if (c.stops && next.car.sent.size > 0) wrong += "sent: $at"
+                k++
+            }
+        }
+        assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+        assertTrue("$kills", kills > 60)
+    }
 
     @Test fun `killed in the watch counts as a stop, and the test as sent`() {
         atTest()

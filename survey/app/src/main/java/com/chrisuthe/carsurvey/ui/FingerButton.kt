@@ -8,13 +8,16 @@ import com.chrisuthe.carsurvey.flow.Finger
 
 /**
  * A button that only a finger on the screen can use: it takes no focus, so no key reaches it, and no click, whoever
- * makes it. [seen] is what is on the screen when the finger comes down, and goes to [onEnd] with how it ended.
+ * makes it. [seen] is what is on the screen when the finger comes down, and goes to [onEnd] with how it ended, or to
+ * [onLost] if Android took the finger away. [many] is whether more than one is on the window, wherever.
  */
 internal class FingerButton(
     context: Context,
     private val ready: () -> Boolean,
+    private val many: () -> Boolean,
     private val seen: () -> Any,
     private val onEnd: (Finger.End, Any) -> Unit,
+    private val onLost: (Any) -> Unit,
 ) : TextView(context) {
     private val finger = Finger()
     private var down: Any? = null
@@ -40,9 +43,13 @@ internal class FingerButton(
                 val at = down
                 val end = finger.up(contact(e))
                 forget()
-                if (at != null && end != null && ready()) onEnd(end, at)
+                if (at != null && end != null) onEnd(end, at)
             }
-            MotionEvent.ACTION_CANCEL -> forget()
+            MotionEvent.ACTION_CANCEL -> {
+                val at = down
+                forget()
+                if (at != null) onLost(at)
+            }
             else -> finger.move(contact(e))
         }
         return true
@@ -63,7 +70,7 @@ internal class FingerButton(
             e.flags and BY_ACCESSIBILITY == 0,
         covered = e.flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0,
         inside = e.x >= 0 && e.y >= 0 && e.x < width && e.y < height,
-        fingers = e.pointerCount,
+        fingers = if (many()) 2 else e.pointerCount,
         atMs = e.eventTime,
     )
 

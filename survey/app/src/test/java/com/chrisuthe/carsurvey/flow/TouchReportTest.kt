@@ -62,7 +62,7 @@ class TouchReportTest : TouchRig() {
     @Test fun `undone after the answer`() {
         atTest(); press(); finish(220, 225); allowUndo(); t.answer(Answer.YES)
         t.takeBack(); accepted(undo = true)
-        assertEquals("WORKED: $sent | answered YES | stop none | undo sent id: $l", line())
+        assertEquals("WORKED: $sent | answered YES | stop none | undo may have been sent id: $l", line())
         finish(225, 220, undo = true)
         assertEquals("WORKED: $sent | answered YES | stop none | undo sent, signal moved id: $l", line())
     }
@@ -70,7 +70,7 @@ class TouchReportTest : TouchRig() {
     @Test fun `undone before the answer`() {
         atTest(); press(); finish(220, 225); allowUndo()
         t.takeBack(); accepted(undo = true)
-        assertEquals("UNSURE: $sent | no answer | stop none | undo sent id: $l why: undo being watched", line())
+        assertEquals("UNSURE: $sent | no answer | stop none | undo may have been sent id: $l why: undo being watched", line())
         finish(225, null, undo = true)
         assertEquals("UNSURE: $sent | no answer | stop none | undo sent, signal did not move id: $l why: not answered", line())
         t.answer(Answer.YES)
@@ -89,7 +89,7 @@ class TouchReportTest : TouchRig() {
         assertEquals("UNSURE: Temperature up | may have been sent | 220 > ? | no answer | stop none | no undo id: $l why: interrupted", line())
         t.again(); confirmed0()
         press(); finish(220, 225, StopReason.DEFROST, cut = true)
-        assertEquals("UNSURE: $sent | no answer | stop DEFROST | no undo id: $l", line())
+        assertEquals("UNSURE: Temperature up | may have been sent | 220 > 225 | no answer | stop DEFROST | no undo id: $l why: interrupted", line())
     }
 
     /** Nothing was really broken here, so it is still confirmed. */
@@ -128,7 +128,75 @@ class TouchReportTest : TouchRig() {
         t.takeBack(); accepted(undo = true)
         val next = another()
         next.resume()
-        assertEquals("UNSURE: Temperature up | may have been sent | 220 > 225 | no answer | stop none | undo sent id: $l why: killed in the watch", line(rig = next))
+        assertEquals("UNSURE: $sent | no answer | stop none | undo may have been sent id: $l why: killed in the undo", line(rig = next))
+    }
+
+    @Test fun `killed right after the tap on UNDO`() {
+        atTest(); press(); finish(220, 225); allowUndo()
+        t.takeBack()
+        val open = another()
+        open.resume()
+        assertEquals("UNSURE: $sent | no answer | stop none | undo may have been sent id: $l why: killed in the undo", line(rig = open))
+        t.answer(Answer.YES)
+    }
+
+    @Test fun `also if it was answered, and nothing that was known is taken away`() {
+        atTest(); press(); finish(220, 225); allowUndo(); t.answer(Answer.YES)
+        t.takeBack()
+        val next = another()
+        next.resume()
+        assertEquals("WORKED: $sent | answered YES | stop none | undo may have been sent id: $l", line(rig = next))
+        assertTrue(next.t.stopped(cur))
+    }
+
+    @Test fun `an undo that is known to have been sent stays so when another is killed`() {
+        atTest(); press(); finish(220, 225); allowUndo(); t.answer(Answer.YES)
+        t.takeBack(); accepted(undo = true); finish(225, 220, undo = true)
+        val known = "WORKED: $sent | answered YES | stop none | undo sent, signal moved id: $l"
+        assertEquals(known, line())
+        t.next(); flow.back(); t.again()
+        press(); finish(220, 225); allowUndo()
+        t.takeBack()
+        val next = another()
+        next.resume()
+        assertEquals(known, line(rig = next))
+    }
+
+    @Test fun `the bus threw, for the press and for the undo`() {
+        atTest(); press(); finish(220, null, failed = true)
+        val told = "Temperature up | sent, error: may not have arrived | 220 > ?"
+        assertEquals("UNSURE: $told | no answer | stop none | no undo id: $l why: not answered", line())
+        t.answer(Answer.NO)
+        assertEquals("UNSURE: $told | answered NO | stop none | no undo id: $l", line())
+        t.next()
+        press(tests[1]); finish(225, 220, test = tests[1]); allowUndo(tests[1]); t.answer(Answer.YES)
+        t.takeBack(); accepted(tests[1], undo = true); finish(220, null, test = tests[1], undo = true, failed = true)
+        assertTrue(line("Temperature down"), "| undo may have been sent, signal did not move" in line("Temperature down"))
+    }
+
+    @Test fun `cut, and skipped later, it still may have been sent`() {
+        atTest(); press(); finish(220, null, cut = true)
+        flow.home(); resume(); confirmed()
+        t.skip()
+        assertEquals("UNSURE: Temperature up | may have been sent | 220 > ? | no answer | stop none | no undo id: $l why: interrupted, skipped", line())
+        assertTrue(flow.back())
+        t.skip()
+        assertTrue(line(), line().endsWith("why: interrupted, skipped"))
+    }
+
+    @Test fun `failed and not watched, and killed before anything was said`() {
+        atTest(); press()
+        said(TouchEvent.NotWatched(test, false, true, no))
+        assertEquals("UNSURE: Temperature up | sent, error: may not have arrived | ? > ? | no answer | stop none | no undo id: $l why: not watched", line())
+    }
+
+    @Test fun `killed right after the tap on SEND`() {
+        atTest()
+        later(2_000)
+        t.send()
+        val next = another()
+        next.resume()
+        assertEquals("UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo id: $l why: killed in the watch", line(rig = next))
     }
 
     @Test fun `skipped later, one way or the other`() {

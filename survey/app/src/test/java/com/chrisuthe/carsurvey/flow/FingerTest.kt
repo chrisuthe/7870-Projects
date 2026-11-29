@@ -83,11 +83,13 @@ class FingerTest {
     @Test fun `each has a plain sentence and something for the record`() {
         assertEquals(No.entries.size, No.entries.map { it.text }.toSet().size)
         assertEquals(No.entries.size, No.entries.map { it.log }.toSet().size)
-        for (n in No.entries) assertTrue(n.text.startsWith("That did not count: "))
+        for (n in No.entries - No.PAGE_CHANGED - No.TOO_SOON) assertTrue(n.text.startsWith("That did not count: "))
+        assertEquals("The page changed while your finger was on the button. Tap again.", No.PAGE_CHANGED.text)
+        assertEquals("Wait two seconds, then tap again.", No.TOO_SOON.text)
     }
 
     @Test fun `what the tests say names no car, and every tick has words`() {
-        val all = Confirm.entries.map { Words.confirm(it) } + listOf(Words.WARNING, Words.CYCLED, Words.TESTS_END, Words.NOT_SEEN)
+        val all = Confirm.entries.map { Words.confirm(it) } + listOf(Words.WARNING, Words.CYCLED, Words.TESTS_END, Words.MAYBE)
         assertEquals(all.size, all.toSet().size)
         for (text in all) for (p in Profiles.ALL) for (w in p.name.split(' ')) assertFalse(text, w in text)
         assertTrue("Park" in Words.confirm(Confirm.PARKED) && "brake" in Words.confirm(Confirm.PARKED))

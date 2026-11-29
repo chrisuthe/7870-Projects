@@ -38,6 +38,10 @@ internal class TouchRun(
     var refusal: Refusal? = null
         private set
 
+    /** [refusal] and [notSent] are about the undo. */
+    var ofUndo = false
+        private set
+
     /** The last thing that was tapped was accepted, but not sent. */
     var notSent = false
         private set
@@ -57,6 +61,10 @@ internal class TouchRun(
         private set
     var notWatched = false
         private set
+
+    /** The bus did not take the press without an error: it may not have arrived. */
+    var sendFailed = false
+        private set
     var answer: Answer? = null
         private set
 
@@ -66,6 +74,12 @@ internal class TouchRun(
     var undoResult: TouchWatch.Result? = null
         private set
     var undoCut = false
+        private set
+    var undoFailed = false
+        private set
+
+    /** Nobody knows whether the undo arrived, or nobody does yet. */
+    var undoMaybe = false
         private set
 
     /** A press was not let go for a while: then it is not undone by another one. */
@@ -88,6 +102,7 @@ internal class TouchRun(
     fun refused(isUndo: Boolean, why: Refusal) {
         clear()
         refusal = why
+        ofUndo = isUndo
         needsConfirm = isUndo && why == Refusal.NOT_CONFIRMED
         phase = if (isUndo) back else Phase.READY
     }
@@ -95,7 +110,12 @@ internal class TouchRun(
     fun accepted(isUndo: Boolean, atMs: Long) {
         clear()
         sinceMs = atMs
-        if (isUndo) undone = true else pressed = true
+        if (isUndo) {
+            undone = true
+            undoMaybe = true
+        } else {
+            pressed = true
+        }
         phase = if (isUndo) Phase.UNDO_WATCHING else Phase.WATCHING
     }
 
@@ -103,26 +123,35 @@ internal class TouchRun(
     fun notSent(isUndo: Boolean) {
         clear()
         notSent = true
+        ofUndo = isUndo
         if (isUndo) undone = false else pressed = false
         phase = if (isUndo) back else Phase.READY
     }
 
-    fun finished(isUndo: Boolean, r: TouchWatch.Result, wasCut: Boolean) {
+    fun finished(isUndo: Boolean, r: TouchWatch.Result, wasCut: Boolean, failed: Boolean) {
         clear()
         if (isUndo) {
             undoResult = r
             undoCut = wasCut
+            undoFailed = failed
+            undoMaybe = wasCut || failed
             phase = afterUndo()
         } else {
             result = r
             cut = wasCut
+            sendFailed = failed
             phase = if (wasCut) Phase.CUT else Phase.ASKING
         }
     }
 
-    fun notWatched(isUndo: Boolean) {
+    fun notWatched(isUndo: Boolean, failed: Boolean) {
         clear()
-        if (!isUndo) notWatched = true
+        if (isUndo) {
+            undoFailed = failed
+        } else {
+            notWatched = true
+            sendFailed = failed
+        }
         phase = if (isUndo) afterUndo() else Phase.NOT_WATCHED
     }
 
@@ -154,6 +183,7 @@ internal class TouchRun(
     fun facts(): Map<String, String> = LinkedHashMap<String, String>().also { a ->
         if (!pressed) return@also
         a[AnswerKeys.SENT] = "true"
+        if (sendFailed) a[AnswerKeys.SEND_FAILED] = "true"
         result?.let { r ->
             r.before?.let { a[AnswerKeys.BEFORE] = it.toString() }
             r.after?.let { a[AnswerKeys.AFTER] = it.toString() }
@@ -163,6 +193,7 @@ internal class TouchRun(
         answer?.let { a[AnswerKeys.ANSWER] = it.name }
         if (undone) {
             a[AnswerKeys.UNDO] = "true"
+            if (undoMaybe) a[AnswerKeys.UNDO_MAYBE] = "true"
             undoResult?.let { r -> if (!undoCut || r.moved) a[AnswerKeys.UNDO_MOVED] = r.moved.toString() }
         }
     }

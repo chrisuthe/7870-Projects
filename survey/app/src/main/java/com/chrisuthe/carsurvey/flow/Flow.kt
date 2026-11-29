@@ -457,14 +457,14 @@ internal class Flow(
         val done = stepsOf(s).filter { has(s, it.id, round) }
         val all = tests.testsOf(s)
         // What a stop leaves undone is not going to be done any more.
-        val tested = all.filter { has(s, it.id, round) || tests.stopped(s) }
+        val tested = all.filter { tests.settled(s, it, round) || tests.stopped(s) }
         val skipped = (done + tested).count { saved(s, it.id)?.outcome == Outcome.SKIPPED }
         return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size)
     }
 
     private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round ->
-        val steps = if (tests.stopped(s)) stepsOf(s) else allOf(s)
-        steps.firstOrNull { !has(s, it.id, round) }
+        stepsOf(s).firstOrNull { !has(s, it.id, round) }
+            ?: if (tests.stopped(s)) null else tests.testsOf(s).firstOrNull { !tests.settled(s, it, round) }
     }
 
     /** The section that RESUME goes to, if there is something left to do in it. */
