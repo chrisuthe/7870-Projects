@@ -1,6 +1,6 @@
 # Car Survey 0.1.0 (pre-release)
 
-*Draft. Not published.*
+*Published as the pre-release [survey-v0.1.0](https://github.com/chrisuthe/7870-Projects/releases/tag/survey-v0.1.0).*
 
 Car Survey is an app for Android car head units of the FYT/SYU kind. It walks you through your car step by step and
 records what the car tells the head unit. At the end it makes one file. With that file others can find out what can be
