@@ -1,0 +1,50 @@
+name: survey
+
+on:
+  push:
+    paths: ['survey/**', '.github/workflows/survey.yml']
+  pull_request:
+    paths: ['survey/**', '.github/workflows/survey.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: survey-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: survey
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # No APK is uploaded: a runner signs with its own debug key, so its APK
+      # would not install over a release signed with the owner's.
+      - name: Build, test and lint
+        run: ./gradlew build --no-daemon
+
+      - name: Upload test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.sha }}
+          path: |
+            survey/**/build/reports/
+            survey/**/build/test-results/
+          if-no-files-found: ignore
