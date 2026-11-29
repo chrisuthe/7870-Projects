@@ -48,6 +48,9 @@ class Engine internal constructor(
     // Only used on the engine thread.
     private val observers = ArrayList<EngineObserver>()
     private val values = HashMap<Int, Int>()
+
+    /** Only to see that one changes: what is in here is not given on. No code is in both. */
+    private val maskedValues = HashMap<Int, Int>()
     private var valuesCopy: Map<Int, Int>? = null
     @Volatile // Only read elsewhere, by the sender.
     private var section: SectionId? = null
@@ -240,6 +243,7 @@ class Engine internal constructor(
     /** What was known of the car is not any more. */
     private fun disconnected() {
         values.clear()
+        maskedValues.clear()
         valuesCopy = null
         touches.onAnotherCar()
     }
@@ -255,7 +259,7 @@ class Engine internal constructor(
         val shown = module == Registration.CANBUS && first != null && shows(code, first)
         if (first != null && shown) touches.onValue(code, first, now)
         if (section != null) record { filter.onEvent(module, code, ints, floats, strings, now) }
-        if (first != null && shown) value(code, first)
+        if (first != null && shown) if (filter.masks(module, code, ints.size)) masked(code, first) else value(code, first)
     }
 
     private fun newId(id: Int) {
@@ -274,7 +278,16 @@ class Engine internal constructor(
     private fun shows(code: Int, value: Int): Boolean =
         code in SHOWN && (code != Registration.CAN_ID || value > 0)
 
+    private fun masked(code: Int, value: Int) {
+        val shown = values.remove(code)
+        if (shown != null) valuesCopy = null
+        if ((maskedValues.put(code, value) ?: shown) == value) return
+        publish()
+        tell { it.onMasked(code) }
+    }
+
     private fun value(code: Int, value: Int) {
+        maskedValues.remove(code)
         val before = values.put(code, value)
         if (before == value) return
         valuesCopy = null

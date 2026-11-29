@@ -65,16 +65,15 @@ class PrivacyFilter {
             if (code in DROPPED) return emptyList()
             sources[code]?.let { return onRaw(it, ints, nowMs) }
         }
-        val limit = if (masksLongArrays(module, code)) MAX_VALUES else Int.MAX_VALUE
         val notes = ArrayList<String>()
-        if (ints != null && ints.size > limit) notes += "${ints.size} ints masked"
-        if (floats != null && floats.size > limit) notes += "${floats.size} floats masked"
+        if (ints != null && masks(module, code, ints.size)) notes += "${ints.size} ints masked"
+        if (floats != null && masks(module, code, floats.size)) notes += "${floats.size} floats masked"
         return listOf(
             Record.Value(
                 module = module,
                 code = code,
-                ints = ints?.takeIf { it.size <= limit }?.copyOf(),
-                floats = floats?.takeIf { it.size <= limit }?.copyOf(),
+                ints = ints?.takeUnless { masks(module, code, it.size) }?.copyOf(),
+                floats = floats?.takeUnless { masks(module, code, it.size) }?.copyOf(),
                 strings = strings?.map { string(module, code, it) },
                 note = if (notes.isEmpty()) null else notes.joinToString(", "),
                 atMs = nowMs,
@@ -109,8 +108,9 @@ class PrivacyFilter {
         else -> "<string ${s.length} chars>"
     }
 
-    private fun masksLongArrays(module: Int, code: Int): Boolean =
-        module == Registration.CANBUS && (code >= FIRST_SYSTEM_CODE || handler() == null)
+    /** Whether [size] values of [code] may not be written, as it is judged now. Then none of them may go anywhere else either. */
+    internal fun masks(module: Int, code: Int, size: Int): Boolean =
+        size > MAX_VALUES && module == Registration.CANBUS && (code >= FIRST_SYSTEM_CODE || handler() == null)
 
     /** The known handler this connection reported, or null. */
     private fun handler(): KnownHandler? = if (reported) id?.let { KnownHandlers.of(it) } else null

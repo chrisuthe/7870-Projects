@@ -53,6 +53,11 @@ internal object Hub : EngineObserver {
         wake()
     }
 
+    override fun onMasked(code: Int) {
+        news.add(News.Masked(code, SystemClock.elapsedRealtime()))
+        wake()
+    }
+
     override fun onTouch(e: TouchEvent) {
         news.add(News.Touch(e, SystemClock.elapsedRealtime()))
         wake()

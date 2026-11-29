@@ -83,6 +83,7 @@ class EngineTest {
         val touches = LinkedBlockingQueue<TouchEvent>()
         val states = CopyOnWriteArrayList<EngineState>()
         val values = CopyOnWriteArrayList<Triple<Int, Int?, Int>>()
+        val masked = CopyOnWriteArrayList<Int>()
         val threads = CopyOnWriteArrayList<Thread>()
         @Volatile var idles = 0
         @Volatile var onValueHook: () -> Unit = {}
@@ -100,6 +101,7 @@ class EngineTest {
             values += Triple(code, before, after)
             onValueHook()
         }
+        override fun onMasked(code: Int) { threads += Thread.currentThread(); masked += code }
         override fun onTouch(e: TouchEvent) { threads += Thread.currentThread(); touches += e }
         override fun onIdle() { threads += Thread.currentThread(); idles++ }
 
@@ -2242,6 +2244,93 @@ class EngineTest {
             assertEquals(200, r.state.values[code])
         }
         assertEquals(1, r.threads.distinct().size)
+    }
+
+    // What the filter masks
+
+    private fun Rig.long(code: Int, first: Int, size: Int = 5) { bus.event(7, code, *(intArrayOf(first) + IntArray(size - 1) { first })); sync() }
+    private fun Rig.short(code: Int, first: Int) { bus.event(7, code, first, first, first, first); sync() }
+
+    @Test fun `of a value that the filter masks only that it changed is given on`() {
+        for ((id, code, masks) in listOf(
+            Triple(OTHER, 50, true), Triple(OTHER, 1010, true), Triple(L, 1010, true), Triple(H, 1010, true), Triple(25, 1010, true),
+            Triple(L, 50, false), Triple(H, 50, false), Triple(25, 50, false),
+        )) {
+            val at = "$id $code"
+            val r = Rig(name = at, journalFile = File(tmp.root, "press-$at"))
+            r.connect(id)
+            r.section()
+            r.values.clear()
+            r.long(code, 111)
+            r.long(code, 222)
+            assertEquals(at, if (masks) emptyList<Triple<Int, Int?, Int>>() else listOf(Triple(code, null, 111), Triple(code, 111, 222)), r.values)
+            assertEquals(at, if (masks) listOf(code, code) else emptyList<Int>(), r.masked)
+            assertEquals(at, if (masks) null else 222, r.state.values[code])
+            r.long(code, 222)
+            assertEquals("$at: nothing new", if (masks) 2 else 0, r.masked.size)
+            assertTrue(at, r.states.none { if (masks) 111 in it.values.values || 222 in it.values.values else false })
+            r.values.clear(); r.masked.clear()
+            r.short(51.takeIf { code < 1000 } ?: 1011, 333)
+            r.short(51.takeIf { code < 1000 } ?: 1011, 444)
+            assertEquals("$at: a short one", listOf(null to 333, 333 to 444), r.values.map { it.second to it.third })
+            assertEquals(at, emptyList<Int>(), r.masked)
+            r.down()
+            assertEquals(at, masks, "111" !in r.file("events.jsonl").replace(Regex("\"[tw]\":[0-9]+"), ""))
+        }
+    }
+
+    @Test fun `a masked value is not what another one was before`() {
+        val r = Rig()
+        r.connect(OTHER)
+        r.section()
+        r.values.clear()
+        r.short(50, 1); r.long(50, 2); r.short(50, 3); r.long(50, 4); r.short(50, 5)
+        assertEquals(listOf(Triple(50, null, 1), Triple(50, null, 3), Triple(50, null, 5)), r.values)
+        assertEquals(listOf(50, 50), r.masked)
+        assertEquals(5, r.state.values[50])
+        r.long(50, 5)
+        assertNull(r.state.values[50])
+        assertEquals("as with any other, what is compared is the first", listOf(50, 50), r.masked)
+    }
+
+    @Test fun `what was masked is forgotten with the connection and the id`() {
+        val r = Rig()
+        r.connect(OTHER)
+        r.long(50, 7); r.long(50, 7)
+        assertEquals(1, r.masked.size)
+        r.bus.id(OTHER + 1); r.sync()
+        r.long(50, 7)
+        assertEquals(2, r.masked.size)
+        r.bus.disconnect(); r.connect(OTHER + 1)
+        r.long(50, 7)
+        assertEquals(3, r.masked.size)
+        r.bus.disconnect(); r.connect(null)
+        r.long(50, 7)
+        assertEquals("until the id is reported it is judged as unknown", 4, r.masked.size)
+    }
+
+    @Test fun `what the touch tests look at is never masked at their ids, however long it is`() {
+        for (id in listOf(L, H)) {
+            val r = Rig(name = "t$id", journalFile = File(tmp.root, "press-t$id"))
+            r.connect(id)
+            r.section()
+            r.long(27, 220); r.long(15, 0)
+            r.confirm()
+            r.pressed()
+            r.long(27, 225); r.long(15, 1)
+            assertTrue(r.state.stopped)
+            val result = r.finish()
+            assertEquals(220, result.before); assertEquals(225, result.after); assertEquals(StopReason.DEFROST, result.stop)
+            assertEquals(emptyList<Int>(), r.masked)
+            r.down()
+        }
+    }
+
+    @Test fun `a long speed still vetoes`() {
+        val r = Rig().ready()
+        r.long(1031, 30)
+        assertEquals(listOf(1031), r.masked)
+        assertEquals(r.refused(Refusal.MOVING), r.touch())
     }
 
     private companion object {

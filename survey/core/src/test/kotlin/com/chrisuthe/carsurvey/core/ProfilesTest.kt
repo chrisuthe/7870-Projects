@@ -29,6 +29,19 @@ class ProfilesTest {
     @Test fun `no two profiles share an id`() =
         assertEquals(Profiles.ALL.sumOf { it.ids.size }, Profiles.ALL.flatMap { it.ids }.toSet().size)
 
+    @Test fun `a key is of one profile, is not that of no profile, and says something`() {
+        Profiles.check(Profiles.ALL)
+        Profiles.check(listOf(cts, cts.copy(key = "x", ids = setOf(1))))
+        fun refused(vararg all: CarProfile) = assertThrows(IllegalArgumentException::class.java) { Profiles.check(all.toList()) }
+        refused(cts, cts.copy(ids = setOf(1)))
+        refused(cts, cts.copy(key = "x"))
+        for (key in listOf("other", Profiles.OTHER, "", " ", "\t")) refused(cts.copy(key = key))
+    }
+
+    @Test fun `what a profile's ids report is written, so that a touch test can be read`() {
+        for (id in Profiles.ALL.flatMap { it.ids }) assertTrue("$id", KnownHandlers.of(id) != null)
+    }
+
     @Test fun `a profile cannot set the CAN id or use code 6`() {
         for (c in listOf(1000, 1001, 6, -1)) assertThrows(IllegalArgumentException::class.java) { cts.copy(command = c) }
     }

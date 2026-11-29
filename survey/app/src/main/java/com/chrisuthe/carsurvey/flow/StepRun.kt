@@ -167,6 +167,12 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val i
         if (stage is Stage.Wait) busyCodes.onValue(code, atMs) else changes.onValue(code, before, after)
     }
 
+    /** It changed, and what it is may not be written. */
+    fun onMasked(code: Int, atMs: Long) {
+        if (phase != Phase.WATCHING || atMs < startedMs || atMs > endsAtMs) return
+        if (stage is Stage.Wait) busyCodes.onValue(code, atMs) else changes.onMasked(code)
+    }
+
     /** The connection or the CAN id is not what it was: what was watched may be of another car. */
     fun onBreak(atMs: Long) {
         if (phase == Phase.WATCHING && atMs in startedMs..endsAtMs) interrupt(Words.INTERRUPTED)

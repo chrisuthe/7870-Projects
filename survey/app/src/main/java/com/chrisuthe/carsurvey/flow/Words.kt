@@ -185,6 +185,7 @@ internal object Words {
     private fun changes(saved: String, before: String): List<String> {
         if (saved == "none") return listOf(before + if (before.isEmpty()) "No signal changed" else "no signal changed")
         val all = saved.split(' ').map { c ->
+            if (c.endsWith(":$MASKED")) return@map before + "Signal " + c.substringBefore(':') + ": changed"
             val values = c.substringAfter(':').split('>').map { if (it == "-") "none" else it }
             before + "Signal " + c.substringBefore(':') + ": " + values.joinToString(" -> ")
         }

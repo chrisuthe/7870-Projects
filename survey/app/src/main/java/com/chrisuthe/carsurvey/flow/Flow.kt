@@ -59,6 +59,9 @@ internal sealed interface News {
 
     data class Value(val code: Int, val before: Int?, val after: Int, override val atMs: Long) : News
 
+    /** It has changed, and what it is may not be written. */
+    data class Masked(val code: Int, override val atMs: Long) : News
+
     /** The connection or the CAN id is not what it was. */
     data class Break(override val atMs: Long) : News
 
@@ -327,6 +330,7 @@ internal class Flow(
     fun update(news: List<News> = emptyList()) {
         for (n in news) when (n) {
             is News.Value -> step?.onValue(n.code, n.before, n.after, n.atMs)
+            is News.Masked -> step?.onMasked(n.code, n.atMs)
             is News.Break -> {
                 breakMs = maxOf(breakMs, n.atMs)
                 step?.onBreak(n.atMs)
@@ -1278,7 +1282,7 @@ internal class Flow(
         private val SETTLED: MutableSet<ProgressStore> =
             Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ProgressStore, Boolean>()))
 
-        const val OTHER_CAR = "other"
+        const val OTHER_CAR = Profiles.OTHER
         const val START = "start"
         const val RAW = "raw"
         val DETAILS = listOf("car", "year", "trim", "unit")

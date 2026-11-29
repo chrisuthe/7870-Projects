@@ -93,12 +93,23 @@ object Profiles {
         ),
     )
 
+    /** What is chosen for a car that has no profile. */
+    const val OTHER = "other"
+
     val ALL: List<CarProfile> = listOf(CTS)
+
+    /** The chosen car is half of what a press needs: its key must be of one profile, and of none that is not one. */
+    internal fun check(all: List<CarProfile>) {
+        val keys = all.map { it.key }
+        require(keys.size == keys.toSet().size) { "profiles may not share a key" }
+        require(keys.none { it.isBlank() || it == OTHER }) { "a profile's key may not be blank, nor $OTHER" }
+        val ids = all.flatMap { it.ids }
+        require(ids.size == ids.toSet().size) { "profiles may not share an id" }
+    }
 
     fun forId(id: Int): CarProfile? = ALL.firstOrNull { id in it.ids }
 
     init {
-        val all = ALL.flatMap { it.ids }
-        require(all.size == all.toSet().size) { "profiles may not share an id" }
+        check(ALL)
     }
 }

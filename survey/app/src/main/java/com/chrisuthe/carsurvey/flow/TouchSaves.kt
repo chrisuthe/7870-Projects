@@ -164,15 +164,16 @@ internal class TouchSaves(private val flow: Flow) {
     }
 
     /**
-     * The tests of a run, by the id that it was begun with. None if it was carried on without them, or if that id is
-     * not the chosen car's.
+     * The tests that a run has now: those of the id that it was begun with. None if it was carried on without them, if
+     * that id is not the chosen car's, or if it was not at a start, or after a change of the car, since the run was
+     * last started again.
      */
     fun testsOf(s: SectionId): List<Step.Touch> {
         val info = flow.startOf(s)
         return if (info.withoutTests || flow.isOtherCar(info.id)) emptyList() else begunWith(s)
     }
 
-    /** The same, whichever car is chosen now: what is settled of them does not depend on that. */
+    /** Those of the id, whichever car is or was chosen, unless it was carried on without: what is settled does not depend on the car. */
     private fun begunWith(s: SectionId): List<Step.Touch> {
         if (!s.isRun) return emptyList()
         val info = flow.startOf(s)

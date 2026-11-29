@@ -35,7 +35,7 @@ sealed interface TouchEvent {
 
 /**
  * [values] are the last module 7 values since the connection or the last id change, of the codes that an
- * [EngineObserver] gets.
+ * [EngineObserver] gets, and only if they may be written.
  */
 data class EngineState(
     val connected: Boolean,
@@ -61,6 +61,9 @@ data class EngineState(
 interface EngineObserver {
     fun onState(s: EngineState)
     fun onValue(code: Int, before: Int?, after: Int)
+
+    /** The value of [code] has changed, and what it is may not be written ([PrivacyFilter.masks]): it is not given on. */
+    fun onMasked(code: Int) = Unit
     fun onTouch(e: TouchEvent)
     fun onIdle()
 }
