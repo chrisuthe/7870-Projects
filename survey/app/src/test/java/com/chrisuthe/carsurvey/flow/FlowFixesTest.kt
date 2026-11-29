@@ -405,7 +405,46 @@ class FlowFixesTest : FlowRig() {
         atHome()
         assertEquals(Note.WRITE, flow.note(l))
         assertEquals(Note.KEEP, flow.note(h))
-        assertEquals("nothing is known to be wrong", Note.WRITE, flow.note(null))
+        assertEquals("it may be either", Note.UNKNOWN, flow.note(null))
+    }
+
+    @Test fun `with no original yet there is nothing to keep`() {
+        store.load()
+        assertNull(flow.original)
+        assertEquals(Note.WRITE, flow.note(null))
+        assertEquals(Note.WRITE, flow.note(l))
+    }
+
+    private val ifThereIsOne = "If you already have a note or photo of the one you had at first, keep it; do not replace it."
+    private val ifThereIsNone = "If you have none, write down or photograph the CAN setting you have now in your head unit's settings."
+
+    @Test fun `while the id is not known it says both, and the right one by itself when it comes`() {
+        atHome()
+        id(null, connected = false)
+        flow.open(ctsH)
+        fun words() = flow.startWords(start(), view(), flow.live)
+        assertEquals(StartView.INTRO, view())
+        assertEquals(listOf(ifThereIsOne, ifThereIsNone), words().take(2))
+        id(l)
+        assertTrue(words().first().startsWith("First write down or photograph"))
+        assertFalse(words().any { it == ifThereIsOne || it == ifThereIsNone })
+        id(25)
+        assertTrue(words().first().startsWith("This is not the one you had at first."))
+        assertFalse(words().any { "write down" in it })
+        id(null, connected = false)
+        assertEquals(listOf(ifThereIsOne, ifThereIsNone), words().take(2))
+    }
+
+    @Test fun `while it is being changed only to keep is said, as the one they have now may be the new one`() {
+        atHome()
+        flow.open(ctsH)
+        flow.changing()
+        id(null)
+        assertEquals(StartView.CHANGING, view())
+        val words = flow.startWords(start(), view(), flow.live)
+        assertTrue(ifThereIsOne in words)
+        assertFalse(words.any { "write down" in it })
+        assertTrue("and it is recorded as it was shown", said.last().endsWith(ifThereIsOne))
     }
 
     // I5 and M10

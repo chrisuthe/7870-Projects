@@ -65,6 +65,7 @@ internal object Words {
         val about = when (note) {
             Note.WRITE -> null
             Note.KEEP -> KEEP_NOTE
+            Note.UNKNOWN -> "If you already have a note or photo of the one you had at first, keep it; do not replace it."
             Note.LOST -> "The app no longer knows which one you had at first. If you have a note or photo of it, keep it; do not replace it."
         }
         return when (view) {
@@ -78,7 +79,7 @@ internal object Words {
                 when (note) {
                     Note.WRITE -> "First write down or photograph the CAN setting you have now $WHERE. You will put it back afterwards."
                     Note.KEEP -> null
-                    Note.LOST -> "If you have none, write down or photograph the CAN setting you have now $WHERE."
+                    Note.LOST, Note.UNKNOWN -> "If you have none, write down or photograph the CAN setting you have now $WHERE."
                 },
                 change,
                 hint.ifEmpty { null },

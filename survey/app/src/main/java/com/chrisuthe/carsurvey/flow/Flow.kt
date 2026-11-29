@@ -556,7 +556,8 @@ internal class Flow(
     /** What is to be done about the note of the first setting, while [id] is chosen. */
     fun note(id: Int?): Note = when {
         originalLost -> Note.LOST
-        original != null && id != null && id != original -> Note.KEEP
+        original != null && id == null -> Note.UNKNOWN
+        original != null && id != original -> Note.KEEP
         else -> Note.WRITE
     }
 

@@ -200,6 +200,10 @@ class RulesTest {
             assertTrue("This is not the one you had at first. Keep your first note or photo; do not replace it." in keep)
             assertFalse(keep.any { "write down" in it })
             assertTrue(said(Note.LOST).any { "no longer knows" in it && "keep it" in it })
+            val unknown = said(Note.UNKNOWN)
+            assertEquals("If you already have a note or photo of the one you had at first, keep it; do not replace it.", unknown[0])
+            assertEquals("If you have none, write down or photograph the CAN setting you have now in your head unit's settings.", unknown[1])
+            assertFalse("what is not known is not claimed", unknown.any { "not the one" in it || "no longer knows" in it })
             for (n in Note.entries) assertTrue("the hint" in said(n))
             for (n in Note.entries) assertTrue(Words.FIND in said(n))
         }

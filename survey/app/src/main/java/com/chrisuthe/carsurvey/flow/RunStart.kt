@@ -36,6 +36,9 @@ internal enum class Note {
 
     /** Nobody knows which one was the first. */
     LOST,
+
+    /** It is not known which one is chosen now, nor whether there is a note yet. */
+    UNKNOWN,
 }
 
 /**
