@@ -1,7 +1,6 @@
 package com.chrisuthe.carsurvey.ui
 
 import com.chrisuthe.carsurvey.MainActivity
-import com.chrisuthe.carsurvey.flow.Flow
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.flow.RunStart
 import com.chrisuthe.carsurvey.flow.StartView
@@ -10,22 +9,18 @@ import com.chrisuthe.carsurvey.flow.Words
 internal class RunStartScreen(host: MainActivity, private val place: Place.Start) : PageScreen(host) {
     override fun page(): Page {
         val s = place.section
-        val kind = RunStart.kind(s)
-        val view = flow.startView(place)
-        val original = flow.original
+        val id = flow.live
+        val view = flow.startView(place, id)
         return Page(
             flow.title(s),
             buildList {
                 if (flow.run?.section == s && !flow.recording) add(Para(Words.STOPPED, Style.WARN))
                 addAll(warnings())
-                add(Para(Words.setting(flow.live), Style.STRONG))
-                if (!flow.recording) add(Para(Words.BLUETOOTH))
-                for (line in Words.start(view, kind, flow.title(s))) add(Para(line))
-                if (kind == RunStart.Kind.CURRENT && original != null && flow.live != null && flow.live != original) {
-                    add(Para(Words.notOriginal(original), Style.WARN))
-                }
+                add(Para(Words.setting(id), Style.STRONG))
+                if (!flow.recording) add(Para(Words.BLUETOOTH, Style.STRONG))
+                if (view == StartView.MATCH && flow.unchanged(id)) add(Para(Words.UNCHANGED, Style.WARN))
+                for (line in flow.startWords(place, view, id)) add(Para(line))
             },
-            buttons = listOf(btn("HOME") { flow.home() }),
             primary = when (view) {
                 StartView.READY, StartView.MATCH -> listOf(primary("CONTINUE") { flow.proceed() })
                 StartView.INTRO -> listOf(primary("I'M CHANGING IT NOW") { flow.changing() })
@@ -36,9 +31,71 @@ internal class RunStartScreen(host: MainActivity, private val place: Place.Start
                 StartView.NO_ID, StartView.CHANGING, StartView.OTHER ->
                     listOf(btn("CARRY ON WITHOUT TESTS") { flow.carryOn() })
             },
+            others = buildList {
+                if (flow.run == null && flow.mayRename(s)) add(btn("RENAME") { flow.rename() })
+                add(btn("HOME") { flow.home() })
+            },
             status = status(s),
+            slow = true,
         )
     }
+}
+
+internal class SureScreen(host: MainActivity, private val place: Place.Sure) : PageScreen(host) {
+    override fun page(): Page {
+        val s = place.start.section
+        return Page(
+            "Carry on without tests?",
+            buildList {
+                addAll(warnings())
+                add(Para(Words.setting(flow.live), Style.STRONG))
+                if (!flow.recording) add(Para(Words.BLUETOOTH, Style.STRONG))
+                add(Para(Words.sure(flow.stepsOf(s).size), Style.STRONG))
+                add(Para("The tests that press buttons are left out."))
+            },
+            primary = listOf(primary("YES, RECORD THEM") { flow.sure() }, btn("BACK") { flow.back() }),
+            others = listOf(btn("HOME") { flow.home() }),
+            status = status(s),
+            slow = true,
+        )
+    }
+}
+
+/** The run was begun with another setting. */
+internal class AgainScreen(host: MainActivity, private val place: Place.Again) : PageScreen(host) {
+    override fun page(): Page {
+        val s = place.start.section
+        return Page(
+            flow.title(s),
+            buildList {
+                addAll(warnings())
+                flow.begunWith(s)?.let { add(Para(Words.begunWith(it), Style.WARN)) }
+                add(Para(Words.setting(flow.live), Style.STRONG))
+                if (!flow.recording) add(Para(Words.BLUETOOTH, Style.STRONG))
+                add(Para("To go on with it, tap HOME and choose the one it was begun with. Or start it again from the beginning: what is saved is kept until each step is done again."))
+            },
+            primary = listOf(primary("START THIS RUN AGAIN") { flow.startAgain() }),
+            others = listOf(btn("HOME") { flow.home() }),
+            status = status(s),
+            slow = true,
+        )
+    }
+}
+
+/** Before RESUME from Home, and when a recording has stopped. */
+internal class ResumeScreen(host: MainActivity, private val place: Place.Resume) : PageScreen(host) {
+    override fun page() = Page(
+        "Go on with ${flow.title(place.section)}",
+        buildList {
+            addAll(warnings())
+            add(Para(Words.BLUETOOTH, Style.STRONG))
+            add(Para(Words.setting(flow.live)))
+        },
+        primary = listOf(primary("RESUME") { flow.resumeNow() }),
+        others = listOf(btn("HOME") { flow.home() }),
+        status = status(place.section),
+        slow = true,
+    )
 }
 
 /** While a section that was asked for does not come. */
@@ -48,13 +105,13 @@ internal class StartingScreen(host: MainActivity) : PageScreen(host) {
         listOf(Para("This takes a moment longer than usual.")),
         primary = listOf(btn("CANCEL") { flow.cancelStart() }),
         status = flow.starting?.let { status(it.section) },
+        slow = true,
     )
 }
 
 /** The tick, before a run's first step and after a resume. It shows what is in force, not what was tapped. */
-internal class RawScreen(host: MainActivity, private val place: Place.Raw) : PageScreen(host) {
-    override fun page(): Page {
-        if (!flow.recording) return stopped(flow, place.section, { status(place.section) }, ::btn)
+internal class RawScreen(host: MainActivity, private val place: Place.Raw) : RunScreen(host, place.section) {
+    override fun running(): Page {
         val id = flow.live
         val asks = RunStart.asksForRaw(id)
         return Page(
@@ -63,31 +120,15 @@ internal class RawScreen(host: MainActivity, private val place: Place.Raw) : Pag
                 addAll(warnings())
                 add(Para(Words.setting(id), Style.STRONG))
                 add(Para(if (asks || id == null) Words.RAW else "This app knows the messages of this one, so there is nothing to choose."))
+                if (flow.rawLeaving) add(Para("One moment...", Style.STRONG))
             },
             tick = if (asks || id == null) {
-                val ready = asks && flow.state?.section == place.section
+                val ready = asks && !flow.rawLeaving && flow.state?.section == place.section
                 Tick(Words.RAW_TICK, flow.state?.fullRaw == true, ready, act { flow.tapped(Words.RAW_TICK); flow.tickRaw(id) })
             } else null,
-            buttons = listOf(btn("HOME") { flow.home() }),
-            primary = listOf(primary("CONTINUE") { flow.rawDone() }),
+            primary = if (flow.rawLeaving) listOf(btn("CONTINUE", Look.GREY) {}) else listOf(primary("CONTINUE") { flow.rawDone() }),
+            others = listOf(btn("HOME") { flow.home() }),
             status = status(place.section),
         )
     }
 }
-
-/** What every screen of a run becomes when nothing is recorded any more. */
-internal fun stopped(
-    flow: Flow,
-    section: com.chrisuthe.carsurvey.core.SectionId,
-    status: () -> String,
-    btn: (String, Look, () -> Unit) -> Btn,
-) = Page(
-    Words.STOPPED.trimEnd('.'),
-    listOf(
-        Para("${flow.title(section)} is not being recorded now. What you did so far is kept."),
-        Para("Tap RESUME to go on where you were."),
-    ),
-    buttons = listOf(btn("HOME", Look.PLAIN) { flow.home() }),
-    primary = listOf(btn("RESUME", Look.PRIMARY) { flow.resumeHere() }),
-    status = status(),
-)

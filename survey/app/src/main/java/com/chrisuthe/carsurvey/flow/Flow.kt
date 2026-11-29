@@ -3,15 +3,23 @@ package com.chrisuthe.carsurvey.flow
 import com.chrisuthe.carsurvey.StartOutcome
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.Outcome
+import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.core.Restored
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StepKind
+import com.chrisuthe.carsurvey.core.Trouble
 
 /** What the screens need of the recorder. None of it waits. */
 internal interface Car {
     /** Null while there is no engine. */
     val state: EngineState?
+
+    /** What is wrong with the recording now. */
+    val trouble: Set<Trouble>
+
+    /** What went wrong since the process started. */
+    val logProblems: List<String>
     fun start(section: SectionId, onOutcome: (StartOutcome) -> Unit)
     fun cancelStart()
     fun end()
@@ -37,6 +45,9 @@ internal sealed interface News {
     data class Break(override val atMs: Long) : News
 }
 
+/** How much of a run there is, in its latest round. */
+internal data class Count(val all: Int, val done: Int, val skipped: Int)
+
 /** Which screen is shown. */
 internal sealed interface Place {
     data object Loading : Place
@@ -47,12 +58,38 @@ internal sealed interface Place {
     data object WhichCar : Place
     data object Details : Place
     data object Home : Place
+    data object More : Place
     data object AddRun : Place
+    data class Rename(val section: SectionId) : Place
     data class NotYet(val title: String) : Place
 
-    /** [resume] is the step to go on with; a run that is gone on with stays without tests if it was. */
-    data class Start(val section: SectionId, val resume: String?, val stayWithoutTests: Boolean) : Place
-    data class Raw(val section: SectionId, val step: Step) : Place
+    /**
+     * [resume] is the step to go on with, [redo] if it is to be done again; a run that is gone on with stays without
+     * tests if it was. [again] is for a run that is done all again.
+     */
+    data class Start(
+        val section: SectionId,
+        val resume: String? = null,
+        val stayWithoutTests: Boolean = false,
+        val again: Boolean = false,
+        val redo: Boolean = false,
+    ) : Place
+
+    /** CARRY ON WITHOUT TESTS was tapped. */
+    data class Sure(val start: Start) : Place
+
+    /** It was begun with another setting than [id]. */
+    data class Again(val start: Start, val id: Int?, val withoutTests: Boolean) : Place
+
+    /** Before RESUME from Home. */
+    data class Resume(val section: SectionId, val step: String?) : Place
+
+    /** A run in which nothing is left to do was opened. */
+    data class FinishedRun(val section: SectionId) : Place
+
+    /** Looking at what was saved. Nothing is recorded. */
+    data class Look(val section: SectionId, val step: Step) : Place
+    data class Raw(val section: SectionId, val step: Step, val redo: Boolean = false) : Place
     data class AtStep(val section: SectionId, val step: Step) : Place
     data class Finished(val section: SectionId) : Place
     data object PutBack : Place
@@ -60,7 +97,8 @@ internal sealed interface Place {
 
 /**
  * Where the tester is and what a tap does. It outlives the activity, so that turning the screen loses nothing.
- * Everything here runs on one thread, waits for nothing, and asks for the state anew each time.
+ * Everything here runs on one thread, waits for nothing, and asks for the state anew each time; what decides reads
+ * the id once.
  */
 internal class Flow(
     private val car: Car,
@@ -76,8 +114,12 @@ internal class Flow(
         var startId: Int? = null
         var withoutTests = false
 
-        /** The busy codes of its snapshot, if it was taken now: the saved ones may not be there yet. */
+        /** The steps are gone through, so another id is a change in the middle. */
+        var entered = false
+
+        /** The busy codes of its snapshot, if it was taken now. */
         var busy: Set<Int>? = null
+        var raw = false
     }
 
     var place: Place = Place.Loading
@@ -86,11 +128,29 @@ internal class Flow(
         private set
     var run: Run? = null
         private set
+
+    /** The step that is being done. Null on one that was done before. */
     var step: StepRun? = null
         private set
 
     /** Said on Home, until something else is done there. */
     var message: String? = null
+        private set
+
+    /** A name was to be saved, and there was none. */
+    var nameMissing = false
+        private set
+
+    /** The setting is not the one that the run is recorded with, and the tester has not gone on since. */
+    var moved = false
+        private set
+
+    /** They said that they put it back. */
+    var movedWaiting = false
+        private set
+
+    /** CONTINUE was tapped, and the tick is not saved yet. */
+    var rawLeaving = false
         private set
 
     /** What the tester is typing, by field. */
@@ -99,15 +159,29 @@ internal class Flow(
     /** Set once it is known. Null until then. */
     var isHeadUnit: Boolean? = null
 
+    /** What was saved here, which the store may not have done yet. */
+    private val mine = HashMap<Pair<SectionId, String>, Saved>()
     private var later: Int? = null
     private var tickedFor: Int? = null
+    private var tickedMs: Long? = null
     private var verifiedAt: Snap? = null
     private var prompted: Pair<StartView, Int?>? = null
+    private var changedFrom: Int? = null
+    private var breakMs = nowMs()
+    private var lastLive: Int? = null
+    private val hadTrouble = HashSet<Trouble>()
+
+    /** The car or the details are changed, from Home. */
+    private var editing = false
+
+    /** The section that was started last, which the store may not know yet. */
+    private var lastStarted: SectionId? = null
 
     val snap: Snap get() = store.snapshot
     val state: EngineState? get() = car.state
     val live: Int? get() = state?.takeIf { it.connected }?.id
     val original: Int? get() = snap.originalId ?: state?.originalId
+    val originalLost: Boolean get() = snap.originalLost
     fun title(s: SectionId): String = snap.survey.title(s)
 
     /** Whether the section of [run] is being recorded. Just after the start the state may not say so yet. */
@@ -117,14 +191,39 @@ internal class Flow(
             return state?.section == r.section || nowMs() - r.sinceMs < SHOW_MS
         }
 
+    /** Whether it has been connected, with the same id, for long enough to watch something. */
+    val steady: Boolean get() = steady(live)
+
+    private fun steady(id: Int?): Boolean {
+        noticeId(id)
+        return id != null && nowMs() - breakMs >= STEADY_MS
+    }
+
+    private fun noticeId(id: Int?) {
+        if (id != lastLive) breakMs = nowMs()
+        lastLive = id
+    }
+
     /** Whether the start has taken so long that the tester is to be told. */
     val startingLong: Boolean get() = starting?.let { nowMs() - it.sinceMs >= PATIENCE_MS } ?: false
 
     /** Whether a press from before is to be told about. */
     val held: Boolean get() = state?.run { !touching && (open || lockedOut) } ?: false
 
+    /** Whether the step that is shown was done before, and is not being done again. */
+    val doneBefore: Boolean get() = place is Place.AtStep && step == null
+
+    /** Whether what is asked for may be left undone: not if there is an answer that this would erase. */
+    val canSkip: Boolean get() = (place as? Place.AtStep)?.let { saved(it.section, it.step.id)?.outcome != Outcome.DONE } ?: false
+
+    val mayBeDone: Boolean get() = step?.mayBeDone(nowMs()) ?: false
+
     val onRunScreen: Boolean
-        get() = place.let { it is Place.Start || it is Place.Raw || it is Place.AtStep || it is Place.Finished || it == Place.PutBack }
+        get() = when (place) {
+            is Place.Start, is Place.Sure, is Place.Again, is Place.Resume, is Place.Raw, is Place.AtStep,
+            is Place.Finished, Place.PutBack -> true
+            else -> false
+        }
 
     // ---- what happens by itself ----
 
@@ -132,18 +231,29 @@ internal class Flow(
     fun update(news: List<News> = emptyList()) {
         for (n in news) when (n) {
             is News.Value -> step?.onValue(n.code, n.before, n.after, n.atMs)
-            is News.Break -> step?.onBreak(n.atMs)
+            is News.Break -> {
+                breakMs = maxOf(breakMs, n.atMs)
+                step?.onBreak(n.atMs)
+            }
         }
-        if (place == Place.Loading) enter()
         val s = state
+        val id = s?.takeIf { it.connected }?.id
+        noticeId(id)
+        if (place == Place.Loading) enter()
         if (s != null && s.fullRaw && s.id != null && s.id != tickedFor) car.fullRaw(false) // Given for another id than it fell on.
-        run?.let { if (recording) keepStep() }
-        logPrompt()
-        if (Restore.matches(original, live)) {
+        logRaw(s)
+        if (run != null && recording) {
+            checkId(id)
+            leaveRaw(s)
+            if (!moved) keepStep(id)
+        }
+        logPrompt(id)
+        hadTrouble += car.trouble
+        if (Restore.matches(original, id)) {
             later = null
             verify()
         }
-        if (place == Place.Home && later != live && Restore.needed(original, live, busy)) place = Place.PutBack
+        if (place == Place.Home && later != id && Restore.needed(original, id, busy)) place = Place.PutBack
     }
 
     private val busy: Boolean get() = state?.section != null || run != null || starting != null
@@ -156,9 +266,9 @@ internal class Flow(
         }
     }
 
-    private fun keepStep() {
+    private fun keepStep(id: Int?) {
         val s = step ?: return
-        s.tick(nowMs())
+        s.tick(nowMs(), steady(id), id)
         if (s.phase == StepRun.Phase.DONE) finish(Outcome.DONE)
     }
 
@@ -166,6 +276,58 @@ internal class Flow(
         if (busy || !snap.loaded || snap === verifiedAt || Restore.toMark(snap, Restored.VERIFIED).isEmpty()) return
         verifiedAt = snap
         store.restored(Restored.VERIFIED)
+    }
+
+    /** One run is recorded with one setting. False while it is not that one. */
+    private fun checkId(id: Int?): Boolean {
+        val r = run ?: return false
+        if (!r.entered || id == null) return !moved
+        if (r.startId == null) {
+            r.startId = id
+            saveStart(r.section, startOf(r.section).next(id, r.withoutTests, again = false))
+        } else if (id != r.startId) {
+            if (!moved) car.step(START, StepKind.SIGNAL, "id=$id")
+            moved = true
+        } else if (moved && movedWaiting) {
+            goOnNow(r)
+        }
+        return !moved
+    }
+
+    /** PUT IT BACK AND GO ON. */
+    fun goOn() {
+        val r = run ?: return
+        if (!moved || !recording) return
+        movedWaiting = true
+        if (live == r.startId) goOnNow(r)
+    }
+
+    /** What was begun is begun again, and the tick is asked for again: it is off. */
+    private fun goOnNow(r: Run) {
+        moved = false
+        movedWaiting = false
+        forgetTick()
+        when (val p = place) {
+            is Place.AtStep -> enterStep(p.section, p.step, fresh = step != null && !canSkip, r.startId)
+            is Place.Raw -> enterStep(p.section, p.step, p.redo, r.startId)
+            else -> Unit
+        }
+    }
+
+    // ---- what is wrong ----
+
+    /** What is to be said about saving. On the screens of a run it is one line at most. */
+    fun troubles(home: Boolean): List<Line> {
+        val now = car.trouble
+        val recording = listOfNotNull(
+            Line(Words.NOT_WRITTEN, red = true).takeIf { Trouble.NOT_WRITTEN in now },
+            Line(Words.DETAILS_LOST).takeIf { Trouble.DETAILS_LOST in now },
+        )
+        val answers = Words.answersTrouble(snap.problems, snap.saving)
+        if (!home) return (recording + answers.filter { it.red }).sortedByDescending { it.red }.take(1)
+        val gone = hadTrouble + Words.lost(car.logProblems) - now
+        val some = Line(Words.SOME_LOST).takeIf { gone.isNotEmpty() && Trouble.NOT_WRITTEN !in now }
+        return recording + listOfNotNull(some) + answers
     }
 
     // ---- the first time ----
@@ -185,34 +347,79 @@ internal class Flow(
     /** [key] is a profile's, or [OTHER_CAR]. */
     fun chooseCar(key: String) {
         store.setProfile(key)
-        place = Place.Details
+        if (editing) {
+            place = Place.More
+        } else {
+            fillDetails()
+            place = Place.Details
+        }
     }
 
     fun saveDetails() {
         val typed = DETAILS.associateWith { drafts["details.$it"].orEmpty().trim() }.filterValues { it.isNotEmpty() }
-        if (typed.isNotEmpty()) store.mark(SectionId.NOTES, "details", Outcome.DONE, typed)
-        place = Place.Home
+        if (typed.isNotEmpty() || saved(SectionId.NOTES, DETAILS_STEP) != null) mark(SectionId.NOTES, DETAILS_STEP, Outcome.DONE, typed)
+        afterDetails()
     }
 
-    fun skipDetails() {
-        place = Place.Home
+    fun skipDetails() = afterDetails()
+
+    private fun afterDetails() {
+        place = if (editing) Place.More else Place.Home
+    }
+
+    /** What is saved, not what was typed and left. */
+    private fun fillDetails() {
+        val saved = saved(SectionId.NOTES, DETAILS_STEP)?.answers.orEmpty()
+        for (k in DETAILS) drafts["details.$k"] = saved[k].orEmpty()
     }
 
     // ---- home ----
 
-    /** The section that RESUME goes to, if there is something left to do in it. */
-    fun resumable(): SectionId? = snap.last?.takeIf { s ->
-        s in snap.survey.sections() && stepsOf(s).any { snap.outcome(s, it.id) == null }
+    /** What there is of a step, saved or about to be. */
+    fun saved(s: SectionId, stepId: String): Saved? = mine[s to stepId] ?: snap.saved(s, stepId)
+
+    private fun mark(s: SectionId, stepId: String, outcome: Outcome, answers: Map<String, String>) {
+        mine[s to stepId] = Saved(outcome, LinkedHashMap(answers))
+        store.mark(s, stepId, outcome, answers)
     }
+
+    /** The latest start of a run, or one that says nothing. */
+    private fun startOf(s: SectionId): StartInfo = StartInfo.of(saved(s, START)?.answers) ?: StartInfo.NONE
+
+    private fun saveStart(s: SectionId, info: StartInfo) = mark(s, START, Outcome.DONE, info.answers())
+
+    /** With which setting the run was begun. */
+    fun begunWith(s: SectionId): Int? = startOf(s).id
+
+    /** Whether the step has an outcome in the run's latest round. */
+    private fun has(s: SectionId, stepId: String, round: Int = startOf(s).again): Boolean =
+        saved(s, stepId)?.let { (it.answers[StartInfo.AGAIN]?.toIntOrNull() ?: 0) == round } ?: false
 
     fun stepsOf(s: SectionId): List<Step> = snap.survey.steps(s, null)
 
-    fun done(s: SectionId): Int = stepsOf(s).count { snap.outcome(s, it.id) != null }
+    fun done(s: SectionId): Int = count(s).done
+
+    fun count(s: SectionId): Count {
+        val round = startOf(s).again
+        val done = stepsOf(s).filter { has(s, it.id, round) }
+        return Count(stepsOf(s).size, done.size, done.count { saved(s, it.id)?.outcome == Outcome.SKIPPED })
+    }
+
+    private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round -> stepsOf(s).firstOrNull { !has(s, it.id, round) } }
+
+    /** The section that RESUME goes to, if there is something left to do in it. */
+    fun resumable(): SectionId? =
+        (lastStarted ?: snap.last)?.takeIf { s -> s in snap.survey.sections() && firstLeft(s) != null }
 
     fun open(s: SectionId) {
         message = null
-        prompted = null
-        place = if (stepsOf(s).isEmpty()) Place.NotYet(title(s)) else Place.Start(s, null, stayWithoutTests = false)
+        changedFrom = null
+        val steps = stepsOf(s)
+        place = when {
+            steps.isEmpty() -> Place.NotYet(title(s))
+            firstLeft(s) == null -> Place.FinishedRun(s)
+            else -> Place.Start(s)
+        }
     }
 
     fun notYet(title: String) {
@@ -220,56 +427,113 @@ internal class Flow(
         place = Place.NotYet(title)
     }
 
+    fun more() {
+        message = null
+        editing = true
+        place = Place.More
+    }
+
+    fun changeCar() {
+        editing = true
+        place = Place.WhichCar
+    }
+
+    fun changeDetails() {
+        editing = true
+        fillDetails()
+        place = Place.Details
+    }
+
     fun addRun() {
         message = null
+        nameMissing = false
         drafts.remove("run")
         place = Place.AddRun
     }
 
+    /** Only while nothing is recorded under the old name. */
+    fun mayRename(s: SectionId): Boolean =
+        RunStart.kind(s) == RunStart.Kind.ADDED && s in snap.survey.sections() && snap.idsSeen[s].isNullOrEmpty() &&
+            lastStarted != s && snap.last != s && saved(s, START) == null && stepsOf(s).none { saved(s, it.id) != null }
+
+    fun rename() {
+        val s = (place as? Place.Start)?.section ?: return
+        if (!mayRename(s) || run != null) return
+        nameMissing = false
+        drafts["run"] = title(s)
+        place = Place.Rename(s)
+    }
+
+    /** ADD, or SAVE of another name. */
     fun saveRun() {
-        val name = drafts.remove("run").orEmpty().trim().take(NAME_MAX)
-        if (name.isEmpty()) return
-        store.addRun(name)
-        place = Place.Home
+        val name = drafts["run"].orEmpty().trim().take(NAME_MAX)
+        nameMissing = name.isEmpty()
+        if (nameMissing) return
+        drafts.remove("run")
+        val p = place
+        if (p is Place.Rename) {
+            store.renameRun(p.section.value.substringAfter("added-").toInt() - 1, name)
+            place = Place.Start(p.section)
+        } else {
+            store.addRun(name)
+            place = Place.Home
+        }
     }
 
     fun putBack() {
         place = Place.PutBack
     }
 
-    /** From Home. */
-    fun resume(s: SectionId) {
-        message = null
-        val step = stepsOf(s).firstOrNull { snap.outcome(s, it.id) == null }?.id
-        resumeAt(s, step)
+    // ---- looking through ----
+
+    fun lookThrough() {
+        val s = (place as? Place.FinishedRun)?.section ?: return
+        place = Place.Look(s, stepsOf(s).first())
     }
 
-    /** On a screen that says that the recording has stopped. */
-    fun resumeHere() {
+    fun allAgain() {
+        val s = (place as? Place.FinishedRun)?.section ?: return
+        place = Place.Start(s, again = true)
+    }
+
+    private fun look(p: Place.Look, by: Int) {
+        val steps = stepsOf(p.section)
+        place = steps.getOrNull(steps.indexOf(p.step) + by)?.let { Place.Look(p.section, it) } ?: Place.FinishedRun(p.section)
+    }
+
+    // ---- resume ----
+
+    /** From Home. Nothing is recorded before [resumeNow]. */
+    fun resume(s: SectionId) {
+        message = null
+        changedFrom = null
+        place = Place.Resume(s, firstLeft(s)?.id)
+    }
+
+    /** RESUME, there or on a screen that says that the recording has stopped. */
+    fun resumeNow() {
         when (val p = place) {
-            is Place.AtStep -> resumeAt(p.section, p.step.id)
-            is Place.Raw -> resumeAt(p.section, p.step.id)
+            is Place.Resume -> resumeAt(p.section, p.step)
+            is Place.AtStep -> if (!recording) resumeAt(p.section, p.step.id)
+            is Place.Raw -> if (!recording) resumeAt(p.section, p.step.id)
             else -> Unit
         }
     }
 
     private fun resumeAt(s: SectionId, stepId: String?) {
-        val start = snap.answers(s, START)
-        val startId = start[KEY_ID]?.toIntOrNull()
-        val without = start[KEY_WITHOUT_TESTS] == "true" || (run?.section == s && run?.withoutTests == true)
-        prompted = null
-        fun mayGo() = RunStart.resumesAt(RunStart.kind(s), live, expected(s), startId, without)
-        val viaStart = Place.Start(s, stepId, stayWithoutTests = without)
-        if (!mayGo()) {
+        val info = StartInfo.of(saved(s, START)?.answers)
+        val id = live
+        val viaStart = Place.Start(s, stepId, stayWithoutTests = info?.withoutTests ?: false)
+        if (!RunStart.resumesAt(id, expected(s, id), info)) {
             endRun()
             place = viaStart
             return
         }
         begin(s) {
             // It may have taken a while, and something else may be chosen by now.
-            if (mayGo()) {
+            if (live == id) {
                 logStart(s, "Resumed")
-                enterRun(s, stepId, without)
+                enterRun(viaStart, id, viaStart.stayWithoutTests, again = false)
             } else {
                 place = viaStart
             }
@@ -278,40 +542,87 @@ internal class Flow(
 
     // ---- the start of a run ----
 
-    fun expected(s: SectionId): Boolean = live?.let { snap.survey.expects(s, it) } ?: false
+    private fun expected(s: SectionId, id: Int?): Boolean = id != null && snap.survey.expects(s, id)
 
-    fun startView(p: Place.Start): StartView =
-        RunStart.view(RunStart.kind(p.section), live, expected(p.section), run?.section == p.section && recording)
+    fun startView(p: Place.Start, id: Int?): StartView =
+        RunStart.view(RunStart.kind(p.section), id, expected(p.section, id), run?.section == p.section && recording)
+
+    /** What is to be done about the note of the first setting, while [id] is chosen. */
+    fun note(id: Int?): Note = when {
+        originalLost -> Note.LOST
+        original != null && id != null && id != original -> Note.KEEP
+        else -> Note.WRITE
+    }
+
+    /** Whether it is still the one from when they tapped I'M CHANGING IT NOW, in a run that cannot tell. */
+    fun unchanged(id: Int?): Boolean =
+        id != null && id == changedFrom && (place as? Place.Start)?.let { RunStart.kind(it.section) } == RunStart.Kind.ADDED
+
+    private fun hint(s: SectionId): String =
+        Profiles.ALL.firstOrNull { it.key == snap.profileKey }?.runs?.firstOrNull { SectionId.run(it.key) == s }?.hint.orEmpty()
+
+    fun startWords(p: Place.Start, view: StartView, id: Int?): List<String> =
+        Words.start(view, RunStart.kind(p.section), title(p.section), hint(p.section), note(id))
 
     /** CONTINUE. */
     fun proceed() {
         val p = place as? Place.Start ?: return
-        when (val view = startView(p)) {
-            StartView.READY, StartView.INTRO_OR_READY -> begin(p.section) {
-                logStart(p.section, startText(p, view))
-                // Otherwise it is recorded from here on, and the screen goes on from what it sees.
-                if (expected(p.section)) enterRun(p.section, p.resume, p.stayWithoutTests)
-            }
-            StartView.MATCH -> enterRun(p.section, p.resume, p.stayWithoutTests)
-            else -> Unit
+        val id = live
+        val view = startView(p, id)
+        if (view == StartView.READY || view == StartView.INTRO_OR_READY || view == StartView.MATCH) {
+            enterOrAsk(p, view, id, p.stayWithoutTests)
         }
     }
 
     /** I'M CHANGING IT NOW. */
     fun changing() {
         val p = place as? Place.Start ?: return
-        val text = startText(p, startView(p))
-        begin(p.section) { logStart(p.section, text) }
+        val id = live
+        val text = startText(p, startView(p, id), id)
+        begin(p.section) {
+            changedFrom = id
+            logStart(p.section, text)
+        }
     }
 
-    /** CARRY ON WITHOUT TESTS. */
+    /** CARRY ON WITHOUT TESTS: asks once. */
     fun carryOn() {
         val p = place as? Place.Start ?: return
-        val view = startView(p)
-        if (view == StartView.CHANGING || view == StartView.OTHER) enterRun(p.section, p.resume, withoutTests = true)
-        if (view == StartView.NO_ID) begin(p.section) {
-            logStart(p.section, startText(p, view))
-            enterRun(p.section, p.resume, withoutTests = true)
+        if (startView(p, live) in WITHOUT) place = Place.Sure(p)
+    }
+
+    /** YES. */
+    fun sure() {
+        val p = (place as? Place.Sure)?.start ?: return
+        val id = live
+        val view = startView(p, id)
+        place = p
+        if (view in WITHOUT) enterOrAsk(p, view, id, withoutTests = true)
+    }
+
+    private fun enterOrAsk(p: Place.Start, view: StartView, id: Int?, withoutTests: Boolean) {
+        if (!p.again && RunStart.isAnother(id, startOf(p.section))) {
+            place = Place.Again(p, id, withoutTests)
+        } else {
+            enter(p, view, id, withoutTests, p.again)
+        }
+    }
+
+    /** START THIS RUN AGAIN, at the id that was asked about. */
+    fun startAgain() {
+        val p = place as? Place.Again ?: return
+        val id = live
+        place = p.start
+        if (id == p.id) enter(p.start, startView(p.start, id), id, p.withoutTests, again = true)
+    }
+
+    private fun enter(p: Place.Start, view: StartView, id: Int?, withoutTests: Boolean, again: Boolean) {
+        if (run?.section == p.section && recording) return enterRun(p, id, withoutTests, again)
+        val text = startText(p, view, id)
+        begin(p.section) {
+            logStart(p.section, text)
+            // Otherwise it is recorded from here on, and the screen goes on from what it sees.
+            if (live == id) enterRun(p, id, withoutTests, again)
         }
     }
 
@@ -331,8 +642,11 @@ internal class Flow(
                 StartOutcome.STARTED, StartOutcome.STARTED_WITHOUT_SERVICE -> {
                     run = Run(s, nowMs(), outcome == StartOutcome.STARTED_WITHOUT_SERVICE)
                     step = null
-                    tickedFor = null
+                    forgetTick()
+                    moved = false
+                    movedWaiting = false
                     later = null
+                    lastStarted = s
                     if (s != SectionId.CURRENT) store.clearRestored(s)
                     store.setLast(s)
                     then()
@@ -351,30 +665,34 @@ internal class Flow(
         if (starting != null) car.cancelStart()
     }
 
-    private fun enterRun(s: SectionId, stepId: String?, withoutTests: Boolean) {
+    private fun enterRun(p: Place.Start, id: Int?, withoutTests: Boolean, again: Boolean) {
         val r = run ?: return
-        r.startId = live
+        val s = p.section
+        r.startId = id
         r.withoutTests = r.withoutTests || withoutTests
-        val answers = LinkedHashMap<String, String>()
-        live?.let { answers[KEY_ID] = it.toString() }
-        answers[KEY_WITHOUT_TESTS] = r.withoutTests.toString()
-        store.mark(s, START, Outcome.DONE, answers)
-        car.step(START, StepKind.ANSWER, answers.entries.joinToString(" ") { "${it.key}=${it.value}" })
+        r.entered = true
+        r.busy = null
+        val info = startOf(s).next(id, r.withoutTests, again)
+        saveStart(s, info)
+        car.step(START, StepKind.ANSWER, info.answers().entries.joinToString(" ") { "${it.key}=${it.value}" })
         car.step(START, StepKind.END, "done")
         val steps = stepsOf(s)
-        val first = steps.firstOrNull { it.id == stepId } ?: steps.firstOrNull { snap.outcome(s, it.id) == null } ?: steps.first()
-        if (RunStart.asksForRaw(live)) {
-            place = Place.Raw(s, first)
-            car.step(RAW, StepKind.START, RAW)
-            car.step(RAW, StepKind.PROMPT, Words.RAW + " " + Words.RAW_TICK)
-        } else {
-            goTo(s, first)
-        }
+        val first = steps.firstOrNull { it.id == p.resume && !again } ?: firstLeft(s) ?: steps.first()
+        enterStep(s, first, p.redo, id)
+    }
+
+    /** The tick comes before a step if the messages of [id] are not known. */
+    private fun enterStep(s: SectionId, first: Step, fresh: Boolean, id: Int?) {
+        step = null
+        if (!RunStart.asksForRaw(id)) return goTo(s, first, fresh)
+        place = Place.Raw(s, first, fresh)
+        car.step(RAW, StepKind.START, RAW)
+        car.step(RAW, StepKind.PROMPT, Words.RAW + " " + Words.RAW_TICK)
     }
 
     /** What the start screen says. */
-    private fun startText(p: Place.Start, view: StartView): String =
-        (listOf(Words.setting(live)) + Words.start(view, RunStart.kind(p.section), title(p.section))).joinToString(" ")
+    private fun startText(p: Place.Start, view: StartView, id: Int?): String =
+        (listOf(Words.setting(id)) + startWords(p, view, id)).joinToString(" ")
 
     private fun logStart(s: SectionId, text: String) {
         prompted = null
@@ -383,13 +701,13 @@ internal class Flow(
     }
 
     /** While the start screen waits, once for each thing that it says. */
-    private fun logPrompt() {
+    private fun logPrompt(id: Int?) {
         val p = place as? Place.Start ?: return
         if (run == null || !recording) return
-        val now = startView(p) to live
+        val now = startView(p, id) to id
         if (now == prompted) return
         prompted = now
-        car.step(START, StepKind.PROMPT, startText(p, now.first))
+        car.step(START, StepKind.PROMPT, startText(p, now.first, id))
     }
 
     // ---- the tick ----
@@ -397,36 +715,85 @@ internal class Flow(
     /** A tap on the tick while [shownId] was on the screen. Whether it is on is only ever read from the state. */
     fun tickRaw(shownId: Int?) {
         val s = state ?: return
-        if (s.fullRaw) return car.fullRaw(false)
+        if (s.fullRaw || tickedMs != null) {
+            forgetTick()
+            return car.fullRaw(false)
+        }
         val r = run ?: return
-        if (shownId == null || shownId != live || s.section != r.section || !RunStart.asksForRaw(shownId)) return
-        tickedFor = shownId
+        val id = s.takeIf { it.connected }?.id
+        if (shownId == null || shownId != id || s.section != r.section || !RunStart.asksForRaw(id)) return
+        tickedFor = id
+        tickedMs = nowMs()
         car.fullRaw(true)
     }
 
+    private fun forgetTick() {
+        tickedMs = null
+        rawLeaving = false
+    }
+
+    /** TAP TO TURN OFF. */
+    fun turnOffRaw() {
+        forgetTick()
+        car.fullRaw(false)
+    }
+
+    /** CONTINUE. What is recorded is what is in force, so a tick that is not saved yet is waited for. */
     fun rawDone() {
+        if (place !is Place.Raw || !recording || moved) return
+        rawLeaving = true
+        leaveRaw(state)
+    }
+
+    private fun leaveRaw(s: EngineState?) {
         val p = place as? Place.Raw ?: return
-        car.step(RAW, StepKind.ANSWER, "full raw data=" + (state?.fullRaw == true))
+        val on = s?.fullRaw == true
+        val since = tickedMs
+        if (on) tickedMs = null
+        if (!rawLeaving || moved || (!on && since != null && nowMs() - since < SAVED_MS)) return
+        forgetTick()
+        run?.raw = on
+        car.step(RAW, StepKind.ANSWER, "full raw data=$on")
         car.step(RAW, StepKind.END, "done")
-        goTo(p.section, p.step)
+        goTo(p.section, p.step, p.redo)
+    }
+
+    /** Where it changes after that answer. */
+    private fun logRaw(s: EngineState?) {
+        val r = run ?: return
+        if (place !is Place.AtStep || s == null || s.section != r.section || s.fullRaw == r.raw) return
+        r.raw = s.fullRaw
+        car.step(RAW, StepKind.SIGNAL, "full raw data=${s.fullRaw}")
     }
 
     // ---- the steps ----
 
-    private fun goTo(s: SectionId, next: Step) {
+    /** A step that is done in this round is only shown, unless it is to be done afresh. */
+    private fun goTo(s: SectionId, next: Step, fresh: Boolean = false) {
         drafts.remove("step")
-        val busyCodes = run?.busy ?: BusyCodes.parse(snap.answers(s, Step.Snapshot.id)[StepRun.BUSY])
         place = Place.AtStep(s, next)
-        step = StepRun(next, busyCodes) { kind, text -> if (recording) car.step(next.id, kind, text) }.also { it.begin(nowMs()) }
+        if (!fresh && has(s, next.id) && saved(s, next.id)?.outcome == Outcome.DONE) {
+            step = null
+            car.step(next.id, StepKind.START, next.label)
+            car.step(next.id, StepKind.PROMPT, "Done before")
+            return
+        }
+        step = StepRun(next, busyCodes(s)) { kind, text -> if (recording && !moved) car.step(next.id, kind, text) }
+            .also { it.begin(nowMs()) }
+        keepStep(live) // What begins by itself begins now.
     }
+
+    /** Those of this round's snapshot, and no others. */
+    private fun busyCodes(s: SectionId): Set<Int> = run?.busy
+        ?: saved(s, Step.Snapshot.id)?.takeIf { has(s, Step.Snapshot.id) }?.let { BusyCodes.parse(it.answers[StepRun.BUSY]) }.orEmpty()
 
     /** Any button of a run's screen. */
     fun tapped(label: String) {
         if (!recording) return
         val id = when (val p = place) {
-            is Place.AtStep -> p.step.id
+            is Place.AtStep -> if (moved) START else p.step.id
             is Place.Raw -> RAW
-            is Place.Start -> START
+            is Place.Start, is Place.Sure, is Place.Again -> START
             else -> return
         }
         car.step(id, StepKind.TAP, label)
@@ -437,27 +804,64 @@ internal class Flow(
         if (onRunScreen) car.touched()
     }
 
-    fun go() = act { it.go(nowMs()) }
-    fun again() = act { it.again(nowMs()) }
-    fun answer(value: String) = act { it.answer(value, nowMs()) }
-    fun nextPage() = act { it.next() }
-    fun write() = act { it.write(drafts.remove("step").orEmpty(), nowMs()) }
-    fun skip() = act { finish(Outcome.SKIPPED) }
-    fun notFitted() = act { finish(Outcome.NOT_FITTED) }
+    fun go() = act { s, id -> if (id != null && steady(id)) s.go(nowMs(), id) }
+    fun done() = act { s, id -> s.done(nowMs(), steady(id)) }
+    fun again() = act { s, _ -> s.again(nowMs()) }
+    fun answer(value: String) = act { s, _ -> s.answer(value, nowMs()) }
+    fun nextPage() = act { s, _ -> s.next() }
+    fun write() = act { s, _ -> s.write(drafts.remove("step").orEmpty(), nowMs()) }
+    fun skip() = act { _, _ -> if (canSkip) finish(Outcome.SKIPPED) }
+    fun notFitted() = act { _, _ -> if (canSkip) finish(Outcome.NOT_FITTED) }
 
-    private inline fun act(what: (StepRun) -> Unit) {
+    private inline fun act(what: (StepRun, Int?) -> Unit) {
         val s = step ?: return
-        if (!recording) return
-        what(s)
+        val id = live
+        if (!mayAct(id)) return
+        what(s, id)
         if (step === s && s.phase == StepRun.Phase.DONE) finish(Outcome.DONE)
+    }
+
+    /** Nothing is recorded into a step at another id, also if the screen did not show it yet. */
+    private fun mayAct(id: Int? = live): Boolean {
+        noticeId(id)
+        return recording && checkId(id)
+    }
+
+    /** NEXT, on what was answered before. It marks nothing. */
+    fun next() {
+        when (val p = place) {
+            is Place.Look -> look(p, 1)
+            is Place.AtStep -> if (!canSkip && mayAct()) {
+                car.step(p.step.id, StepKind.END, "kept")
+                after(p)
+            }
+            else -> Unit
+        }
+    }
+
+    /** DO IT AGAIN, on what was done before. The old answers stay until there are new ones. */
+    fun redo() {
+        when (val p = place) {
+            is Place.Look -> place = Place.Start(p.section, resume = p.step.id, redo = true)
+            is Place.AtStep -> if (step == null && mayAct()) goTo(p.section, p.step, fresh = true)
+            else -> Unit
+        }
     }
 
     private fun finish(outcome: Outcome) {
         val p = place as? Place.AtStep ?: return
         val s = step ?: return
-        store.mark(p.section, p.step.id, outcome, if (outcome == Outcome.DONE) s.answers else emptyMap())
+        val answers = LinkedHashMap<String, String>()
+        if (outcome == Outcome.DONE) answers.putAll(s.answers)
+        (s.id ?: run?.startId)?.let { answers[StartInfo.ID] = it.toString() }
+        startOf(p.section).again.takeIf { it > 0 }?.let { answers[StartInfo.AGAIN] = it.toString() }
+        mark(p.section, p.step.id, outcome, answers)
         car.step(p.step.id, StepKind.END, outcome.name)
         if (p.step == Step.Snapshot && outcome == Outcome.DONE) run?.busy = BusyCodes.parse(s.answers[StepRun.BUSY])
+        after(p)
+    }
+
+    private fun after(p: Place.AtStep) {
         val steps = stepsOf(p.section)
         val next = steps.getOrNull(steps.indexOf(p.step) + 1)
         if (next != null) return goTo(p.section, next)
@@ -475,15 +879,23 @@ internal class Flow(
         }
         when (val p = place) {
             Place.Loading, Place.Unsupported, Place.Welcome, Place.Home -> return false
-            Place.Notifications, Place.Location, Place.WhichCar -> place = Place.Welcome
-            Place.Details -> place = Place.WhichCar
-            Place.AddRun, is Place.NotYet, is Place.Finished -> place = Place.Home
+            Place.Notifications, Place.Location -> place = Place.Welcome
+            Place.WhichCar -> place = if (editing) Place.More else Place.Welcome
+            Place.Details -> place = if (editing) Place.More else Place.WhichCar
+            Place.More -> {
+                editing = false
+                place = Place.Home
+            }
+            Place.AddRun, is Place.NotYet, is Place.Finished, is Place.FinishedRun, is Place.Resume -> place = Place.Home
+            is Place.Rename -> place = Place.Start(p.section)
+            is Place.Sure -> place = p.start
+            is Place.Look -> look(p, -1)
             Place.PutBack -> putBackLater()
-            is Place.Start, is Place.Raw -> home()
+            is Place.Start, is Place.Again, is Place.Raw -> home()
             is Place.AtStep -> {
                 val steps = stepsOf(p.section)
                 val before = steps.getOrNull(steps.indexOf(p.step) - 1)
-                if (before == null || !recording) {
+                if (before == null || !mayAct()) {
                     home()
                 } else {
                     car.step(p.step.id, StepKind.END, "back")
@@ -496,8 +908,9 @@ internal class Flow(
 
     /** HOME: a run ends with that. */
     fun home() {
-        if (recording) (place as? Place.AtStep)?.let { car.step(it.step.id, StepKind.END, "left") }
+        if (recording && !moved) (place as? Place.AtStep)?.let { car.step(it.step.id, StepKind.END, "left") }
         starting = null
+        editing = false
         endRun()
         place = Place.Home
     }
@@ -507,13 +920,18 @@ internal class Flow(
         run = null
         step = null
         prompted = null
+        changedFrom = null
+        moved = false
+        movedWaiting = false
+        forgetTick()
     }
 
     // ---- putting it back ----
 
     fun saidSo() {
-        if (!Restore.matches(original, live)) store.restored(Restored.SAID_SO)
-        later = live
+        val id = live
+        if (!Restore.matches(original, id)) store.restored(Restored.SAID_SO)
+        later = id
         place = Place.Home
     }
 
@@ -528,13 +946,21 @@ internal class Flow(
         const val OTHER_CAR = "other"
         const val START = "start"
         const val RAW = "raw"
-        const val KEY_ID = "id"
-        const val KEY_WITHOUT_TESTS = "withoutTests"
         val DETAILS = listOf("car", "year", "trim", "unit")
+        private const val DETAILS_STEP = "details"
         const val NAME_MAX = 60
 
         /** How long a section that was started may be missing in the state. */
         const val SHOW_MS = 3_000L
         const val PATIENCE_MS = 1_000L
+
+        /** How long it must be connected, with the same id, before anything is watched. */
+        const val STEADY_MS = 2_000L
+
+        /** How long a tick may take to be saved. */
+        const val SAVED_MS = 3_000L
+
+        /** Where CARRY ON WITHOUT TESTS is offered. */
+        private val WITHOUT = setOf(StartView.NO_ID, StartView.CHANGING, StartView.OTHER)
     }
 }

@@ -4,7 +4,7 @@ internal enum class Look { PRIMARY, PLAIN, GREY }
 
 internal class Btn(val label: String, val look: Look = Look.PLAIN, val action: () -> Unit)
 
-internal enum class Style { BODY, STRONG, WARN }
+internal enum class Style { BODY, STRONG, WARN, RED }
 
 internal data class Para(val text: String, val style: Style = Style.BODY)
 
@@ -15,15 +15,18 @@ internal data class Field(val key: String, val label: String)
 internal class Tick(val label: String, val on: Boolean, val enabled: Boolean, val onTap: () -> Unit)
 
 /**
- * One screen: a title, short text, the fields and buttons that scroll with it, and the [primary] buttons, which are
- * always in view. [status] is the line at the bottom.
+ * One screen: a title, short text, fields and the [list] of buttons that scroll with it. Under them, always in
+ * view, the [primary] buttons, and then the [others]. [status] is the line at the bottom. With [slow] there is no
+ * button for a second whenever one of them is another one than before.
  */
 internal class Page(
     val title: String,
     val body: List<Para>,
     val fields: List<Field> = emptyList(),
     val tick: Tick? = null,
-    val buttons: List<Btn> = emptyList(),
+    val list: List<Btn> = emptyList(),
     val primary: List<Btn> = emptyList(),
+    val others: List<Btn> = emptyList(),
     val status: String? = null,
+    val slow: Boolean = false,
 )

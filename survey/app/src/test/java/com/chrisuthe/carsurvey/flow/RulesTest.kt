@@ -118,20 +118,28 @@ class RulesTest {
         assertTrue(RunStart.asksForRaw(2687350))
     }
 
-    @Test fun `resume goes straight on only if it is the run's own setting`() {
-        fun at(kind: Kind, live: Int?, expected: Boolean, startId: Int?, without: Boolean = false) =
-            RunStart.resumesAt(kind, live, expected, startId, without)
-        assertTrue(at(Kind.SUGGESTED, 5, true, 5))
-        assertTrue("another id of the same run", at(Kind.SUGGESTED, 6, true, 5))
-        assertTrue("killed while it was chosen", at(Kind.SUGGESTED, 6, true, null))
-        assertFalse(at(Kind.SUGGESTED, 5, false, 6))
-        assertTrue("carried on with it", at(Kind.SUGGESTED, 5, false, 5, without = true))
-        assertFalse("carried on with another", at(Kind.SUGGESTED, 5, false, 6, without = true))
-        assertTrue(at(Kind.CURRENT, 5, true, 5))
-        assertFalse("every id is expected there", at(Kind.CURRENT, 6, true, 5))
-        assertFalse(at(Kind.CURRENT, 6, true, null))
-        assertFalse(at(Kind.ADDED, 6, true, 5))
-        for (k in Kind.entries) assertFalse(at(k, null, false, null, without = true))
+    @Test fun `resume goes straight on only at the id of the latest start`() {
+        fun at(live: Int?, expected: Boolean, start: StartInfo?) = RunStart.resumesAt(live, expected, start)
+        fun begun(id: Int?, without: Boolean = false) = StartInfo(id, without, listOf(id to without), 0)
+        assertTrue(at(5, true, begun(5)))
+        assertFalse("another id of the same run", at(6, true, begun(5)))
+        assertFalse("killed while it was chosen", at(6, true, null))
+        assertFalse(at(5, false, begun(5)))
+        assertTrue("carried on with it", at(5, false, begun(5, without = true)))
+        assertFalse(at(6, false, begun(5, without = true)))
+        assertFalse(at(null, false, begun(null, without = true)))
+        assertFalse(at(5, true, begun(null, without = true)))
+    }
+
+    @Test fun `what a run says about its starts, and the form before that`() {
+        val i = StartInfo(null, true, listOf(5 to false, null to true), 2)
+        assertEquals(mapOf("withoutTests" to "true", "starts" to "5:false -:true", "again" to "2"), i.answers())
+        assertEquals(i, StartInfo.of(i.answers()))
+        val j = StartInfo(5, false, listOf(5 to false), 0)
+        assertEquals(mapOf("id" to "5", "withoutTests" to "false", "starts" to "5:false"), j.answers())
+        assertEquals(j, StartInfo.of(mapOf("id" to "5", "withoutTests" to "false")))
+        assertEquals(listOf(5 to true), StartInfo.of(mapOf("id" to "x", "starts" to "5:true rubbish a:b"))!!.starts)
+        assertEquals(null, StartInfo.of(null))
     }
 
     // Putting back
@@ -178,19 +186,90 @@ class RulesTest {
 
     @Test fun `only for a setting that the app knows does it say that it sees it`() {
         for (view in listOf(StartView.INTRO, StartView.INTRO_OR_READY)) {
-            assertFalse(Words.start(view, Kind.ADDED, "X").any { "sees by itself" in it })
-            assertTrue(Words.start(view, Kind.ADDED, "X").any { "cannot tell" in it })
+            assertFalse(Words.start(view, Kind.ADDED, "X", "", Note.WRITE).any { "sees by itself" in it })
+            assertTrue(Words.start(view, Kind.ADDED, "X", "", Note.WRITE).any { "cannot tell" in it })
         }
-        assertTrue(Words.start(StartView.INTRO, Kind.SUGGESTED, "X").any { "sees by itself" in it })
+        assertTrue(Words.start(StartView.INTRO, Kind.SUGGESTED, "X", "", Note.WRITE).any { "sees by itself" in it })
+    }
+
+    @Test fun `a note is asked for, kept, or both`() {
+        for (v in listOf(StartView.INTRO, StartView.INTRO_OR_READY)) {
+            fun said(n: Note) = Words.start(v, Kind.SUGGESTED, "X", "the hint", n)
+            assertTrue(said(Note.WRITE).any { it.startsWith("First write down or photograph") })
+            val keep = said(Note.KEEP)
+            assertTrue("This is not the one you had at first. Keep your first note or photo; do not replace it." in keep)
+            assertFalse(keep.any { "write down" in it })
+            assertTrue(said(Note.LOST).any { "no longer knows" in it && "keep it" in it })
+            for (n in Note.entries) assertTrue("the hint" in said(n))
+            for (n in Note.entries) assertTrue(Words.FIND in said(n))
+        }
+        for (v in listOf(StartView.READY, StartView.CHANGING, StartView.OTHER, StartView.MATCH)) {
+            for (k in Kind.entries) {
+                assertTrue("$v $k", Words.start(v, k, "X", "", Note.KEEP).any { "Keep your first note" in it })
+                assertFalse("$v $k", Words.start(v, k, "X", "", Note.WRITE).any { "note" in it })
+            }
+        }
+        assertTrue("the hint" in Words.start(StartView.OTHER, Kind.SUGGESTED, "X", "the hint", Note.WRITE))
+        assertTrue(Words.FIND in Words.start(StartView.OTHER, Kind.SUGGESTED, "X", "", Note.WRITE))
+        assertFalse("" in Words.start(StartView.OTHER, Kind.ADDED, "X", "", Note.WRITE))
+    }
+
+    @Test fun `what is said exactly`() {
+        assertEquals("Turn Bluetooth off on your phone first.", Words.BLUETOOTH)
+        assertEquals(
+            "Usually: Settings > Car settings > CAN or Factory settings. Some units ask for a password; your seller can tell you. " +
+                "If you can't find it, tap HOME: nothing is lost.",
+            Words.FIND,
+        )
+        assertEquals("Record 32 steps with the setting you have now?", Words.sure(32))
+        assertEquals("This run was begun with another CAN setting (1507707).", Words.begunWith(1507707))
+        assertEquals("1507707 (379 / 23)", Words.id(1507707))
+        assertEquals("The recording is not being saved. Storage may be full or broken.", Words.NOT_WRITTEN)
+        assertEquals("Storage is low: some details are not being saved.", Words.DETAILS_LOST)
+        assertEquals("Some of the recording was not saved.", Words.SOME_LOST)
+        assertEquals("Please don't include names or addresses.", Words.NO_NAMES)
+        assertEquals("Full raw data: on \u2014 TAP TO TURN OFF", Words.RAW_ON)
+        assertTrue("the first one you wrote down or photographed" in Words.PUT_BACK)
+    }
+
+    @Test fun `every button and door is asked for naturally`() {
+        val steps = Survey(null, emptyList()).steps(SectionId.CURRENT, null)
+        val asked = steps.filterIsInstance<com.chrisuthe.carsurvey.core.Step.PhysicalButton>().map { Words.script(it).first().text }
+        assertTrue("Press the A/C button once, on the car. Use the car's own button, not this screen." in asked)
+        assertTrue("Press the button for air to the face once, on the car. Use the car's own button, not this screen." in asked)
+        assertTrue("Press the seat heat button of the left seat (left as the driver sits) once, on the car. Use the car's own button, not this screen." in asked)
+        assertEquals(asked.size, asked.toSet().size)
+        for (t in asked) assertTrue(t, t.startsWith("Press the ") && " once, on the car." in t)
+        val bodies = steps.filterIsInstance<com.chrisuthe.carsurvey.core.Step.Body>().associate { it.action to Words.script(it).first() }
+        for (a in listOf("door_front_left", "door_front_right", "door_rear_left", "door_rear_right", "tailgate")) {
+            assertTrue(a, bodies.getValue(a).text.endsWith("Take your time. Tap DONE when you are back."))
+        }
+        assertEquals("Foot on the brake. Shift to R, wait 5 seconds, shift back to P, then tap DONE.", bodies.getValue("reverse").text)
+        assertTrue(bodies.getValue("rev").text.endsWith("then tap DONE."))
+        assertTrue(bodies.getValue("door_rear_left").text.startsWith("Open the rear left door (left as the driver sits), then close it."))
+    }
+
+    @Test fun `what was saved is shown in plain words`() {
+        val lines = Words.saved(
+            mapOf("changed" to "21:3>4 160:->1>0", "busy" to "1032:1>2", "followed" to "NOT_SURE", "id" to "5", "again" to "1",
+                "changed2" to "none", "note" to "31 F", "setting" to "C", "camera" to "YES"),
+        )
+        assertEquals(
+            listOf("Signal 21: 3 -> 4", "Signal 160: none -> 1 -> 0", "Display changed to match: NOT SURE", "Then: no signal changed",
+                "Your note: 31 F", "Temperature setting: C", "Camera picture: YES"),
+            lines,
+        )
+        assertEquals("and 1 more", Words.saved(mapOf("changed" to (1..13).joinToString(" ") { "$it:0>1" })).last())
+        assertEquals(emptyList<String>(), Words.saved(mapOf("busy" to "1032", "id" to "5")))
     }
 
     /** Everything that the survey asks, of every step. */
     private val texts: List<String> = Survey(Profiles.ALL.first(), emptyList()).steps(SectionId.CURRENT, null)
         .flatMap { Words.script(it) }.map { it.text } +
-        StartView.entries.flatMap { v -> Kind.entries.flatMap { Words.start(v, it, "X") } } +
+        StartView.entries.flatMap { v -> Kind.entries.flatMap { Words.start(v, it, "X", "", Note.WRITE) } } +
         Refusal.entries.map { Words.refusal(it) } +
         listOf(Words.RAW, Words.STOPPED, Words.HELD, Words.KEEP_OPEN, Words.BLUETOOTH, Words.NO_ENGINE, Words.INTERRUPTED,
-            Words.setting(null), Words.setting(5), Words.notOriginal(5), Words.idMoved(5, 6))
+            Words.setting(null), Words.setting(5), Words.PUT_BACK, Words.moved(5, 6))
 
     @Test fun `CAN setting is said only with where it is, and no car is named`() {
         for (t in texts) {
@@ -206,6 +285,7 @@ class RulesTest {
         for (s in steps) assertTrue(s.id, Words.script(s).isNotEmpty())
         val reverse = steps.first { it.id == "body:reverse" }
         assertTrue(Words.script(reverse).first().text.startsWith("Foot on the brake"))
+        for (k in Note.entries) assertTrue(Words.start(StartView.READY, Kind.CURRENT, "X", "", k).isNotEmpty())
         assertTrue("in Park" in Words.script(steps.first { it.id == "body:rev" }).first().text)
         assertEquals("Include full raw data for this setting; it could contain phone or media text", Words.RAW_TICK)
     }

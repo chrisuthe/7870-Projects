@@ -27,6 +27,54 @@ internal enum class StartView {
     OTHER,
 }
 
+/** What the tester is to do about the note of the setting they had at first. */
+internal enum class Note {
+    WRITE,
+
+    /** Another one is chosen now: the first note is the right one. */
+    KEEP,
+
+    /** Nobody knows which one was the first. */
+    LOST,
+}
+
+/**
+ * How a run was started: the latest start, all of them in order, and how often it was started [again], which is
+ * what tells its steps apart: a step with another number is not done in this round.
+ */
+internal data class StartInfo(val id: Int?, val withoutTests: Boolean, val starts: List<Pair<Int?, Boolean>>, val again: Int) {
+    fun answers(): Map<String, String> = LinkedHashMap<String, String>().also { a ->
+        id?.let { a[ID] = it.toString() }
+        a[WITHOUT_TESTS] = withoutTests.toString()
+        a[STARTS] = starts.joinToString(" ") { "${it.first ?: "-"}:${it.second}" }
+        if (again > 0) a[AGAIN] = again.toString()
+    }
+
+    fun next(id: Int?, withoutTests: Boolean, again: Boolean) =
+        StartInfo(id, withoutTests, starts + (id to withoutTests), this.again + if (again) 1 else 0)
+
+    companion object {
+        const val ID = "id"
+        const val AGAIN = "again"
+        private const val WITHOUT_TESTS = "withoutTests"
+        private const val STARTS = "starts"
+
+        val NONE = StartInfo(null, false, emptyList(), 0)
+
+        fun of(answers: Map<String, String>?): StartInfo? {
+            if (answers == null) return null
+            val id = answers[ID]?.toIntOrNull()
+            val without = answers[WITHOUT_TESTS] == "true"
+            val starts = answers[STARTS]?.split(' ')?.mapNotNull { s ->
+                val (a, b) = s.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+                val n = a.toIntOrNull()
+                if ((n == null && a != "-") || (b != "true" && b != "false")) null else n to (b == "true")
+            } ?: listOf(id to without) // As it was saved before there was a list.
+            return StartInfo(id, without, starts, answers[AGAIN]?.toIntOrNull() ?: 0)
+        }
+    }
+}
+
 internal object RunStart {
     enum class Kind { CURRENT, SUGGESTED, ADDED }
 
@@ -51,11 +99,11 @@ internal object RunStart {
 
     /**
      * Whether RESUME may go straight to a step. Otherwise it goes through the start of the run, so that what is
-     * recorded is what the run says. Only a suggested run knows by itself which ids are its own.
+     * recorded is what the run says.
      */
-    fun resumesAt(kind: Kind, live: Int?, expected: Boolean, startId: Int?, withoutTests: Boolean): Boolean = when {
-        live == null -> false
-        live == startId -> withoutTests || expected
-        else -> kind == Kind.SUGGESTED && expected
-    }
+    fun resumesAt(live: Int?, expected: Boolean, start: StartInfo?): Boolean =
+        live != null && start != null && live == start.id && (start.withoutTests || expected)
+
+    /** Whether a start at [live] would mix two settings in one run. A run that had no id yet takes the first that comes. */
+    fun isAnother(live: Int?, start: StartInfo?): Boolean = start?.id != null && start.id != live
 }

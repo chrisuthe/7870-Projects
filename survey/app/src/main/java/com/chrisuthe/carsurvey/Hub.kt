@@ -74,10 +74,17 @@ internal object Hub : EngineObserver {
         update()
     }
 
+    /** What was said until now counts before what the tester does now. On the main thread. */
+    fun flush() = Session.flow.update(taken())
+
     private fun update() {
+        Session.flow.update(taken())
+        onNews?.invoke()
+    }
+
+    private fun taken(): List<News> {
         val all = ArrayList<News>()
         while (true) all.add(news.poll() ?: break)
-        Session.flow.update(all)
-        onNews?.invoke()
+        return all
     }
 }

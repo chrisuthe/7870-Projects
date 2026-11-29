@@ -7,6 +7,7 @@ import android.os.SystemClock
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.StepKind
+import com.chrisuthe.carsurvey.core.Trouble
 import com.chrisuthe.carsurvey.flow.Car
 import com.chrisuthe.carsurvey.flow.Flow
 import com.chrisuthe.carsurvey.flow.Permissions
@@ -15,6 +16,8 @@ import com.chrisuthe.carsurvey.flow.Permissions
 internal object Session {
     private val car = object : Car {
         override val state: EngineState? get() = Recorder.current?.state
+        override val trouble: Set<Trouble> get() = Recorder.trouble
+        override val logProblems: List<String> get() = Recorder.logProblems
         override fun start(section: SectionId, onOutcome: (StartOutcome) -> Unit) = Recorder.startSection(section, onOutcome)
         override fun cancelStart() = Recorder.cancelStart()
         override fun end() = Recorder.endSection()

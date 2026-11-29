@@ -4,6 +4,7 @@ import android.Manifest
 import com.chrisuthe.carsurvey.MainActivity
 import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.flow.Flow
+import com.chrisuthe.carsurvey.flow.Words
 
 internal class LoadingScreen(host: MainActivity) : PageScreen(host) {
     override fun page() = Page("Car Survey", listOf(Para("One moment...")))
@@ -27,7 +28,7 @@ internal class WelcomeScreen(host: MainActivity) : PageScreen(host) {
             Para("It asks you to press buttons in the car, one at a time, and to answer short questions. You can skip any of them, stop at any time and go on later."),
             Para("It changes no setting. It presses a real button in the car only if you ask it to, and only in cars it knows."),
             Para("Nothing is sent anywhere. It makes a file, and you decide whether to share it."),
-            Para("It takes about 45 minutes. Stay parked all the time.", Style.STRONG),
+            Para("It takes about 45 minutes. Stay parked. (There is one optional drive, for a passenger to record.)", Style.STRONG),
         ),
         primary = listOf(primary("CONTINUE") { flow.welcomed() }),
     )
@@ -80,7 +81,7 @@ internal class DetailsScreen(host: MainActivity) : PageScreen(host) {
 
     override fun page() = Page(
         "About your car",
-        listOf(Para("If you like. Please don't include names or addresses.")),
+        listOf(Para("If you like. " + Words.NO_NAMES)),
         fields = Flow.DETAILS.map { Field("details.$it", labels.getValue(it)) },
         primary = listOf(primary("SAVE") { flow.saveDetails() }, btn("SKIP") { flow.skipDetails() }),
     )

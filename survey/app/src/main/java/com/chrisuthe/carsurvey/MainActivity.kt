@@ -8,21 +8,27 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import com.chrisuthe.carsurvey.flow.Place
-import com.chrisuthe.carsurvey.ui.AddRunScreen
+import com.chrisuthe.carsurvey.ui.AgainScreen
 import com.chrisuthe.carsurvey.ui.CarScreen
 import com.chrisuthe.carsurvey.ui.DetailsScreen
+import com.chrisuthe.carsurvey.ui.FinishedRunScreen
 import com.chrisuthe.carsurvey.ui.FinishedScreen
 import com.chrisuthe.carsurvey.ui.HomeScreen
 import com.chrisuthe.carsurvey.ui.LoadingScreen
 import com.chrisuthe.carsurvey.ui.LocationScreen
+import com.chrisuthe.carsurvey.ui.LookScreen
+import com.chrisuthe.carsurvey.ui.MoreScreen
+import com.chrisuthe.carsurvey.ui.NameScreen
 import com.chrisuthe.carsurvey.ui.NotYetScreen
 import com.chrisuthe.carsurvey.ui.NotificationsScreen
 import com.chrisuthe.carsurvey.ui.RawScreen
 import com.chrisuthe.carsurvey.ui.RestoreScreen
+import com.chrisuthe.carsurvey.ui.ResumeScreen
 import com.chrisuthe.carsurvey.ui.RunStartScreen
 import com.chrisuthe.carsurvey.ui.Screen
 import com.chrisuthe.carsurvey.ui.StartingScreen
 import com.chrisuthe.carsurvey.ui.StepScreen
+import com.chrisuthe.carsurvey.ui.SureScreen
 import com.chrisuthe.carsurvey.ui.UnsupportedScreen
 import com.chrisuthe.carsurvey.ui.WelcomeScreen
 
@@ -33,6 +39,7 @@ class MainActivity : Activity() {
     private var asked = false
     private var shownFor: Any? = null
     private var screen: Screen? = null
+    private val draw: () -> Unit = { redraw() }
     private val ticker = object : Runnable {
         override fun run() {
             if (Recorder.current == null && !Recorder.unsupported) ask()
@@ -48,7 +55,7 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        Hub.onNews = { redraw() }
+        Hub.onNews = draw
         ask()
         main.post(ticker)
     }
@@ -56,11 +63,13 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         main.removeCallbacks(ticker)
-        Hub.onNews = null
+        // After a quick reopening it is already the next one's.
+        if (Hub.onNews === draw) Hub.onNews = null
     }
 
     @Deprecated("The way back on Android 12 and before, and with this target still after it")
     override fun onBackPressed() {
+        Hub.flush()
         if (screen?.onBack() == true) redraw() else finish()
     }
 
@@ -119,9 +128,16 @@ class MainActivity : Activity() {
         Place.WhichCar -> CarScreen(this)
         Place.Details -> DetailsScreen(this)
         Place.Home -> HomeScreen(this)
-        Place.AddRun -> AddRunScreen(this)
+        Place.More -> MoreScreen(this)
+        Place.AddRun -> NameScreen(this, Place.AddRun)
+        is Place.Rename -> NameScreen(this, place)
         is Place.NotYet -> NotYetScreen(this, place.title)
         is Place.Start -> RunStartScreen(this, place)
+        is Place.Sure -> SureScreen(this, place)
+        is Place.Again -> AgainScreen(this, place)
+        is Place.Resume -> ResumeScreen(this, place)
+        is Place.FinishedRun -> FinishedRunScreen(this, place.section)
+        is Place.Look -> LookScreen(this, place)
         is Place.Raw -> RawScreen(this, place)
         is Place.AtStep -> StepScreen(this, place)
         is Place.Finished -> FinishedScreen(this, place.section)

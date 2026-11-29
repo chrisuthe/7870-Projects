@@ -2,10 +2,12 @@ package com.chrisuthe.carsurvey.ui
 
 import android.view.View
 import com.chrisuthe.carsurvey.DebugMenu
+import com.chrisuthe.carsurvey.Hub
 import com.chrisuthe.carsurvey.MainActivity
 import com.chrisuthe.carsurvey.Session
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.flow.Flow
+import com.chrisuthe.carsurvey.flow.Line
 import com.chrisuthe.carsurvey.flow.Words
 
 /** One thing that the activity shows. */
@@ -39,8 +41,9 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
 
     override fun onBack(): Boolean = flow.back()
 
-    /** What to draw again after a tap. */
+    /** Draws again after a tap. What came before the tap counts before it. */
     protected fun act(what: () -> Unit): () -> Unit = {
+        Hub.flush()
         what()
         host.redraw()
     }
@@ -52,9 +55,12 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
     protected fun status(section: SectionId): String =
         Words.status(flow.state, flow.title(section).takeIf { flow.recording && flow.run?.section == section })
 
-    /** What is said on every screen of a run that is recorded. */
+    protected fun lines(all: List<Line>) = all.map { Para(it.text, if (it.red) Style.RED else Style.WARN) }
+
+    /** What is said on every screen of a run. */
     protected fun warnings(): List<Para> =
-        listOfNotNull(Para(Words.KEEP_OPEN, Style.WARN).takeIf { flow.recording && flow.run?.noService == true })
+        lines(flow.troubles(home = false)) +
+            listOfNotNull(Para(Words.KEEP_OPEN, Style.WARN).takeIf { flow.recording && flow.run?.noService == true })
 
     private fun notice(): PageView.Notice? {
         if (!flow.held) return null

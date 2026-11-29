@@ -12,8 +12,8 @@ internal sealed interface Stage {
     /** Nothing to do: it watches and ends by itself. */
     data class Wait(override val text: String, val seconds: Int) : Stage
 
-    /** The tester says when it begins; what changes is listed. */
-    data class Do(override val text: String, val seconds: Int) : Stage
+    /** The tester says when it begins; what changes is listed. With [byHand] the tester also says when it ends. */
+    data class Do(override val text: String, val seconds: Int, val byHand: Boolean = false) : Stage
 
     data class Ask(override val text: String, val key: String, val options: List<Option>) : Stage
     data class Write(override val text: String, val key: String) : Stage
@@ -26,7 +26,8 @@ internal fun secondsLeft(endsAtMs: Long, nowMs: Long): Int = (((endsAtMs - nowMs
 
 /**
  * One step as the tester goes through it. Knows no screen and no clock. What is to be recorded goes to [log]. Once
- * [phase] is DONE, [answers] is what is to be saved.
+ * [phase] is DONE, [answers] is what is to be saved, as it was at [id]. Nothing is watched, and no watch ends, unless
+ * the caller says that the connection is steady.
  */
 internal class StepRun(val step: Step, private val busy: Set<Int>, private val log: (StepKind, String) -> Unit) {
     enum class Phase { READY, WATCHING, INTERRUPTED, ASKING, WRITING, RESULT, DONE }
@@ -43,6 +44,10 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
     var endsAtMs = 0L
         private set
 
+    /** The CAN id at which it was watched, once it was. */
+    var id: Int? = null
+        private set
+
     /** What changed in the last watch that ended, if there was one in this step. */
     var seen: ChangeList? = null
         private set
@@ -52,28 +57,41 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
 
     fun begin(nowMs: Long) {
         log(StepKind.START, step.label)
-        enter(nowMs)
+        enter()
     }
 
-    /** I'M DOING IT NOW. */
-    fun go(nowMs: Long) {
+    /** I'M DOING IT NOW, while [id] is reported. At another id than before, the step starts again. */
+    fun go(nowMs: Long, id: Int) {
         val s = stage as? Stage.Do ?: return
-        if (phase == Phase.READY) watch(nowMs, s.seconds)
+        if (phase != Phase.READY) return
+        if (this.id != null && this.id != id) return restart()
+        this.id = id
+        watch(nowMs, s.seconds)
     }
+
+    /** DONE, for what ends by hand. */
+    fun done(nowMs: Long, steady: Boolean) {
+        if (!mayBeDone(nowMs)) return
+        endsAtMs = nowMs
+        tick(nowMs, steady)
+    }
+
+    fun mayBeDone(nowMs: Long): Boolean =
+        phase == Phase.WATCHING && (stage as? Stage.Do)?.byHand == true && nowMs - startedMs >= BY_HAND_MS
 
     /** DO IT AGAIN, after an interruption. */
     fun again(nowMs: Long) {
-        if (phase == Phase.INTERRUPTED) enter(nowMs)
+        if (phase == Phase.INTERRUPTED) enter()
     }
 
     fun answer(value: String, nowMs: Long) {
         val s = stage as? Stage.Ask ?: return
-        if (phase == Phase.ASKING) give(s.key, value, nowMs)
+        if (phase == Phase.ASKING) give(s.key, value)
     }
 
     fun write(text: String, nowMs: Long) {
         val s = stage as? Stage.Write ?: return
-        if (phase == Phase.WRITING) give(s.key, text.trim(), nowMs)
+        if (phase == Phase.WRITING) give(s.key, text.trim())
     }
 
     /** NEXT, on the page that only shows what changed. */
@@ -88,14 +106,19 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
 
     /** The connection or the CAN id is not what it was: what was watched may be of another car. */
     fun onBreak(atMs: Long) {
-        if (phase != Phase.WATCHING || atMs < startedMs || atMs > endsAtMs) return
-        phase = Phase.INTERRUPTED
-        log(StepKind.SIGNAL, "interrupted")
+        if (phase == Phase.WATCHING && atMs in startedMs..endsAtMs) interrupt()
     }
 
-    fun tick(nowMs: Long) {
+    /** [currentId] is only for what begins by itself. */
+    fun tick(nowMs: Long, steady: Boolean, currentId: Int? = null) {
+        val s = stage
+        if (phase == Phase.READY && s is Stage.Wait && steady) {
+            id = currentId
+            watch(nowMs, s.seconds)
+        }
         if (phase != Phase.WATCHING || nowMs < endsAtMs) return
-        if (stage is Stage.Wait) {
+        if (!steady) return interrupt()
+        if (s is Stage.Wait) {
             answers[BUSY] = BusyCodes.saved(busyCodes.at(endsAtMs))
             phase = Phase.DONE
             return
@@ -106,28 +129,42 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
         if (list.busy.isNotEmpty()) answers[BUSY + n] = ChangeList.saved(list.busy)
         log(StepKind.SIGNAL, AnswerKeys.CHANGED + n + "=" + ChangeList.saved(list.changes))
         seen = list
-        forward(nowMs)
+        forward()
     }
 
-    private fun give(key: String, value: String, nowMs: Long) {
+    private fun interrupt() {
+        phase = Phase.INTERRUPTED
+        log(StepKind.SIGNAL, "interrupted")
+    }
+
+    private fun restart() {
+        at = 0
+        watches = 0
+        id = null
+        seen = null
+        answers.clear()
+        log(StepKind.SIGNAL, "started again at another id")
+        enter()
+    }
+
+    private fun give(key: String, value: String) {
         if (value.isNotEmpty()) answers[key] = value
         log(StepKind.ANSWER, "$key=$value")
-        forward(nowMs)
+        forward()
     }
 
-    private fun forward(nowMs: Long) {
+    private fun forward() {
         at++
-        if (at < script.size) return enter(nowMs)
+        if (at < script.size) return enter()
         phase = if (script.last() is Stage.Do) Phase.RESULT else Phase.DONE
     }
 
-    private fun enter(nowMs: Long) {
+    private fun enter() {
         log(StepKind.PROMPT, stage.text)
-        when (val s = stage) {
-            is Stage.Wait -> watch(nowMs, s.seconds)
-            is Stage.Do -> phase = Phase.READY
-            is Stage.Ask -> phase = Phase.ASKING
-            is Stage.Write -> phase = Phase.WRITING
+        phase = when (stage) {
+            is Stage.Wait, is Stage.Do -> Phase.READY
+            is Stage.Ask -> Phase.ASKING
+            is Stage.Write -> Phase.WRITING
         }
     }
 
@@ -142,6 +179,7 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
     companion object {
         const val BUSY = "busy"
         const val SETTING = "setting"
+        const val BY_HAND_MS = 3_000L
         val YES_NO = listOf(
             Option("YES", Answer.YES.name), Option("NO", Answer.NO.name), Option("NOT SURE", Answer.NOT_SURE.name),
         )

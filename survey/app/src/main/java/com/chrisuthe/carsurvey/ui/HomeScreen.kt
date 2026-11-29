@@ -2,6 +2,7 @@ package com.chrisuthe.carsurvey.ui
 
 import com.chrisuthe.carsurvey.MainActivity
 import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.flow.Restore
 import com.chrisuthe.carsurvey.flow.Words
 
@@ -9,23 +10,25 @@ internal class HomeScreen(host: MainActivity) : PageScreen(host) {
     override fun page(): Page {
         val survey = flow.snap.survey
         val (runs, rest) = survey.sections().partition { flow.stepsOf(it).isNotEmpty() }
-        val open = runs.filter { flow.done(it) < flow.stepsOf(it).size }
+        val open = runs.filter { r -> flow.count(r).let { it.done < it.all } }
         val resume = flow.resumable()
         val notBack = Restore.needed(flow.original, flow.live, flow.state?.section != null)
         return Page(
             "Car Survey",
             buildList {
                 flow.message?.let { add(Para(it, Style.WARN)) }
+                addAll(lines(flow.troubles(home = true)))
                 if (notBack) add(Para("The CAN setting in your head unit's settings is not the one you had at first (${flow.original}).", Style.WARN))
-                flow.snap.problems.forEach { add(Para(Words.problem(it), Style.WARN)) }
+                if (flow.originalLost) add(Para("The app no longer knows which CAN setting you had at first in your head unit's settings.", Style.WARN))
                 add(Para("Do these in any order. You can stop at any time and go on later."))
             },
-            buttons = buildList {
-                if (notBack) add(btn("PUT IT BACK") { flow.putBack() })
-                for (s in runs) add(btn(label(s)) { flow.open(s) })
+            list = buildList {
+                if (notBack || flow.originalLost) add(btn("PUT IT BACK") { flow.putBack() })
+                for (s in runs) add(btn(flow.title(s) + "\n" + Words.progress(flow.count(s))) { flow.open(s) })
                 add(btn("ADD ANOTHER CAN SETTING") { flow.addRun() })
                 for (s in rest) add(btn(survey.title(s), Look.GREY) { flow.open(s) })
                 add(btn("EXPORT", Look.GREY) { flow.notYet("Export") })
+                add(btn("MORE") { flow.more() })
             },
             primary = when {
                 resume != null -> listOf(primary("RESUME: ${survey.title(resume)}") { flow.resume(resume) })
@@ -34,26 +37,28 @@ internal class HomeScreen(host: MainActivity) : PageScreen(host) {
             },
         )
     }
-
-    private fun label(s: SectionId): String {
-        val done = flow.done(s)
-        val all = flow.stepsOf(s).size
-        val state = when (done) {
-            0 -> "not started"
-            all -> "✓ all done"
-            else -> "✓ $done of $all done"
-        }
-        return flow.title(s) + "\n" + state
-    }
 }
 
-internal class AddRunScreen(host: MainActivity) : PageScreen(host) {
+internal class MoreScreen(host: MainActivity) : PageScreen(host) {
     override fun page() = Page(
-        "Add another CAN setting",
-        listOf(Para("Type its name as it is shown in your head unit's settings.")),
+        "More",
+        listOf(Para("What you recorded so far is kept, whatever you change here.")),
+        list = listOf(btn("CHANGE THE CAR") { flow.changeCar() }, btn("CHANGE THE DETAILS") { flow.changeDetails() }),
+        primary = listOf(primary("HOME") { flow.back() }),
+    )
+}
+
+/** A new run, or another name for one. */
+internal class NameScreen(host: MainActivity, private val place: Place) : PageScreen(host) {
+    override fun page() = Page(
+        if (place is Place.Rename) "Rename \"${flow.title(place.section)}\"" else "Add another CAN setting",
+        buildList {
+            if (flow.nameMissing) add(Para(Words.NAME_MISSING, Style.WARN))
+            add(Para("Type its name as it is shown in your head unit's settings. ${Words.NO_NAMES}"))
+        },
         fields = listOf(Field("run", "Name")),
-        buttons = listOf(btn("BACK") { flow.back() }),
-        primary = listOf(primary("ADD") { flow.saveRun() }),
+        primary = listOf(primary(if (place is Place.Rename) "SAVE" else "ADD") { flow.saveRun() }),
+        others = listOf(btn("BACK") { flow.back() }),
     )
 }
 
@@ -63,5 +68,18 @@ internal class NotYetScreen(host: MainActivity, private val title: String) : Pag
         title,
         listOf(Para(Words.NOT_YET)),
         primary = listOf(primary("HOME") { flow.back() }),
+    )
+}
+
+/** A run in which nothing is left to do. */
+internal class FinishedRunScreen(host: MainActivity, private val section: SectionId) : PageScreen(host) {
+    override fun page() = Page(
+        flow.title(section),
+        listOf(
+            Para("This one is done already."),
+            Para("LOOK THROUGH IT shows what is saved and records nothing. DO IT ALL AGAIN keeps what is saved until each step is done again."),
+        ),
+        primary = listOf(primary("LOOK THROUGH IT") { flow.lookThrough() }, btn("DO IT ALL AGAIN") { flow.allAgain() }),
+        others = listOf(btn("HOME") { flow.home() }),
     )
 }

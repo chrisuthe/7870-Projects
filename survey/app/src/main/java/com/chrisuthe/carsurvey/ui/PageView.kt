@@ -31,19 +31,25 @@ internal class PageView(
     private val onTap: (label: String) -> Unit,
 ) : LinearLayout(context) {
     private data class Shape(
-        val paras: List<Style>, val fields: List<Field>, val tick: Boolean, val buttons: List<Pair<String, Look>>,
-        val primary: List<Pair<String, Look>>, val notice: Pair<String, String?>?, val status: Boolean,
-    )
+        val paras: List<Style>, val fields: List<Field>, val tick: Boolean, val list: List<Pair<String, Look>>,
+        val primary: List<Pair<String, Look>>, val others: List<Pair<String, Look>>,
+        val notice: Pair<String, String?>?, val status: Boolean,
+    ) {
+        val labels get() = (list + primary + others).map { it.first }
+    }
 
     private var shape: Shape? = null
     private var page: Page? = null
     private var notice: Notice? = null
     private var builtMs = 0L
     private var built = false
+    private var hiddenUntilMs = 0L
     private lateinit var title: TextView
     private val paras = ArrayList<TextView>()
+    private val rows = ArrayList<View>()
     private var tick: CheckBox? = null
     private var status: TextView? = null
+    private val unhide = Runnable { hideOrShow() }
 
     /** Said on every screen, with at most one button. */
     class Notice(val text: String, val button: Btn?)
@@ -59,12 +65,14 @@ internal class PageView(
         notice = n
         fun looks(b: List<Btn>) = b.map { it.label to it.look }
         val now = Shape(
-            p.body.map { it.style }, p.fields, p.tick != null, looks(p.buttons), looks(p.primary),
+            p.body.map { it.style }, p.fields, p.tick != null, looks(p.list), looks(p.primary), looks(p.others),
             n?.let { it.text to it.button?.label }, p.status != null,
         )
-        if (now != shape) {
+        val before = shape
+        if (now != before) {
             shape = now
             build(p, n)
+            if (p.slow && before != null && now.labels != before.labels) hide() else hideOrShow()
         }
         set(title, p.title)
         p.body.forEachIndexed { i, para -> set(paras[i], para.text) }
@@ -77,6 +85,24 @@ internal class PageView(
         status?.let { set(it, p.status.orEmpty()) }
     }
 
+    /** The screen is a new one. */
+    fun fresh() {
+        builtMs = SystemClock.elapsedRealtime()
+        if (page?.slow == true) hide()
+    }
+
+    private fun hide() {
+        hiddenUntilMs = SystemClock.elapsedRealtime() + HIDDEN_MS
+        hideOrShow()
+    }
+
+    private fun hideOrShow() {
+        val left = hiddenUntilMs - SystemClock.elapsedRealtime()
+        for (r in rows) r.visibility = if (left > 0) INVISIBLE else VISIBLE
+        removeCallbacks(unhide)
+        if (left > 0) postDelayed(unhide, left)
+    }
+
     private fun set(v: TextView, text: String) {
         if (v.text.toString() != text) v.text = text
     }
@@ -84,6 +110,7 @@ internal class PageView(
     private fun build(p: Page, n: Notice?) {
         removeAllViews()
         paras.clear()
+        rows.clear()
         tick = null
         status = null
         if (built) builtMs = SystemClock.elapsedRealtime()
@@ -134,7 +161,10 @@ internal class PageView(
             inner.addView(tick, wide())
         }
         inner.addView(Space(context), LayoutParams(MATCH_PARENT, 0, 1f))
-        addButtons(inner, p.buttons) { page?.buttons.orEmpty() }
+        addButtons(inner, p.list) { page?.list.orEmpty() }
+        // Under a keyboard there would be no room left for the field.
+        val othersScroll = p.fields.isNotEmpty()
+        if (othersScroll) addButtons(inner, p.others) { page?.others.orEmpty() }
         val scroll = ScrollView(context).apply {
             isFillViewport = true
             isScrollbarFadingEnabled = false
@@ -147,8 +177,9 @@ internal class PageView(
             setPadding(dp(16), dp(8), dp(16), dp(4))
         }
         // A button that is half scrolled away must not be close to one of these.
-        if (p.primary.isNotEmpty()) addView(line(), LayoutParams(MATCH_PARENT, dp(1)))
+        if (p.primary.isNotEmpty() || p.others.isNotEmpty()) addView(line(), LayoutParams(MATCH_PARENT, dp(1)))
         addButtons(foot, p.primary) { page?.primary.orEmpty() }
+        if (!othersScroll) addButtons(foot, p.others) { page?.others.orEmpty() }
         addView(foot, wide())
         if (p.status != null) {
             addView(line(), LayoutParams(MATCH_PARENT, dp(1)))
@@ -161,6 +192,7 @@ internal class PageView(
         Style.BODY -> text(20f, SOFT)
         Style.STRONG -> text(24f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD }
         Style.WARN -> text(20f, WARN).apply { typeface = Typeface.DEFAULT_BOLD }
+        Style.RED -> text(20f, RED).apply { typeface = Typeface.DEFAULT_BOLD }
     }.apply { setPadding(0, dp(6), 0, dp(6)) }
 
     private fun addField(to: LinearLayout, f: Field) {
@@ -190,6 +222,7 @@ internal class PageView(
             val row = LinearLayout(context)
             for (i in pair) row.addView(button(buttons[i]) { now().getOrNull(i) }, LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             to.addView(row, wide())
+            rows += row
         }
     }
 
@@ -211,19 +244,16 @@ internal class PageView(
         setTextColor(fore)
         background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), box(back), null)
         setOnClickListener {
-            if (!ready()) return@setOnClickListener
+            val btn = now()
+            // What was drawn is what was tapped, or it is nothing.
+            if (!ready() || btn == null || btn.label != b.label) return@setOnClickListener
             onTap(b.label)
-            now()?.action?.invoke()
+            btn.action()
         }
     }
 
     /** A second tap on what was there before must not land on what is there now. */
     private fun ready() = SystemClock.elapsedRealtime() - builtMs >= SETTLE_MS
-
-    /** The screen is a new one. */
-    fun fresh() {
-        builtMs = SystemClock.elapsedRealtime()
-    }
 
     private fun text(sp: Float, color: Int) = TextView(context).apply {
         textSize = sp
@@ -242,6 +272,7 @@ internal class PageView(
     private companion object {
         const val BUTTON = 72
         const val SETTLE_MS = 400L
+        const val HIDDEN_MS = 1_000L
         const val TYPED_MAX = 200
         val BACK = Color.rgb(8, 12, 16)
         val SOFT = Color.rgb(222, 230, 238)
@@ -252,6 +283,7 @@ internal class PageView(
         val FIELD = Color.rgb(34, 44, 56)
         val LINE = Color.rgb(90, 104, 120)
         val WARN = Color.rgb(255, 213, 79)
+        val RED = Color.rgb(255, 120, 110)
         val WARN_BACK = Color.rgb(140, 40, 0)
     }
 }

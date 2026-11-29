@@ -3,50 +3,123 @@ package com.chrisuthe.carsurvey.ui
 import android.os.SystemClock
 import com.chrisuthe.carsurvey.DebugMenu
 import com.chrisuthe.carsurvey.MainActivity
+import com.chrisuthe.carsurvey.core.Outcome
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.flow.RunStart
+import com.chrisuthe.carsurvey.flow.Saved
 import com.chrisuthe.carsurvey.flow.Stage
 import com.chrisuthe.carsurvey.flow.StepRun
 import com.chrisuthe.carsurvey.flow.StepRun.Phase
 import com.chrisuthe.carsurvey.flow.Words
 import com.chrisuthe.carsurvey.flow.secondsLeft
 
-/** One step of a run, whatever it asks for. */
-internal class StepScreen(host: MainActivity, private val place: Place.AtStep) : PageScreen(host) {
-    override fun page(): Page {
-        val run = flow.step
-        if (run == null || !flow.recording) return stopped(flow, place.section, { status(place.section) }, ::btn)
-        val steps = flow.stepsOf(place.section)
-        val step = place.step
+/** A screen within a run. It gives way while nothing is recorded, or while the setting is not the run's. */
+internal abstract class RunScreen(host: MainActivity, protected val section: SectionId) : PageScreen(host) {
+    protected abstract fun running(): Page
+
+    final override fun page(): Page = when {
+        !flow.recording -> stopped()
+        flow.moved -> moved()
+        else -> running()
+    }
+
+    private fun stopped() = Page(
+        Words.STOPPED.trimEnd('.'),
+        buildList {
+            addAll(warnings())
+            add(Para("${flow.title(section)} is not being recorded now. What you did so far is kept."))
+            add(Para(Words.BLUETOOTH, Style.STRONG))
+            add(Para("Then tap RESUME to go on where you were."))
+        },
+        primary = listOf(primary("RESUME") { flow.resumeNow() }),
+        others = listOf(btn("HOME") { flow.home() }),
+        status = status(section),
+        slow = true,
+    )
+
+    private fun moved(): Page {
+        val start = flow.run?.startId
         return Page(
-            step.label,
+            "The CAN setting changed",
             buildList {
-                add(Para("Step ${steps.indexOf(step) + 1} of ${steps.size}"))
                 addAll(warnings())
-                addAll(settingLines())
-                addAll(changes(run))
-                addAll(asked(run))
+                if (start != null) add(Para(Words.moved(start, flow.live), Style.STRONG))
+                add(Para("Nothing is recorded into this run's steps until it is put back."))
+                if (flow.movedWaiting && start != null) add(Para("Waiting until it is ${Words.id(start)} again…", Style.STRONG))
             },
-            fields = if (run.phase == Phase.WRITING) listOf(Field("step", "Type it here")) else emptyList(),
-            buttons = buildList {
-                if (step is Step.PhysicalButton) add(btn("NOT FITTED") { flow.notFitted() })
-                add(btn("SKIP") { flow.skip() })
-                add(btn("BACK") { flow.back() })
-                add(btn("HOME") { flow.home() })
-                if (step !is Step.Snapshot) DebugMenu.stepButton(step.id)?.let { add(it) }
-            },
-            primary = primaries(run),
-            status = status(place.section),
+            primary = if (flow.movedWaiting) emptyList() else listOf(primary("PUT IT BACK AND GO ON") { flow.goOn() }),
+            others = listOf(btn("HOME") { flow.home() }),
+            status = status(section),
+            slow = true,
         )
     }
 
-    private fun settingLines(): List<Para> = buildList {
-        val start = flow.run?.startId
-        val live = flow.live
-        if (start != null && live != null && live != start) add(Para(Words.idMoved(start, live), Style.WARN))
-        if (RunStart.asksForRaw(live)) add(Para("Full raw data: " + if (flow.state?.fullRaw == true) "on" else "off"))
+    protected fun savedLines(saved: Saved?): List<Para> = when (saved?.outcome) {
+        null -> listOf(Para("Not done yet.", Style.STRONG))
+        Outcome.SKIPPED -> listOf(Para("Skipped.", Style.STRONG))
+        Outcome.NOT_FITTED -> listOf(Para("Not fitted.", Style.STRONG))
+        Outcome.DONE -> listOf(Para("Done before.", Style.STRONG)) +
+            Words.saved(saved.answers).takeIf { it.isNotEmpty() }?.let { listOf(Para(it.joinToString("\n"))) }.orEmpty()
+    }
+
+    protected fun number(step: Step) = flow.stepsOf(section).let { Para("Step ${it.indexOf(step) + 1} of ${it.size}") }
+}
+
+/** One step of a run, whatever it asks for. */
+internal class StepScreen(host: MainActivity, private val place: Place.AtStep) : RunScreen(host, place.section) {
+    private val step = place.step
+
+    override fun running(): Page {
+        val run = flow.step ?: return doneBefore()
+        val waiting = !flow.steady && (run.phase == Phase.READY || run.phase == Phase.INTERRUPTED)
+        return Page(
+            step.label,
+            buildList {
+                add(number(step))
+                addAll(warnings())
+                if (waiting) {
+                    if (run.phase == Phase.INTERRUPTED) add(Para(Words.INTERRUPTED, Style.WARN))
+                    add(Para(Words.WAITING, Style.STRONG))
+                } else {
+                    // The question first: on a low screen the list may be under it.
+                    addAll(asked(run))
+                    addAll(changes(run))
+                }
+            },
+            fields = if (run.phase == Phase.WRITING) listOf(Field("step", "Type it here")) else emptyList(),
+            primary = if (waiting) emptyList() else primaries(run),
+            others = others(waiting),
+            status = status(section),
+        )
+    }
+
+    private fun doneBefore() = Page(
+        step.label,
+        listOf(number(step)) + warnings() + savedLines(flow.saved(section, step.id)),
+        primary = listOf(primary("NEXT") { flow.next() }, btn("DO IT AGAIN") { flow.redo() }),
+        others = listOf(btn("BACK") { flow.back() }, btn("HOME") { flow.home() }) + raw(),
+        status = status(section),
+    )
+
+    private fun others(waiting: Boolean): List<Btn> = buildList {
+        if (flow.canSkip) {
+            if (step is Step.PhysicalButton && !waiting) add(btn("NOT FITTED") { flow.notFitted() })
+            add(btn("SKIP") { flow.skip() })
+        } else if (!waiting) {
+            add(btn("NEXT STEP") { flow.next() })
+        }
+        if (!waiting) add(btn("BACK") { flow.back() })
+        add(btn("HOME") { flow.home() })
+        addAll(raw())
+        if (step !is Step.Snapshot && !waiting) DebugMenu.stepButton(step.id)?.let { add(it) }
+    }
+
+    private fun raw(): List<Btn> = when {
+        flow.state?.fullRaw == true -> listOf(btn(Words.RAW_ON) { flow.turnOffRaw() })
+        RunStart.asksForRaw(flow.live) -> listOf(btn("Full raw data: off", Look.GREY) {})
+        else -> emptyList()
     }
 
     private fun changes(run: StepRun): List<Para> {
@@ -61,18 +134,54 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
             Para("Watching... ${secondsLeft(run.endsAtMs, SystemClock.elapsedRealtime())}", Style.STRONG),
         )
         Phase.INTERRUPTED -> listOf(Para(Words.INTERRUPTED, Style.WARN))
+        Phase.WRITING -> listOf(Para(run.stage.text, Style.STRONG), Para(Words.NO_NAMES))
         Phase.RESULT, Phase.DONE -> emptyList()
         else -> listOf(Para(run.stage.text, Style.STRONG))
     }
 
     private fun primaries(run: StepRun): List<Btn> = when (run.phase) {
-        Phase.READY -> listOf(primary("I'M DOING IT NOW") { flow.go() })
+        Phase.READY -> if (run.stage is Stage.Wait) listOf(watching()) else listOf(primary("I'M DOING IT NOW") { flow.go() })
         Phase.INTERRUPTED -> listOf(primary("DO IT AGAIN") { flow.again() })
         Phase.ASKING -> (run.stage as Stage.Ask).options.map { o -> primary(o.label) { flow.answer(o.value) } }
         Phase.WRITING -> listOf(primary("NEXT") { flow.write() })
         Phase.RESULT -> listOf(primary("NEXT") { flow.nextPage() })
-        // It holds the place, so that no other button moves to where a finger is.
-        Phase.WATCHING, Phase.DONE -> listOf(btn("WATCHING", Look.GREY) {})
+        Phase.WATCHING -> when {
+            (run.stage as? Stage.Do)?.byHand != true -> listOf(watching())
+            flow.mayBeDone -> listOf(primary("DONE") { flow.done() })
+            else -> listOf(btn("DONE", Look.GREY) {})
+        }
+        Phase.DONE -> listOf(watching())
+    }
+
+    /** It holds the place, so that no other button moves to where a finger is. */
+    private fun watching() = btn("WATCHING", Look.GREY) {}
+}
+
+/** What was saved of one step, without recording anything. */
+internal class LookScreen(host: MainActivity, private val place: Place.Look) : PageScreen(host) {
+    override fun page(): Page {
+        val steps = flow.stepsOf(place.section)
+        val saved = flow.saved(place.section, place.step.id)
+        return Page(
+            place.step.label,
+            buildList {
+                add(Para("Step ${steps.indexOf(place.step) + 1} of ${steps.size}"))
+                add(
+                    Para(
+                        when (saved?.outcome) {
+                            null -> "Not done yet."
+                            Outcome.SKIPPED -> "Skipped."
+                            Outcome.NOT_FITTED -> "Not fitted."
+                            Outcome.DONE -> "Done before."
+                        },
+                        Style.STRONG,
+                    ),
+                )
+                saved?.let { Words.saved(it.answers) }?.takeIf { it.isNotEmpty() }?.let { add(Para(it.joinToString("\n"))) }
+            },
+            primary = listOf(primary("NEXT") { flow.next() }, btn("DO IT AGAIN") { flow.redo() }),
+            others = listOf(btn("BACK") { flow.back() }, btn("HOME") { flow.home() }),
+        )
     }
 }
 
@@ -80,7 +189,8 @@ internal class FinishedScreen(host: MainActivity, private val section: SectionId
     override fun page() = Page(
         "${flow.title(section)}: finished",
         buildList {
-            add(Para("Thank you. This part is done and saved."))
+            addAll(warnings())
+            add(Para("Thank you. This part is done."))
             if (DebugMenu.ENABLED && flow.state?.profile != null) add(Para("Touch tests come next"))
         },
         primary = listOf(primary("HOME") { flow.back() }),

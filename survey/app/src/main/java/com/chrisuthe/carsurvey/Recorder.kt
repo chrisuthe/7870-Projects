@@ -11,6 +11,7 @@ import com.chrisuthe.carsurvey.core.LogThread
 import com.chrisuthe.carsurvey.core.PressJournal
 import com.chrisuthe.carsurvey.core.Progress
 import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.core.Trouble
 import com.chrisuthe.carsurvey.flow.ProgressStore
 import java.io.File
 import java.util.Collections
@@ -104,6 +105,13 @@ object Recorder {
             }
             return (synchronized(own) { own.toList() } + h?.log?.problems.orEmpty() + progressProblems).distinct()
         }
+
+    /** What is wrong with the recording now. Never waits. */
+    internal val trouble: Set<Trouble> get() = keeper.current?.log?.trouble.orEmpty()
+
+    /** As [problems], without what the progress says. Never waits. */
+    internal val logProblems: List<String>
+        get() = synchronized(own) { own.toList() } + keeper.current?.log?.problems.orEmpty()
 
     internal fun problem(text: String) {
         own.add(text)
