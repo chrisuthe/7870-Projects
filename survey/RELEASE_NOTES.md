@@ -7,7 +7,7 @@ records what the car tells the head unit. At the end it makes one file. With tha
 made to work in your car. You need no computer, no account and no knowledge of any of this.
 
 **Nobody has tried this app on a car yet. Nobody has tried a touch command on a CTS yet.** It was only tried on an
-emulator. Expect that something does not work. You can skip any step and stop at any time.
+emulator. Expect that something does not work. You can leave out any step and stop at any time.
 
 ## Before you start
 
@@ -45,7 +45,9 @@ you switch it on, tap SKIP.
 
 ## In the car
 
-1. Say which car it is. Choose Cadillac CTS (BNR) only if yours is one. If yours is not listed, choose ANOTHER CAR.
+1. Say which car it is. Go by the car: choose Cadillac CTS (BNR) if your car is a Cadillac CTS, and only then. BNR is
+   the maker of a decoder box; which box you have is a matter of the CAN setting. If your car is not listed, choose
+   ANOTHER CAR. **Check this before the first run:** correcting it later is tedious (see below).
 2. Begin with **Current setting** and leave the CAN setting as it is. Follow the screen. For a button, tap I'M DOING
    IT NOW and then press the car's own button, not the screen. If your car does not have it, tap NOT FITTED.
 3. Before a run with another CAN setting the app tells you which one to choose, and waits for you to come back. While
@@ -64,12 +66,13 @@ Where you type something: no names and no addresses, please.
 
 ## The tests that press buttons
 
-They come at the end of a run, and only if both are so: you chose Cadillac CTS (BNR) in the app, and one of the two
-CAN settings of a Cadillac CTS with a BNR box is chosen on the unit. With ANOTHER CAR there are none. **Choose the
+They come at the end of a run, and only if both are so: you chose Cadillac CTS (BNR) as your car, and the CAN setting
+on the unit is one of the two for a Cadillac CTS with a box by BNR. With ANOTHER CAR there are none. **Choose the
 Cadillac only if your car is one. If they are offered in another car, tap SKIP ALL TESTS.**
 
-If you chose the wrong car: MORE on Home, CHANGE THE CAR. A run that was begun before that has no tests any more. Do
-it all again if you want them.
+If you chose the wrong car: tap HOME, MORE, CHANGE THE CAR, choose the right one, and HOME. A run that you began
+before that has no tests any more. If you want them: tap the run on Home and go to its end; SKIP is enough. Then tap
+the run on Home once more, and DO IT ALL AGAIN. What was saved is kept until each step is done again.
 
 One tap on SEND ONE PRESS presses one climate button once and lets it go again: temperature, fan, A/C or
 recirculation. Then you say whether the car really changed. You can leave out all of them.
@@ -105,10 +108,11 @@ What you did, tapped and typed, and what the car and the unit reported. What kin
 the unit's maker it has. If you gave usage access, when apps came and went; other apps are app1, app2 and so on unless
 you ticked "Show all app names". If the app failed, where.
 
-Not in it: where you are, accounts, contacts, call lists, the names of Wi-Fi networks and Bluetooth devices. Text from
-the car, such as a song title or a phone number, is masked, but a mask cannot see everything: a phone number with
-separators, a short serial number or text that the car sends in pieces can get through. That is why the link should
-stay private. The whole list is in `survey/README.md` of this repository.
+The app does not look for accounts, contacts, call lists, or the names of Wi-Fi networks and Bluetooth devices. Of GPS
+it keeps only the speed and how exact it is. What the car sends is masked as far as the app can tell, and less of it
+if "Include full raw data" is ticked. A mask cannot see everything. For example text that the car sends in pieces or
+as numbers, a phone number with separators or a short serial number in the unit's properties can get through. That is
+why the link stays private. The whole list is in `survey/README.md` of this repository.
 
 ## What we cannot find out with it
 
@@ -121,6 +125,8 @@ stay private. The whole list is in `survey/README.md` of this repository.
 The app repairs nothing, and it is not a climate app. What comes of your file, nobody knows before it is read.
 
 ## Uninstall
+
+Nobody has tried this on a head unit. It is how Android does it elsewhere.
 
 1. Export first, if you still want to. Put your own CAN setting back.
 2. In Android's settings: Apps, Car Survey, Uninstall. That removes the app, what it recorded, and the access you gave

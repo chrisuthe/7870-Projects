@@ -38,8 +38,11 @@ class ProfilesTest {
         for (key in listOf("other", Profiles.OTHER, "", " ", "\t")) refused(cts.copy(key = key))
     }
 
-    @Test fun `what a profile's ids report is written, so that a touch test can be read`() {
-        for (id in Profiles.ALL.flatMap { it.ids }) assertTrue("$id", KnownHandlers.of(id) != null)
+    @Test fun `what the touch tests look at is never masked at a profile's ids`() {
+        for (p in Profiles.ALL) for (id in p.ids) {
+            val f = PrivacyFilter().apply { onConnected(); onId(id) }
+            for (code in p.touches.map { it.code } + p.stopCodes.keys) assertFalse("$id $code", f.masks(7, code, Int.MAX_VALUE))
+        }
     }
 
     @Test fun `a profile cannot set the CAN id or use code 6`() {

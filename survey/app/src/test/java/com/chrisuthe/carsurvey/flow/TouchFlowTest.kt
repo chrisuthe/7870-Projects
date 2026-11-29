@@ -3,12 +3,16 @@ package com.chrisuthe.carsurvey.flow
 import com.chrisuthe.carsurvey.StartOutcome
 import com.chrisuthe.carsurvey.core.Answer
 import com.chrisuthe.carsurvey.core.Confirm
+import com.chrisuthe.carsurvey.core.GateResult
 import com.chrisuthe.carsurvey.core.Outcome
+import com.chrisuthe.carsurvey.core.PressStatus
 import com.chrisuthe.carsurvey.core.Refusal
 import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.core.SendGate
 import com.chrisuthe.carsurvey.core.StopReason
 import com.chrisuthe.carsurvey.core.TouchEvent
 import com.chrisuthe.carsurvey.core.TouchWatch
+import com.chrisuthe.carsurvey.core.VehicleState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -339,6 +343,53 @@ class TouchFlowTest : TouchRig() {
         refused("no profile", fine.copy(profile = null))
         refused("another id", fine.copy(id = h))
         assertTrue("that it saw", flow.moved)
+    }
+
+    @Test fun `the right car that is not saved yet, SEND is refused and says why, and goes once it is saved`() {
+        atHome(l, Flow.OTHER_CAR)
+        val vehicle = VehicleState().apply { onConnected(); onValue(7, 1000, intArrayOf(l)) }
+        val gate = SendGate(vehicle) { progress.profileKey }
+        gate.confirm(Confirm.entries.toSet(), now)
+        val idle = PressStatus(open = false, lockedOut = false, stopped = false, undoAllowed = null, lastPressAtMs = null)
+        slow = true
+        flow.more(); flow.changeCar(); flow.chooseCar("cts-bnr"); flow.back()
+        flow.open(cur); flow.proceed(); settle()
+        skipSteps(); settle()
+        t.begin(); confirmed()
+        t.send()
+        assertEquals("press temp_up", car.sent.single().first)
+        val result = gate.press(test, idle, now)
+        assertEquals(GateResult.Refused(Refusal.WRONG_CAR), result)
+        said(TouchEvent.Refused(test, false, (result as GateResult.Refused).why, no))
+        assertEquals(TestPage.TEST, t.page)
+        assertTrue(text(), text().lines().contains(Words.refusal(Refusal.WRONG_CAR)))
+        assertTrue("touch:temp_up SIGNAL refused: WRONG_CAR" in said)
+        assertTrue("still confirmed", car.confirmed.none { it.first.isEmpty() })
+        slow = false
+        while (queue.isNotEmpty()) queue.removeFirst().run()
+        assertNull("nothing was sent", answers(tests[0])["sent"])
+        assertNull("nothing is watched", answers("tests")["watching"])
+        later(2_000)
+        t.send()
+        assertEquals(2, car.sent.size)
+        assertTrue(gate.press(test, idle, now) is GateResult.Allowed)
+        accepted()
+        assertEquals(TestPage.WATCHING, t.page)
+        assertFalse(text(), Words.refusal(Refusal.WRONG_CAR) in text())
+    }
+
+    @Test fun `an UNDO that is refused for the car says so, and stays offered`() {
+        atTest()
+        press(); finish(220, 225); allowUndo(); t.answer(Answer.YES)
+        later(2_000)
+        t.takeBack()
+        said(TouchEvent.Refused(test, true, Refusal.WRONG_CAR, no))
+        assertEquals(TestPage.RECORDED, t.page)
+        assertTrue(text(), "The undo was not sent. " + Words.refusal(Refusal.WRONG_CAR) in text())
+        assertTrue("touch:temp_up SIGNAL undo refused: WRONG_CAR" in said)
+        assertTrue(t.undoOffered)
+        assertNull(answers(tests[0])["undo"])
+        assertNull(answers("tests")["watching"])
     }
 
     @Test fun `a tap that was drawn for another page is dropped, and is not sent`() {
