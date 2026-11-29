@@ -975,6 +975,7 @@ internal class Flow(
         val isSet = next is Step.Sound && audio.set == next.balance
         step = StepRun(next, busyCodes(s), isSet) { kind, text -> if (recording && !moved) car.step(next.id, kind, text) }
             .also { it.begin(nowMs()) }
+        if (step?.phase == StepRun.Phase.TELLING) audio.set = null // Whoever sees that page may change it, and leave without IT IS SET.
         keepStep(live) // What begins by itself begins now.
     }
 

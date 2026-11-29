@@ -30,7 +30,7 @@ internal class AudioFlow(private val speaker: Speaker) {
     var problem: NoSound? = null
         private set
 
-    /** The setting of the head unit for which IT IS SET was tapped last, in this section. */
+    /** The setting of the head unit for which IT IS SET was tapped last, in this section and since it was asked for any. */
     var set: Balance? = null
 
     /** The level at which it was. */

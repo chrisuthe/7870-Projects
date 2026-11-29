@@ -409,6 +409,60 @@ class SectionFlowTest : FlowRig() {
         tell(Balance.FRONT)
     }
 
+    /** The four tones of the center answered, or skipped, and IT IS SET tapped for the front. */
+    private fun atFront(answered: Boolean) {
+        atTones()
+        repeat(4) { if (answered) { played(); flow.pick("FL"); flow.choose() } else flow.skip() }
+        onStep("tone:front:left")
+        tell(Balance.FRONT)
+        flow.told()
+        assertEquals(Phase.PICKING, s.phase)
+    }
+
+    @Test fun `an earlier setting's page that is left by SKIP has the later one asked for again`() {
+        atFront(answered = false)
+        flow.back()
+        onStep("tone:center:low")
+        tell(Balance.CENTER)
+        flow.skip()
+        onStep("tone:front:left")
+        tell(Balance.FRONT)
+        flow.told(); flow.skip()
+        onStep("tone:front:right")
+        assertEquals("and then it is known again", Phase.PICKING, s.phase)
+    }
+
+    @Test fun `so it has if it is left by BACK, or by NEXT STEP`() {
+        atFront(answered = true)
+        flow.back()
+        onStep("tone:center:low")
+        flow.redo()
+        tell(Balance.CENTER)
+        flow.back()
+        onStep("tone:center:both")
+        flow.next()
+        onStep("tone:center:low")
+        assertTrue("nothing is asked on the way", flow.doneBefore)
+        flow.next()
+        onStep("tone:front:left")
+        tell(Balance.FRONT)
+        flow.told()
+        flow.back(); flow.redo()
+        tell(Balance.CENTER)
+        flow.next()
+        onStep("tone:front:left")
+        tell(Balance.FRONT)
+    }
+
+    @Test fun `only looking at what was done before forgets nothing`() {
+        atFront(answered = true)
+        flow.back()
+        assertTrue(flow.doneBefore)
+        flow.next()
+        onStep("tone:front:left")
+        assertEquals("no other setting was asked for", Phase.PICKING, s.phase)
+    }
+
     @Test fun `leaving the app and coming back keeps the page and what is set`() {
         atTones()
         flow.shown(false); later(60_000); flow.shown(true); flow.update()
