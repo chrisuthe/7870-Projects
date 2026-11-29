@@ -23,7 +23,8 @@ internal enum class NotNow { HELD, WATCHED, ENDING, READING }
 internal object ExportGate {
     /** [busy] is whether a section is recorded, or was until just now; [reading] whether it is being read which apps were used. */
     fun why(s: EngineState?, busy: Boolean, reading: Boolean): NotNow? = when {
-        s?.lockedOut == true || s?.run { open && !touching } == true -> NotNow.HELD
+        // Open, and nothing is done about it: it may stay so for long, and what there is is to be had all the same.
+        s?.run { if (touching) lockedOut else open && connected && !lockedOut } == true -> NotNow.HELD
         s?.touching == true -> NotNow.WATCHED
         busy -> NotNow.ENDING
         reading -> NotNow.READING
@@ -59,6 +60,10 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
     var refused: NotNow? = null
         private set
 
+    /** The class of what was thrown, on the page that says that something failed. */
+    var failed: String? = null
+        private set
+
     /** What was shown is not so any more: the list was made anew. */
     var changed = false
         private set
@@ -77,7 +82,7 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
     /** Whether [again] has something to do on the page of what was saved. */
     val mayTryAgain: Boolean
         get() = page == Page.DONE && done?.main !in gone && when (done?.vendor) {
-            is VendorResult.NoSpace, VendorResult.Failed, VendorResult.Stopped -> true
+            is VendorResult.NoSpace, is VendorResult.Failed, VendorResult.Stopped -> true
             else -> false
         }
 
@@ -119,6 +124,7 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
                 if (mine == visit) {
                     contents = c
                     ticked = ticked.filter { t -> c?.offered.orEmpty().any { it.name == t } }.toSet()
+                    failed = work.failed
                     page = if (c == null) Page.FAILED else Page.LIST
                 }
             }
@@ -159,12 +165,13 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
         begin {
             exports.save(c, ticked, work) { r ->
                 done = r as? SaveResult.Done
+                failed = (r as? SaveResult.Failed)?.why
                 noSpace = r as? SaveResult.NoSpace
                 changed = r is SaveResult.Changed
                 when (r) {
                     is SaveResult.Done -> page = Page.DONE
                     is SaveResult.NoSpace, SaveResult.Stopped -> page = Page.LIST
-                    SaveResult.Failed -> page = Page.FAILED
+                    is SaveResult.Failed -> page = Page.FAILED
                     SaveResult.Changed -> look()
                 }
             }

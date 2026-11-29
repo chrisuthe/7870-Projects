@@ -15,8 +15,8 @@ import java.io.File
 import java.io.FileNotFoundException
 
 /**
- * Gives an app that the tester chose the one file that they chose, to read. Only needed before Android 10, where
- * there is no MediaStore that does it.
+ * Gives an app that the tester chose the one file that they chose, to read: the files in the app's own folder. That is
+ * where they all are before Android 10, and where one is that Downloads did not take. The others MediaStore gives.
  */
 class ExportProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -52,5 +52,7 @@ class ExportProvider : ContentProvider() {
         fun folder(context: Context): File? = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
 
         fun uriOf(name: String): String = "content://$AUTHORITY/$name"
+
+        fun gives(uri: String): Boolean = uri.startsWith(uriOf(""))
     }
 }

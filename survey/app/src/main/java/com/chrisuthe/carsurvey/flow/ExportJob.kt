@@ -49,6 +49,15 @@ internal interface ExportUnit {
     val freeBytes: Long
     fun target(name: String): Target
 
+    /** Another place, and what that folder is called, for where [target] does not work. */
+    class Second(val target: Target, val folder: String)
+
+    /** Null if there is none. */
+    fun second(name: String): Second?
+
+    /** Something failed. [text] has no message in it. */
+    fun problem(text: String)
+
     /** What a killed export left. */
     fun removeLeftovers()
 
@@ -78,7 +87,9 @@ internal sealed interface VendorResult {
     data object NotAsked : VendorResult
     data class Saved(val file: SavedFile) : VendorResult
     data class NoSpace(val needed: Long, val free: Long) : VendorResult
-    data object Failed : VendorResult
+
+    /** [why] is the class of what was thrown. */
+    data class Failed(val why: String) : VendorResult
     data object Stopped : VendorResult
 }
 
@@ -91,7 +102,9 @@ internal sealed interface SaveResult {
     /** What the page said of the app names is not so any more. Nothing was written. */
     data object Changed : SaveResult
     data class NoSpace(val needed: Long, val free: Long) : SaveResult
-    data object Failed : SaveResult
+
+    /** [why] is the class of what was thrown. */
+    data class Failed(val why: String) : SaveResult
     data object Stopped : SaveResult
 }
 
@@ -102,7 +115,7 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         val parts = listOf(Part.REPORT to report, Part.DEVICE to device)
     }
 
-    /** Null if it failed, or was stopped. */
+    /** Null if it failed, which [work] then says, or was stopped. */
     fun list(work: Work): Contents? = try {
         val device = unit.device { work.stopped }
         val flushed = flush()
@@ -111,7 +124,8 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
             val parts = texts.parts.map { it.first to it.second.size.toLong() } + r.files.map { it.part to it.size }
             Contents(parts, r.lacks, named(r), offers(device), device).takeIf { !work.stopped }
         }
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        if (!work.stopped) work.failed = failed(t)
         null
     }
 
@@ -122,8 +136,8 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         Recorded.open(dir).use { save(page, it, flushed, offers(page.device).filter { o -> o.name in vendor }, work) }
     } catch (_: Stopped) {
         SaveResult.Stopped
-    } catch (_: Throwable) {
-        SaveResult.Failed
+    } catch (t: Throwable) {
+        SaveResult.Failed(failed(t))
     }
 
     /** Only the unit maker's files, where [main] is saved already. */
@@ -138,8 +152,8 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
             free < needed -> VendorResult.NoSpace(needed, free)
             else -> vendorFile(main, last.read()?.takeIf { it.main == main.name }?.wallMs ?: unit.wallMs, unit.wallMs, wanted, work)
         }
-    } catch (_: Throwable) {
-        VendorResult.Failed
+    } catch (t: Throwable) {
+        VendorResult.Failed(failed(t))
     }
 
     fun copy(file: SavedFile, to: String, work: Work): CopyResult {
@@ -199,9 +213,8 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         if (free < needed) return SaveResult.NoSpace(needed, free)
 
         val now = unit.wallMs
-        work.enter(Work.Phase.SAVING, bytes)
-        val target = unit.target(ExportNames.main(now, ZoneId.systemDefault()))
-        val (file, early) = ExportFiles.write(target, parts, now, compress = true, whole = false, work)
+        val name = ExportNames.main(now, ZoneId.systemDefault())
+        val (file, early) = write(name, parts, now, compress = true, whole = false, work) { work.enter(Work.Phase.SAVING, bytes) }
         val main = file.remembered(LastExport.Info(now, file.name, null))
         val vendor = if (wanted.isEmpty()) VendorResult.NotAsked else vendorFile(main, now, now, wanted, work)
         return SaveResult.Done(main, r.lacks, Part.entries.filter { it.file in early }, usage, vendor)
@@ -218,21 +231,60 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
 
     private fun vendorFile(main: SavedFile, mainMs: Long, now: Long, wanted: List<Contents.Offer>, work: Work): VendorResult = try {
         val parts = wanted.flatMap { o -> unit.vendorFiles(o.name).map { f -> ZipPart("${o.name}/${f.name}", f.length()) { f.inputStream() } } }
-        work.enter(Work.Phase.SAVING_VENDOR, parts.sumOf { it.size })
+        val bytes = parts.sumOf { it.size }
         if (work.stopped) throw Stopped()
-        val target = unit.target(ExportNames.vendor(now, ZoneId.systemDefault()))
-        val file = ExportFiles.write(target, parts, now, compress = false, whole = true, work).first
+        val name = ExportNames.vendor(now, ZoneId.systemDefault())
+        val file = write(name, parts, now, compress = false, whole = true, work) { work.enter(Work.Phase.SAVING_VENDOR, bytes) }.first
         VendorResult.Saved(file.remembered(LastExport.Info(mainMs, main.name, file.name)))
     } catch (_: Stopped) {
         VendorResult.Stopped
-    } catch (_: Throwable) {
-        VendorResult.Failed
+    } catch (t: Throwable) {
+        VendorResult.Failed(failed(t))
+    }
+
+    /** The class of it, which is also told as a problem. */
+    private fun failed(t: Throwable): String = nameOf(t).also { name -> runCatching { unit.problem("export: $name") } }
+
+    /** Whether it threw where it is asked for room, or when it was whole, and not for what was written to it. */
+    private class Watched(private val real: Target) : Target by real {
+        var refused = false
+            private set
+
+        override fun open() = refusing { real.open() }
+        override fun done() = refusing { real.done() }
+
+        private fun <T> refusing(what: () -> T): T = try {
+            what()
+        } catch (t: Throwable) {
+            refused = t !is Stopped
+            throw t
+        }
+    }
+
+    /** Where files go, or, if they are refused there, once where they go otherwise. [begin] is told of each. */
+    private fun write(
+        name: String, parts: List<ZipPart>, wallMs: Long, compress: Boolean, whole: Boolean, work: Work, begin: () -> Unit,
+    ): Pair<SavedFile, List<String>> {
+        begin()
+        var usual: Watched? = null
+        try {
+            usual = Watched(unit.target(name))
+            return ExportFiles.write(usual, parts, wallMs, compress, whole, work)
+        } catch (t: Throwable) {
+            if (t is Stopped || usual?.refused == false) throw t
+            if (work.stopped) throw Stopped()
+            val other = unit.second(name) ?: throw t
+            failed(t)
+            begin()
+            val (file, early) = ExportFiles.write(other.target, parts, wallMs, compress, whole, work)
+            return file.copy(folder = other.folder) to early
+        }
     }
 
     /** It is saved all the same if this fails, but perhaps it cannot be shared then. */
     private fun SavedFile.remembered(info: LastExport.Info): SavedFile {
         val written = runCatching { last.write(info) }.isSuccess
-        return copy(shareable = written || !unit.sharesRemembered)
+        return copy(shareable = written || !(unit.sharesRemembered || folder != null))
     }
 
     /** Those that may be added and whose files are there. */

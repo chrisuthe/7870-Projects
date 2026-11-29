@@ -58,7 +58,7 @@ class ExportFlowTest : FlowRig() {
         assertNull("no engine, and it still saves what there is", ExportGate.why(null, busy = false, reading = false))
         assertNull("not connected", ExportGate.why(s.copy(connected = false, id = null), busy = false, reading = false))
         assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true), busy = false, reading = false))
-        assertEquals(NotNow.HELD, ExportGate.why(s.copy(lockedOut = true), busy = false, reading = false))
+        assertNull("locked out, and nothing is going on", ExportGate.why(s.copy(lockedOut = true), busy = false, reading = false))
         assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true, lockedOut = true, touching = true), busy = true, reading = false))
         assertEquals("a press is being made", NotNow.WATCHED, ExportGate.why(s.copy(open = true, touching = true), busy = false, reading = false))
         assertEquals(NotNow.WATCHED, ExportGate.why(s.copy(touching = true), busy = false, reading = false))
@@ -70,6 +70,39 @@ class ExportFlowTest : FlowRig() {
         assertEquals(NotNow.ENDING, ExportGate.why(s, busy = true, reading = true))
         assertEquals(NotNow.WATCHED, ExportGate.why(s.copy(touching = true), busy = false, reading = true))
         assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true), busy = false, reading = true))
+    }
+
+    @Test fun `while a press is open and nothing is being done about it, it may be opened, and nothing else is let past`() {
+        atHome()
+        val s = car.state!!.copy(open = true)
+        val off = s.copy(connected = false, id = null)
+        val idle = mapOf("locked out" to s.copy(lockedOut = true), "disconnected" to off, "both" to off.copy(lockedOut = true))
+        for ((what, state) in idle) {
+            assertNull(what, ExportGate.why(state, busy = false, reading = false))
+            assertEquals(what, NotNow.ENDING, ExportGate.why(state, busy = true, reading = false))
+            assertEquals(what, NotNow.READING, ExportGate.why(state, busy = false, reading = true))
+            car.state = state
+            flow.openExport()
+            assertEquals(what, Place.Export, flow.place)
+            exports.listed!!(contents())
+            e.save()
+            assertEquals(what, 1, exports.saves.size)
+            exports.saved!!(done())
+            assertEquals(what, Page.DONE, e.page)
+            assertTrue("$what: the notice stays", flow.held)
+            flow.back()
+            exports.saves.clear()
+        }
+        val sending = mapOf(
+            "it is being let go" to s, "it is being pressed" to s.copy(touching = true), "it is being watched" to s.copy(open = false, touching = true),
+            "watched, locked out" to s.copy(touching = true, lockedOut = true), "watched, disconnected" to off.copy(touching = true),
+        )
+        for ((what, state) in sending) {
+            car.state = state
+            flow.openExport()
+            assertEquals(what, Place.Home, flow.place)
+            assertTrue(what, flow.message != null)
+        }
     }
 
     @Test fun `then a tap says why, on Home`() {
@@ -133,7 +166,7 @@ class ExportFlowTest : FlowRig() {
         car.set(open = false)
         e.save()
         assertEquals(1, exports.saves.size)
-        exports.saved!!(SaveResult.Failed)
+        exports.saved!!(SaveResult.Failed("IOException"))
         car.state = car.state!!.copy(touching = true)
         e.again()
         assertEquals(1, exports.saves.size)
@@ -438,14 +471,16 @@ class ExportFlowTest : FlowRig() {
         atList(contents(offers = arrayOf(ms)))
         e.tick("com.syu.ms")
         e.save()
-        exports.saved!!(SaveResult.Failed)
+        exports.saved!!(SaveResult.Failed("SecurityException"))
         assertEquals(Page.FAILED, e.page)
         assertTrue(text(), "It could not be saved. Storage may be full." in text())
+        assertTrue(text(), "It could not be saved. Storage may be full. (SecurityException)" in text())
         assertFalse("nothing is claimed of what is left", "left" in text())
         e.again()
         assertEquals(Page.WORKING, e.page)
         assertEquals(listOf(setOf("com.syu.ms"), setOf("com.syu.ms")), exports.saves)
-        exports.saved!!(SaveResult.Failed)
+        exports.saved!!(SaveResult.Failed("IOException"))
+        assertTrue("the last one", "(IOException)" in text() && "SecurityException" !in text())
         flow.back()
         assertEquals(Place.Home, flow.place)
     }
@@ -471,6 +506,49 @@ class ExportFlowTest : FlowRig() {
         assertFalse(text(), "Downloads" in text())
     }
 
+    private val elsewhere = "Android/data/com.chrisuthe.carsurvey/files/Download"
+
+    @Test fun `where Downloads did not take it, it says where it is and how it gets out of there`() {
+        atDone(done().copy(main = main.copy(folder = elsewhere)))
+        assertTrue(
+            text(),
+            "It could not be put into Downloads, so it is in this app's own folder: $elsewhere. SHARE or SAVE A COPY gets it out of there." in text(),
+        )
+        assertFalse(text(), "in the unit's Downloads folder" in text())
+        e.share(main.copy(folder = elsewhere)) {}
+        assertEquals(1, exports.asked)
+    }
+
+    @Test fun `there it may only be copied, if it cannot be shared`() {
+        atDone(done().copy(main = main.copy(folder = elsewhere, shareable = false)))
+        assertTrue(text(), "own folder: $elsewhere. SAVE A COPY gets it out of there." in text())
+        assertFalse(text(), "SHARE" in text())
+    }
+
+    @Test fun `the unit maker's file says it for itself`() {
+        atDone(done(VendorResult.Saved(maker.copy(folder = elsewhere))))
+        assertTrue(text(), "It is in the unit's Downloads folder." in text())
+        assertTrue(
+            text(),
+            "The unit maker's file could not be put into Downloads, so it is in this app's own folder: $elsewhere. SHARE or SAVE A COPY gets it out of there." in text(),
+        )
+        flow.back()
+        atDone(done(VendorResult.Saved(maker)).copy(main = main.copy(folder = elsewhere)))
+        assertEquals(text(), 1, text().split("own folder").size - 1)
+    }
+
+    @Test fun `a list that failed says with what`() {
+        atHome()
+        flow.openExport()
+        exports.work!!.failed = "SecurityException"
+        exports.listed!!(null)
+        assertTrue(text(), "That did not work. Tap TRY AGAIN. (SecurityException)" in text())
+        e.again()
+        assertFalse(text(), "SecurityException" in text())
+        exports.listed!!(null)
+        assertTrue(text(), text().endsWith("That did not work. Tap TRY AGAIN."))
+    }
+
     @Test fun `what ended early or was missing is named`() {
         atDone(done(lacks = listOf(Lack(Part.STEPS, null)), early = listOf(Part.EVENTS)))
         assertTrue(text(), "What the app recorded could not be read to its end." in text())
@@ -485,7 +563,7 @@ class ExportFlowTest : FlowRig() {
 
     @Test fun `if the second file fails it alone is tried again`() {
         for ((r, words) in listOf(
-            VendorResult.Failed to "The unit maker's files could not be saved. Storage may be full.",
+            VendorResult.Failed("IOException") to "The unit maker's files could not be saved. Storage may be full. (IOException)",
             VendorResult.Stopped to "The unit maker's files were not saved.",
             VendorResult.NoSpace(200 * mb, 100 * mb) to "The unit maker's files were not saved. There is too little space: 200 MB are needed, and 100 MB are free.",
         )) {
@@ -607,7 +685,7 @@ class ExportFlowTest : FlowRig() {
     }
 
     @Test fun `the unit maker's files that failed are not tried alone without the first file`() {
-        atDone(done(VendorResult.Failed))
+        atDone(done(VendorResult.Failed("IOException")))
         assertTrue(e.mayTryAgain)
         e.share(main) {}
         exports.there!!(false)
@@ -616,7 +694,7 @@ class ExportFlowTest : FlowRig() {
     }
 
     @Test fun `the answer counts only while that file's page is shown`() {
-        atDone(done(VendorResult.Failed))
+        atDone(done(VendorResult.Failed("IOException")))
         for (there in listOf(true, false)) {
             e.share(main) { shown += it }
             val late = exports.there!!
@@ -625,7 +703,7 @@ class ExportFlowTest : FlowRig() {
             late(there)
             assertEquals(0, shown.size)
             assertEquals(Page.WORKING, e.page)
-            exports.vendorSaved!!(VendorResult.Failed)
+            exports.vendorSaved!!(VendorResult.Failed("IOException"))
             late(there)
             assertEquals("nor after that", 0, shown.size)
             assertEquals(emptySet<SavedFile>(), e.gone)

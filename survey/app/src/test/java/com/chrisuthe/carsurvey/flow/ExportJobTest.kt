@@ -7,6 +7,7 @@ import com.chrisuthe.carsurvey.core.Outcome
 import com.chrisuthe.carsurvey.core.Part
 import com.chrisuthe.carsurvey.core.Recorded
 import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.core.Stopped
 import com.chrisuthe.carsurvey.core.UsageLines
 import com.chrisuthe.carsurvey.core.UsageNamed
 import com.chrisuthe.carsurvey.core.VendorPackage
@@ -47,6 +48,10 @@ class ExportJobTest {
         var deviceOf: () -> DeviceReading = { reading() }
         override var idNow: Int? = original
         override var problems: List<String> = listOf("bus: bind SecurityException")
+        val told = ArrayList<String>()
+        override fun problem(text: String) { told += text }
+        var secondOf: (String) -> ExportUnit.Second? = { null }
+        override fun second(name: String) = secondOf(name)
         var toldFails = false
         var onTold: () -> Unit = {}
         override var toldProblems: Set<String> = emptySet()
@@ -553,7 +558,7 @@ class ExportJobTest {
         unit.deviceOf = { reading(vendor("com.syu.ms", "ab", "base.apk" to 5_000)) }
         unit.targetOf = { n -> if ("vendor" in n) failing(n) else FileTarget(out, n) { "content://x/$it" } }
         val done = saved("com.syu.ms")
-        assertEquals(VendorResult.Failed, done.vendor)
+        assertEquals(VendorResult.Failed("IOException"), done.vendor)
         assertEquals(listOf(main), out.list()!!.toList())
         assertEquals(LastExport.Info(unit.wallMs, main, null), last.read())
         val stamp = File(out, main).readBytes().toList()
@@ -575,7 +580,7 @@ class ExportJobTest {
             }
         }
         val r = ExportJob(shorter, store, dir, last).save(page(unit.deviceOf()), setOf("com.syu.ms"), work) as SaveResult.Done
-        assertEquals(VendorResult.Failed, r.vendor)
+        assertEquals(VendorResult.Failed("IOException"), r.vendor)
         assertEquals(listOf(main), out.list()!!.toList())
     }
 
@@ -604,14 +609,14 @@ class ExportJobTest {
         some()
         for ((at, close) in listOf(0 to false, 300 to false, Int.MAX_VALUE to true)) {
             unit.targetOf = { failing(it, at, close) }
-            assertEquals(SaveResult.Failed, save())
+            assertEquals(SaveResult.Failed("IOException"), save())
             assertEquals(emptyList<String>(), out.list()!!.toList())
             assertNull(last.read())
         }
         unit.targetOf = { throw SecurityException() }
-        assertEquals(SaveResult.Failed, save())
+        assertEquals(SaveResult.Failed("SecurityException"), save())
         unit.targetOf = { throw OutOfMemoryError() }
-        assertEquals(SaveResult.Failed, save())
+        assertEquals(SaveResult.Failed("OutOfMemoryError"), save())
     }
 
     @Test fun `a stop at any point leaves nothing`() {
@@ -727,6 +732,169 @@ class ExportJobTest {
         assertEquals(listOf(false, false), both())
         unit.sharesRemembered = false
         assertEquals("Downloads do not need it", listOf(true, true), both())
+    }
+
+    // The second way out
+
+    private val own by lazy { tmp.newFolder("own") }
+
+    /** A target that throws where it is told to. What it wrote goes when it is asked to. */
+    private inner class Throws(name: String, private val at: String, private val what: () -> Throwable = { SecurityException("secret") }) : Target {
+        private val real = FileTarget(out, name) { it }
+        override fun open(): OutputStream {
+            if (at == "insert") throw what()
+            val stream = real.open()
+            if (at == "open") { stream.close(); throw what() }
+            if (at != "write") return stream
+            return object : OutputStream() {
+                override fun write(b: Int) = throw what()
+                override fun close() = stream.close()
+            }
+        }
+
+        override fun done(): Pair<String, String> { if (at == "publish") throw what(); return real.done() }
+        override fun remove() = real.remove()
+    }
+
+    private fun second(n: String) = ExportUnit.Second(FileTarget(own, n) { "content://own/$it" }, "the/own/folder")
+
+    @Test fun `if Downloads throws at any of the three points it is saved into the own folder, and that is said`() {
+        some()
+        for (at in listOf("make", "insert", "open", "publish")) {
+            unit.told.clear()
+            own.listFiles()!!.forEach { it.delete() }
+            unit.targetOf = { n -> if (at == "make") throw SecurityException("secret") else Throws(n, at) }
+            unit.secondOf = ::second
+            val done = saved()
+            assertEquals(at, "the/own/folder", done.main.folder)
+            assertEquals(at, "content://own/$main", done.main.uri)
+            assertTrue(at, done.main.shareable)
+            assertEquals("$at: nothing is left in Downloads", emptyList<String>(), out.list()!!.toList())
+            assertEquals(at, listOf(main), own.list()!!.toList())
+            assertEquals(at, listOf("report.txt", "device.json", "steps.jsonl", "events.jsonl"), ZipFile(File(own, main)).use { z -> z.entries().toList().map { it.name } })
+            assertEquals("$at: it is the last export, so that it may be shared", LastExport.Info(unit.wallMs, main, null), last.read())
+            assertEquals(at, listOf("export: SecurityException"), unit.told)
+        }
+    }
+
+    @Test fun `it goes there once, and if that throws too both are told and it failed`() {
+        some()
+        var seconds = 0
+        unit.targetOf = { Throws(it, "insert") }
+        unit.secondOf = { n -> seconds++; ExportUnit.Second(Throws(n, "open") { IllegalStateException("secret") }, "x") }
+        assertEquals(SaveResult.Failed("IllegalStateException"), save())
+        assertEquals(1, seconds)
+        assertEquals(listOf("export: SecurityException", "export: IllegalStateException"), unit.told)
+        assertEquals(emptyList<String>(), out.list()!!.toList())
+        assertNull(last.read())
+        unit.secondOf = { throw IOException("no storage") }
+        assertEquals(SaveResult.Failed("IOException"), save())
+        assertEquals("the next save tries Downloads first, as ever", 2, unit.said.count { it == "target $main" })
+    }
+
+    @Test fun `what fails while it is written does not go there, and neither does a stop`() {
+        some()
+        unit.secondOf = { throw AssertionError("asked") }
+        unit.targetOf = { Throws(it, "write") { IOException("No space left on device") } }
+        assertEquals(SaveResult.Failed("IOException"), save())
+        assertEquals(listOf("export: IOException"), unit.told)
+        unit.targetOf = { n -> object : Target by Throws(n, "none") { override fun done() = throw Stopped() } }
+        assertEquals(SaveResult.Stopped, save())
+    }
+
+    @Test fun `a cancel between the two is a stop, and nothing is begun there`() {
+        some()
+        unit.secondOf = { throw AssertionError("asked") }
+        for (at in listOf("insert", "open", "publish")) {
+            work.stopped = false
+            unit.targetOf = { Throws(it, at) { work.stopped = true; SecurityException() } }
+            assertEquals(at, SaveResult.Stopped, save())
+            assertEquals(at, emptyList<String>(), out.list()!!.toList())
+        }
+        work.stopped = false
+        unit.targetOf = { Throws(it, "insert") }
+        unit.secondOf = { n -> work.stopped = true; second(n) }
+        assertEquals("while it is begun", SaveResult.Stopped, save())
+        assertEquals(emptyList<String>(), own.list()!!.toList())
+    }
+
+    @Test fun `where there is no second way it failed, and says with what`() {
+        some()
+        unit.targetOf = { Throws(it, "insert") }
+        assertEquals(SaveResult.Failed("SecurityException"), save())
+        assertEquals(listOf("export: SecurityException"), unit.told)
+    }
+
+    @Test fun `it counts from the beginning there`() {
+        some()
+        var phase: Triple<Work.Phase, Long, Long>? = null
+        unit.targetOf = { Throws(it, "publish") }
+        unit.secondOf = { n -> second(n).let { s -> ExportUnit.Second(object : Target by s.target {
+            override fun open() = s.target.open().also { phase = Triple(work.phase, work.total, work.done) }
+        }, s.folder) } }
+        saved()
+        assertEquals(Work.Phase.SAVING, phase!!.first)
+        assertTrue(phase.second > 0)
+        assertEquals(0L, phase.third)
+    }
+
+    @Test fun `the unit maker's file goes the same way, with the first one or alone`() {
+        some()
+        unit.deviceOf = { reading(vendor("com.syu.ms", "ab", "base.apk" to 5_000)) }
+        unit.secondOf = ::second
+        for (at in listOf("insert", "open", "publish")) {
+            own.listFiles()!!.forEach { it.delete() }
+            unit.told.clear()
+            unit.targetOf = { n -> if ("vendor" in n) Throws(n, at) else FileTarget(out, n) { "content://x/$it" } }
+            val done = saved("com.syu.ms")
+            assertNull(done.main.folder)
+            assertEquals("the/own/folder", (done.vendor as VendorResult.Saved).file.folder)
+            assertEquals(listOf(vendorName), own.list()!!.toList())
+            assertEquals(listOf("export: SecurityException"), unit.told)
+            assertEquals(LastExport.Info(unit.wallMs, main, vendorName), last.read())
+            own.listFiles()!!.forEach { it.delete() }
+            val again = job.saveVendor(unit.deviceOf(), done.main, setOf("com.syu.ms"), work) as VendorResult.Saved
+            assertEquals("the/own/folder", again.file.folder)
+        }
+        unit.secondOf = { n -> ExportUnit.Second(Throws(n, "publish"), "x") }
+        assertEquals(VendorResult.Failed("SecurityException"), saved("com.syu.ms").vendor)
+        unit.targetOf = { n -> if ("vendor" in n) work.stopped = true; Throws(n, "insert") }
+        unit.secondOf = ::second
+        assertEquals(VendorResult.Stopped, saved("com.syu.ms").vendor)
+    }
+
+    @Test fun `there it can only be shared if it was written down`() {
+        some()
+        unit.deviceOf = { reading(vendor("com.syu.ms", "ab", "base.apk" to 5_000)) }
+        File(dir, "export.tmp").mkdir()
+        unit.sharesRemembered = false
+        unit.targetOf = { n -> if ("vendor" in n) Throws(n, "insert") else FileTarget(out, n) { "content://x/$it" } }
+        unit.secondOf = ::second
+        val done = saved("com.syu.ms")
+        assertTrue("from Downloads without", done.main.shareable)
+        assertFalse((done.vendor as VendorResult.Saved).file.shareable)
+    }
+
+    @Test fun `each thing that fails is a problem line, the class and nothing else`() {
+        some()
+        unit.deviceOf = { throw SecurityException("secret") }
+        assertNull(job.list(work))
+        assertEquals("SecurityException", work.failed)
+        assertEquals(listOf("export: SecurityException"), unit.told)
+        unit.told.clear()
+        unit.deviceOf = { reading() }
+        val broken = object : ExportUnit by unit { override val freeBytes: Long get() = throw IOException("secret") }
+        val job = ExportJob(broken, store, dir, last)
+        assertEquals(SaveResult.Failed("IOException"), job.save(page(reading()), emptySet(), work))
+        assertEquals(VendorResult.Failed("IOException"), job.saveVendor(reading(), SavedFile(main, "", 1), setOf("x"), work))
+        assertEquals(listOf("export: IOException", "export: IOException"), unit.told)
+        unit.told.clear()
+        work.stopped = true
+        assertNull(job.list(work))
+        assertEquals("a stop is none", emptyList<String>(), unit.told)
+        val mute = object : ExportUnit by broken { override fun problem(text: String) = throw IllegalStateException() }
+        work.stopped = false
+        assertEquals(SaveResult.Failed("IOException"), ExportJob(mute, store, dir, last).save(page(reading()), emptySet(), work))
     }
 
     @Test fun `what it is doing is seen`() {

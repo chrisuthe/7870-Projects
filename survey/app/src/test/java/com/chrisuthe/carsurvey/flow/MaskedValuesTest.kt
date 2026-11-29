@@ -188,6 +188,8 @@ class MaskedValuesTest {
                 override val idNow: Int? get() = engine.state.id
                 override val problems get() = log.problems
                 override val toldProblems = emptySet<String>()
+                override fun problem(text: String) = throw AssertionError(text)
+                override fun second(name: String): ExportUnit.Second? = null
                 override fun flushLog(timeoutMs: Long) = log.drained(timeoutMs)
                 override val wallMs = 1_795_961_159_000
                 override val freeBytes = Long.MAX_VALUE

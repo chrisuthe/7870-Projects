@@ -46,7 +46,7 @@ internal fun Words.export(e: ExportFlow): List<Said> = when (e.page) {
     ExportFlow.Page.WORKING -> listOf(Said(working(e.work), strong = true), Said("You can leave this app and come back. Do not switch the unit off."))
     ExportFlow.Page.FAILED -> listOfNotNull(
         e.refused?.let { Said(notNow(it), warn = true) },
-        Said(if (e.contents == null) "That did not work. Tap TRY AGAIN." else "It could not be saved. Storage may be full.", warn = true),
+        Said((if (e.contents == null) "That did not work. Tap TRY AGAIN." else "It could not be saved. Storage may be full.") + why(e.failed), warn = true),
     )
     ExportFlow.Page.DONE -> e.done?.let { saved(e, it) }.orEmpty()
 }
@@ -73,7 +73,8 @@ private fun saved(e: ExportFlow, d: SaveResult.Done): List<Said> = buildList {
         add(Said("The unit maker's file is not there any more. Save it again.", warn = true))
     } else if (vendor != null) {
         if (d.main in e.gone) add(Said("The unit maker's files are still there: ${vendor.name}, ${Words.size(vendor.bytes)}", strong = true))
-        if (!vendor.shareable && d.main.shareable) add(Said("The unit maker's file is ${place(e)}. $FROM_THERE"))
+        if (vendor.folder != null) add(Said("The unit maker's file " + elsewhere(vendor, vendor.folder), warn = true))
+        else if (!vendor.shareable && d.main.shareable) add(Said("The unit maker's file is ${place(e)}. $FROM_THERE"))
         add(Said(MAKER))
     }
 }
@@ -84,11 +85,13 @@ private fun main(e: ExportFlow, d: SaveResult.Done): List<Said> = buildList {
     when (val v = d.vendor) {
         VendorResult.NotAsked -> Unit
         is VendorResult.Saved -> if (v.file !in e.gone) add(Said("Saved too: ${v.file.name}, ${Words.size(v.file.bytes)}", strong = true))
-        VendorResult.Failed -> add(Said("The unit maker's files could not be saved. Storage may be full.", warn = true))
+        is VendorResult.Failed -> add(Said("The unit maker's files could not be saved. Storage may be full." + why(v.why), warn = true))
         VendorResult.Stopped -> add(Said("The unit maker's files were not saved.", warn = true))
         is VendorResult.NoSpace -> add(Said("The unit maker's files were not saved. " + space(v.needed, v.free), warn = true))
     }
-    add(Said("It is ${place(e)}." + if (d.main.shareable) "" else " $FROM_THERE"))
+    val folder = d.main.folder
+    if (folder != null) add(Said("It " + elsewhere(d.main, folder), warn = true))
+    else add(Said("It is ${place(e)}." + if (d.main.shareable) "" else " $FROM_THERE"))
     d.usage?.let { add(Said("Inside: ${label(Part.USAGE)}${named(it)}.")) }
     addAll(d.early.map { Said("${label(it)} could not be read to its end.", warn = true) })
     addAll(lacks(d.lacks))
@@ -115,6 +118,11 @@ private fun space(needed: Long, free: Long) =
 
 private fun place(e: ExportFlow) =
     e.folder?.let { "in the folder $it of the unit's storage" } ?: "in the unit's Downloads folder"
+
+private fun elsewhere(f: SavedFile, folder: String) = "could not be put into Downloads, so it is in this app's own folder: $folder. " +
+    (if (f.shareable) "SHARE or SAVE A COPY" else "SAVE A COPY") + " gets it out of there."
+
+private fun why(thrown: String?) = if (thrown == null) "" else " ($thrown)"
 
 private fun note(n: ExportNote) = when (n) {
     ExportNote.NO_APP -> "This unit has no app for that."

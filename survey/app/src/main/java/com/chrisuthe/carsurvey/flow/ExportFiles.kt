@@ -14,8 +14,11 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.concurrent.atomic.AtomicLong
 
-/** A file that the tester has now. One that is not [shareable] cannot be given to another app from here. */
-internal data class SavedFile(val name: String, val uri: String, val bytes: Long, val shareable: Boolean = true)
+/**
+ * A file that the tester has now. One that is not [shareable] cannot be given to another app from here. With [folder] it
+ * is not where files go otherwise, but in this folder of the app's own, where a file app may not get at it.
+ */
+internal data class SavedFile(val name: String, val uri: String, val bytes: Long, val shareable: Boolean = true, val folder: String? = null)
 
 /** Something long that is done on the export's thread, as the screen sees it. */
 internal class Work {
@@ -24,6 +27,10 @@ internal class Work {
     /** The tester does not want it any more. */
     @Volatile
     var stopped = false
+
+    /** The class of what was thrown, where there is no result that could say it. */
+    @Volatile
+    var failed: String? = null
 
     @Volatile
     var phase = Phase.PREPARING

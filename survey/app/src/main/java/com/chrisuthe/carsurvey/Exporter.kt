@@ -37,7 +37,9 @@ internal class Exporter(private val app: Context) : Exports, ExportUnit {
     override var lastMs: Long? = null
         private set
 
-    override val folder: String? = if (hasDownloads) null else "Android/data/${app.packageName}/files/Download"
+    private val ownFolderName = "Android/data/${app.packageName}/files/Download"
+
+    override val folder: String? = if (hasDownloads) null else ownFolderName
 
     init {
         executor.execute { look() }
@@ -84,21 +86,31 @@ internal class Exporter(private val app: Context) : Exports, ExportUnit {
 
     override val wallMs: Long get() = System.currentTimeMillis()
 
-    /** Downloads are on the same storage. */
+    /** Downloads and the own folder are on the same storage. */
     override val freeBytes: Long get() = ownFolder().usableSpace
 
     override fun target(name: String): Target =
         if (hasDownloads) DownloadsTarget(resolver, name) else FileTarget(ownFolder(), name, ExportProvider::uriOf)
 
-    override fun removeLeftovers() =
-        if (hasDownloads) DownloadsTarget.removeLeftovers(resolver, app.packageName) else FileTarget.removeLeftovers(ownFolder())
+    override fun second(name: String): ExportUnit.Second? =
+        if (hasDownloads) ExportUnit.Second(FileTarget(ownFolder(), name, ExportProvider::uriOf), ownFolderName) else null
+
+    override fun problem(text: String) = Recorder.problem(text)
+
+    override fun removeLeftovers() {
+        try {
+            if (hasDownloads) DownloadsTarget.removeLeftovers(resolver, app.packageName)
+        } finally {
+            FileTarget.removeLeftovers(ownFolder())
+        }
+    }
 
     override fun vendorFiles(name: String): List<File> =
         app.packageManager.getApplicationInfo(name, 0).run { listOf(sourceDir) + splitSourceDirs.orEmpty() }.map { File(it) }
 
     /** The files in the own folder not through the provider, which may not know them. */
     override fun input(uri: String): InputStream =
-        if (hasDownloads) resolver.openInputStream(Uri.parse(uri)) ?: throw IOException("no file")
+        if (!ExportProvider.gives(uri)) resolver.openInputStream(Uri.parse(uri)) ?: throw IOException("no file")
         else File(ownFolder(), Uri.parse(uri).lastPathSegment ?: throw IOException("no name")).inputStream()
 
     /** On a stick it must be there when it is pulled out. Another app may give a pipe, for which there is no such thing. */
