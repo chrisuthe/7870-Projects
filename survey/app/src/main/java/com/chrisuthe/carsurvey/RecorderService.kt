@@ -17,17 +17,16 @@ import com.chrisuthe.carsurvey.core.TouchEvent
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Keeps the process alive while a section is recorded, a press is open or a touch is watched. It is sticky
- * only while a press is open (or while that is not known yet): then a killed process comes back by itself to
- * release it. It has nothing of its own: the engine is [Recorder]'s. Everything here runs on the main thread.
+ * Keeps the process alive while a section is recorded, a press is open or a touch is watched. It is
+ * always sticky, so that a process that was killed comes back by itself to release a press, whenever the kill
+ * came. What comes back resumes no section: it makes the engine and stops as soon as nothing is open or watched.
+ * It has nothing of its own: the engine is [Recorder]'s. Everything here runs on the main thread.
  */
 class RecorderService : Service() {
     /** Somebody asked for a section, and it has not ended. */
     private var wanted = false
     private var sectionSeen = false
 
-    /** What the last onStartCommand answered. */
-    private var sticky = true
     private var lastStart = 0
 
     /** The engine has been made, or it is known that there is none. */
@@ -48,8 +47,9 @@ class RecorderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         goForeground()
         lastStart = startId
-        if (intent?.action == START) {
-            pendingStarts.updateAndGet { maxOf(0, it - 1) }
+        // A start that this process did not ask for was given again after a kill: it counts like a restart.
+        if (intent?.action == START && pendingStarts.get() > 0) {
+            pendingStarts.decrementAndGet()
             wanted = true
             sectionSeen = false
             expectSection()
@@ -60,8 +60,7 @@ class RecorderService : Service() {
             if (engine == null) wanted = false
             evaluate()
         }
-        sticky = Recorder.current?.state?.open ?: !ready
-        return if (sticky) START_STICKY else START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onDestroy() {
@@ -86,11 +85,8 @@ class RecorderService : Service() {
             wanted = false
         }
         if (!ready) return
-        val open = s?.open == true
-        if (!wanted && !open && s?.touching != true) {
+        if (!wanted && s?.open != true && s?.touching != true) {
             stopSelfResult(lastStart) // Not if another start is on its way.
-        } else if (open != sticky) {
-            answerAgain(this)
         }
     }
 
@@ -176,12 +172,11 @@ class RecorderService : Service() {
             if (service != null) {
                 service.evaluate()
             } else if (Recorder.current?.state?.open == true) {
-                answerAgain(app)
+                hold(app)
             }
         }
 
-        /** Has onStartCommand asked again, since what it last answered is not right any more. */
-        private fun answerAgain(context: Context) {
+        private fun hold(context: Context) {
             try {
                 context.startForegroundService(Intent(context, RecorderService::class.java).setAction(HOLD))
             } catch (t: Throwable) {

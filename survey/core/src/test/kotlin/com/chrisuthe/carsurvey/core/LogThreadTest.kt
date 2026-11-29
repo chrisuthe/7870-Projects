@@ -161,24 +161,24 @@ class LogThreadTest {
         assertEquals(3, lines("events.jsonl").size)
     }
 
-    @Test fun `what is new is flushed when 2 s have passed, and not before`() {
+    @Test fun `what is new is flushed when 1500 ms have passed, and not before`() {
         val l = log()
         l.event(value())
-        clock.advance(1_999)
+        clock.advance(1_499)
         l.step("seen", StepKind.TAP, "")
         eventually("the step is written") { lines("steps.jsonl").size == 1 }
         assertEquals(emptyList<String>(), lines("events.jsonl"))
-        clock.advance(2_000)
+        clock.advance(1_500)
         eventually("flushed") { lines("events.jsonl").size == 1 }
         l.event(value(v = 2))
         l.step("seen", StepKind.TAP, "")
         eventually("the step is written") { lines("steps.jsonl").size == 2 }
         assertEquals(1, lines("events.jsonl").size)
-        clock.advance(2_000)
+        clock.advance(1_500)
         eventually("flushed again") { lines("events.jsonl").size == 2 }
     }
 
-    @Test fun `flush does not wait for the 2 s`() {
+    @Test fun `flush does not wait for the interval`() {
         val l = log()
         l.event(value())
         l.flush()

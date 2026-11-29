@@ -60,7 +60,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         give(Kind.ORDER) { newSection() }
     }
 
-    /** Asks for a flush now; without it there is one every 2 s while there is something new. */
+    /** Asks for a flush now; without it there is one every [FLUSH_MS] while there is something new. */
     internal fun flush() {
         give(Kind.ORDER) { sync(this) }
     }
@@ -151,7 +151,9 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
 
     private companion object {
         const val EXTRA_STEPS = 2_000
-        const val FLUSH_MS = 2_000L
+
+        /** A kill may cost 2 s of what was recorded: this leaves time for the polling and for the disk. */
+        const val FLUSH_MS = 1_500L
         const val POLL_MS = 50L
     }
 }
