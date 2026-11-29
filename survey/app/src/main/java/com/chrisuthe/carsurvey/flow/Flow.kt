@@ -443,7 +443,7 @@ internal class Flow(
 
     /** Whether the step has an outcome in the run's latest round. */
     fun has(s: SectionId, stepId: String, round: Int = startOf(s).again): Boolean =
-        saved(s, stepId)?.let { (it.answers[StartInfo.AGAIN]?.toIntOrNull() ?: 0) == round && TouchFlow.isOutcome(it) } ?: false
+        saved(s, stepId)?.let { (it.answers[StartInfo.AGAIN]?.toIntOrNull() ?: 0) == round && TouchSaves.isOutcome(it) } ?: false
 
     /** Without the touch tests. */
     fun stepsOf(s: SectionId): List<Step> = snap.survey.steps(s, null)

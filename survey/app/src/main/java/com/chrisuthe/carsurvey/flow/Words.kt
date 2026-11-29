@@ -268,8 +268,8 @@ internal object Words {
         StopReason.AUTO -> "AUTO went on or off."
         StopReason.WRONG_WAY -> "The car changed in the wrong direction."
         null -> when (reason) {
-            TouchFlow.NOT_WATCHED -> NOT_SEEN
-            TouchFlow.KILLED -> "The app was closed while a press was being watched, so the car's answer was not seen."
+            TouchSaves.NOT_WATCHED -> NOT_SEEN
+            TouchSaves.KILLED -> "The app was closed while a press was being watched, so the car's answer was not seen."
             else -> "The tests of this run were stopped before."
         }
     }

@@ -36,6 +36,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         var accepted = false
     }
 
+    private val saves = TouchSaves(flow)
     private val presses = HashMap<Long, Press>()
     private var lastNo = 0L
     private var lastTapMs: Long? = null
@@ -104,17 +105,13 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
 
     /** Whether the touch tests of [s] have ended for good. */
     fun stopped(s: SectionId): Boolean =
-        record(s).stopped != null || state?.run { section == s && stopped } ?: false
+        saves.record(s).stopped != null || state?.run { section == s && stopped } ?: false
 
     /** Why, as it is saved. */
-    fun stopReason(s: SectionId): String? = record(s).stopped
+    fun stopReason(s: SectionId): String? = saves.record(s).stopped
 
     /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */
-    fun testsOf(s: SectionId): List<Step.Touch> {
-        val info = flow.startOf(s)
-        val profile = info.id?.takeIf { !info.withoutTests }?.let(Profiles::forId)
-        return profile?.touches.orEmpty().map { Step.Touch(it) }
-    }
+    fun testsOf(s: SectionId): List<Step.Touch> = saves.testsOf(s)
 
     /** Whether the test that is shown has answers that nothing but new answers may erase. */
     val keptAnswers: Boolean get() = visit?.let { flow.saved(it.section, it.step.id)?.outcome == Outcome.DONE } ?: false
@@ -146,7 +143,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             is TouchEvent.Refused -> {
                 if (p.over) return
                 p.over = true
-                watched(v)
+                saves.watched(v)
                 v.refused(p.isUndo, e.why)
                 if (e.why == Refusal.NOT_CONFIRMED) dropConfirmation()
                 log(v, StepKind.SIGNAL, (if (p.isUndo) "undo " else "") + "refused: ${e.why.name}")
@@ -156,31 +153,31 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
                 p.accepted = true
                 if (!p.isUndo) v.before = flow.saved(v.section, v.step.id)
                 v.accepted(p.isUndo, atMs)
-                setRecord(v.section, record(v.section).copy(watching = v.test.key))
+                saves.setRecord(v.section, saves.record(v.section).copy(watching = v.test.key))
                 // They left before the undo was accepted, and will not answer any more.
-                if (p.isUndo && v !== visit && !v.saved) saveDone(v)
-                keep(v, WATCHED_NOW)
+                if (p.isUndo && v !== visit && !v.saved) saves.saveDone(v)
+                saves.keep(v, TouchSaves.WATCHED_NOW)
             }
             is TouchEvent.NotSent -> {
                 p.over = true
                 v.notSent(p.isUndo)
-                watched(v)
-                if (p.isUndo) keep(v, NOT_ANSWERED) else forgetPress(v)
+                saves.watched(v)
+                if (p.isUndo) saves.keep(v, TouchSaves.NOT_ANSWERED) else saves.forgetPress(v)
             }
             is TouchEvent.Finished -> {
                 p.over = true
                 v.finished(p.isUndo, e.result, e.cut)
-                watched(v)
+                saves.watched(v)
                 val stop = e.result.stop
-                if (v.cut && v.result?.stop != null && !v.saved) saveDone(v) else keep(v, if (v.cut) INTERRUPTED else NOT_ANSWERED)
-                if (stop != null) stop(v, stop.name)
+                if (v.cut && v.result?.stop != null && !v.saved) saves.saveDone(v) else saves.keep(v, if (v.cut) TouchSaves.INTERRUPTED else TouchSaves.NOT_ANSWERED)
+                if (stop != null) saves.stop(v, stop.name)
             }
             is TouchEvent.NotWatched -> {
                 p.over = true
                 v.notWatched(p.isUndo)
-                watched(v)
-                if (p.isUndo) keep(v, NOT_ANSWERED) else saveDone(v)
-                stop(v, NOT_WATCHED)
+                saves.watched(v)
+                if (p.isUndo) saves.keep(v, TouchSaves.NOT_ANSWERED) else saves.saveDone(v)
+                saves.stop(v, TouchSaves.NOT_WATCHED)
             }
         }
     }
@@ -199,7 +196,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             // The engine refuses a tap that is older than 2 s, so nothing becomes of this one any more.
             if (p.over || p.accepted || state?.touching == true || nowMs() - p.tappedMs < NO_ANSWER_MS) continue
             p.over = true
-            watched(p.visit)
+            saves.watched(p.visit)
             p.visit.notSent(p.isUndo)
         }
         if (confirmedMs != null && !confirmed) dropConfirmation()
@@ -209,8 +206,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         }
         if (!asksCycled) askedAt = null
         val s = flow.run?.section
-        if (s != null && state?.section == s && state?.stopped == true && record(s).stopped == null && presses.values.none { !it.over }) {
-            setRecord(s, record(s).copy(stopped = STOPPED))
+        if (s != null && state?.section == s && state?.stopped == true && saves.record(s).stopped == null && presses.values.none { !it.over }) {
+            saves.setRecord(s, saves.record(s).copy(stopped = TouchSaves.STOPPED))
         }
         logPage()
     }
@@ -220,22 +217,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         leave()
         dropConfirmation()
         streak = DeadStreak()
-        val r = record(s)
-        if (r.watching != null && presses.values.none { !it.over && it.visit.section == s }) killed(s, r.watching)
-        if (record(s).stopped != null) car.keepStopped(s)
-    }
-
-    /** Nothing looked at what the car did: that counts as a stop. */
-    private fun killed(s: SectionId, key: String) {
-        val id = "touch:$key"
-        val old = flow.saved(s, id)
-        if (old?.outcome != Outcome.DONE) {
-            val known = old?.answers.orEmpty() + common(flow.startOf(s).id, flow.startOf(s).again)
-            flow.mark(s, id, Outcome.DONE, known + mapOf(AnswerKeys.SENT to "true", WHY to KILLED))
-        }
-        val r = record(s)
-        setRecord(s, r.copy(stopped = r.stopped ?: KILLED, watching = null))
-        skipRest(s, flow.startOf(s).again, STOPPED, except = id)
+        val r = saves.record(s)
+        if (r.watching != null && presses.values.none { !it.over && it.visit.section == s }) saves.killed(s, r.watching)
+        if (saves.record(s).stopped != null) car.keepStopped(s)
     }
 
     /** The test that is shown, from here on. With [fresh] it is done again. */
@@ -253,81 +237,13 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         val v = visit ?: return
         visit = null
         logged = null
-        if (v.undone && v.answer == null && !v.saved) saveDone(v)
+        if (v.undone && v.answer == null && !v.saved) saves.saveDone(v)
     }
 
     /** The run ends, or they go away from it. */
     fun end() {
         leave()
         dropConfirmation()
-    }
-
-    // ---- what is saved ----
-
-    private data class Record(val stopped: String?, val watching: String?)
-
-    private fun record(s: SectionId): Record {
-        val a = flow.saved(s, TESTS)?.answers.orEmpty()
-        return Record(a[STOPPED], a[WATCHING])
-    }
-
-    private fun setRecord(s: SectionId, r: Record) {
-        if (r == record(s)) return
-        val a = LinkedHashMap<String, String>()
-        r.stopped?.let { a[STOPPED] = it }
-        r.watching?.let { a[WATCHING] = it }
-        flow.mark(s, TESTS, Outcome.DONE, a)
-    }
-
-    private fun watched(v: TouchRun) = setRecord(v.section, record(v.section).copy(watching = null))
-
-    private fun stop(v: TouchRun, why: String) {
-        val r = record(v.section)
-        if (r.stopped == null) setRecord(v.section, r.copy(stopped = why))
-        skipRest(v.section, v.round, STOPPED, except = v.step.id)
-    }
-
-    private fun common(id: Int?, round: Int): Map<String, String> = LinkedHashMap<String, String>().also { a ->
-        id?.let { a[StartInfo.ID] = it.toString() }
-        if (round > 0) a[StartInfo.AGAIN] = round.toString()
-    }
-
-    private fun saveDone(v: TouchRun) {
-        val why = if (v.notWatched) mapOf(WHY to NOT_WATCHED) else emptyMap()
-        val kept = v.saved || flow.saved(v.section, v.step.id)?.outcome != Outcome.DONE || v.answer != null
-        if (!kept) return // Old answers are only replaced by new ones.
-        v.saved = true
-        flow.mark(v.section, v.step.id, Outcome.DONE, v.facts() + why + common(v.id, v.round))
-    }
-
-    /**
-     * What is known of a press that was not answered: the step is not done with that, but if it stays so, nobody can
-     * think that nothing was sent.
-     */
-    private fun keep(v: TouchRun, why: String) {
-        if (v.saved) return saveDone(v)
-        if (flow.saved(v.section, v.step.id)?.outcome == Outcome.DONE) return
-        flow.mark(v.section, v.step.id, Outcome.SKIPPED, v.facts() + mapOf(WHY to why) + common(v.id, v.round))
-    }
-
-    /** It was not sent after all. What an earlier press left is said again. */
-    private fun forgetPress(v: TouchRun) {
-        val old = v.before
-        if (old == null) return keep(v, NOT_SENT)
-        if (old.outcome != Outcome.DONE) flow.mark(v.section, v.step.id, old.outcome, old.answers)
-    }
-
-    /** Never instead of answers, and what is known of a press stays. */
-    private fun markSkipped(s: SectionId, stepId: String, round: Int, why: String) {
-        val old = flow.saved(s, stepId)
-        if (old?.outcome == Outcome.DONE) return
-        val pressed = old?.answers.orEmpty().takeIf { it[AnswerKeys.SENT] == "true" }.orEmpty()
-        val id = flow.startOf(s).id
-        flow.mark(s, stepId, Outcome.SKIPPED, pressed + mapOf(WHY to why) + common(id, round))
-    }
-
-    private fun skipRest(s: SectionId, round: Int, why: String, except: String? = null) {
-        for (t in testsOf(s)) if (t.id != except && !flow.has(s, t.id, round)) markSkipped(s, t.id, round, why)
     }
 
     // ---- what a tap does ----
@@ -399,7 +315,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         val no = ++lastNo
         lastTapMs = nowMs()
         presses[no] = Press(v, isUndo, nowMs())
-        setRecord(v.section, record(v.section).copy(watching = v.test.key)) // Before it is sent: there may be a kill.
+        saves.setRecord(v.section, saves.record(v.section).copy(watching = v.test.key)) // Before it is sent: there may be a kill.
         v.tapped(isUndo)
         logPage()
         return Tap(no, v.section, v.id)
@@ -421,14 +337,14 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         v.answered(a, offerStop = dead)
         log(v, StepKind.ANSWER, "${AnswerKeys.ANSWER}=${a.name}")
         v.saved = true
-        saveDone(v)
+        saves.saveDone(v)
         logPage()
     }
 
     /** GO ON, though the car does not seem to take these presses. */
     fun goOn() {
         if (page != TestPage.OFFER_STOP || !mayAct()) return
-        car.step(TESTS, StepKind.ANSWER, "go on")
+        car.step(TouchSaves.TESTS, StepKind.ANSWER, "go on")
         visit?.goOn()
         logPage()
     }
@@ -437,8 +353,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     fun stopTests() {
         val v = visit ?: return
         if (page != TestPage.OFFER_STOP || !mayAct()) return
-        car.step(TESTS, StepKind.ANSWER, "stop")
-        skipRest(v.section, v.round, NO_EFFECT)
+        car.step(TouchSaves.TESTS, StepKind.ANSWER, "stop")
+        saves.skipRest(v.section, v.round, TouchSaves.NO_EFFECT)
         flow.endOfRun(v.section)
     }
 
@@ -462,8 +378,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
                 logPage()
             }
             p == TestPage.STOP -> {
-                skipRest(v.section, v.round, STOPPED, except = v.step.id)
-                if (!v.pressed) markSkippedIfOpen(v)
+                saves.skipRest(v.section, v.round, TouchSaves.STOPPED, except = v.step.id)
+                if (!v.pressed) saves.markSkippedIfOpen(v)
                 log(v, StepKind.END, "stopped")
                 flow.endOfRun(v.section)
             }
@@ -475,14 +391,10 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         }
     }
 
-    private fun markSkippedIfOpen(v: TouchRun) {
-        if (!flow.has(v.section, v.step.id, v.round)) markSkipped(v.section, v.step.id, v.round, STOPPED)
-    }
-
     fun skip() {
         val v = visit ?: return
         if (page != TestPage.TEST || keptAnswers || !mayAct()) return
-        markSkipped(v.section, v.step.id, v.round, SKIPPED)
+        saves.markSkipped(v.section, v.step.id, v.round, TouchSaves.SKIPPED)
         log(v, StepKind.END, Outcome.SKIPPED.name)
         flow.afterTest(v)
     }
@@ -490,7 +402,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     fun skipAll() {
         val v = visit ?: return
         if ((page != TestPage.INTRO && page != TestPage.CONFIRM) || v.needsConfirm || !mayAct()) return
-        skipRest(v.section, v.round, SKIPPED_ALL)
+        saves.skipRest(v.section, v.round, TouchSaves.SKIPPED_ALL)
         log(v, StepKind.END, Outcome.SKIPPED.name)
         flow.endOfRun(v.section)
     }
@@ -541,30 +453,6 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     }
 
     companion object {
-        /** The saved step that says how the tests of a run stand. */
-        const val TESTS = "tests"
-        private const val WATCHING = "watching"
-        const val WHY = "why"
-
-        /** Why, where there is no more to be said than this. */
-        const val STOPPED = "stopped"
-        const val NOT_WATCHED = "not watched"
-        const val KILLED = "killed in the watch"
-        private const val NO_EFFECT = "no effect"
-        private const val SKIPPED = "skipped"
-        private const val SKIPPED_ALL = "skipped all"
-
-        private const val WATCHED_NOW = "being watched"
-        private const val NOT_ANSWERED = "not answered"
-        private const val INTERRUPTED = "interrupted"
-        private const val NOT_SENT = "not sent"
-
-        /** With these the test is still to be done. */
-        private val OPEN = setOf(WATCHED_NOW, NOT_ANSWERED, INTERRUPTED, NOT_SENT)
-
-        /** Whether what is saved of a touch test is an outcome, and not only what is known of a press. */
-        fun isOutcome(saved: Saved): Boolean = saved.outcome != Outcome.SKIPPED || saved.answers[WHY] !in OPEN
-
         /** A second before the engine's ten minutes are over. */
         const val CONFIRMED_MS = 599_000L
         const val SPACING_MS = 2_000L
