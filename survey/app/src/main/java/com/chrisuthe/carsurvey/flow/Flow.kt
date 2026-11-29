@@ -247,6 +247,9 @@ internal class Flow(
     val originalLost: Boolean get() = snap.originalLost
     fun title(s: SectionId): String = snap.survey.title(s)
 
+    /** Whether which car it is has to be said again, because what was saved of it may be older than the last answer. */
+    val carDamaged: Boolean get() = snap.carLost && chosenCar == null
+
     /** Whether the touch tests of [id], if it has any, are not for the car that was chosen. */
     fun isOtherCar(id: Int?): Boolean = isOtherCar(id, chosenCar ?: snap.profileKey)
 
@@ -372,7 +375,7 @@ internal class Flow(
         if (isHeadUnit == false) {
             place = Place.Unsupported
         } else if (isHeadUnit != null && snap.loaded) {
-            place = if (snap.profileKey == null) Place.Welcome else Place.Home
+            place = if (snap.carLost) Place.WhichCar else if (snap.profileKey == null) Place.Welcome else Place.Home
         }
     }
 

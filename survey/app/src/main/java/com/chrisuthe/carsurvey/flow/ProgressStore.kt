@@ -23,6 +23,9 @@ internal data class Snap(
     val originalId: Int? = null,
     val originalLost: Boolean = false,
     val profileKey: String? = null,
+
+    /** There was an answer to which car it is, or may have been, and it is not known any more. */
+    val carLost: Boolean = false,
     val added: List<String> = emptyList(),
     val idsSeen: Map<SectionId, List<Int>> = emptyMap(),
     val restored: Map<SectionId, Restored> = emptyMap(),
@@ -210,6 +213,7 @@ internal class ProgressStore(
             originalId = p.originalId,
             originalLost = p.originalLost,
             profileKey = key,
+            carLost = p.carLost,
             added = added,
             idsSeen = known.associateWith { p.idsSeen(it) }.filterValues { it.isNotEmpty() },
             restored = known.mapNotNull { s -> p.restored(s)?.let { s to it } }.toMap(),

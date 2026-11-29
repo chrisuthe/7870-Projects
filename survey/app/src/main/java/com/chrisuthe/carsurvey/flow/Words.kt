@@ -39,6 +39,7 @@ internal object Words {
     const val NOTHING_CHANGED = "No signal changed. That is fine."
     const val NOT_YET = "This part is not in this version yet."
     const val NO_NAMES = "Please don't include names or addresses."
+    const val CAR_LOST = "The saved answers were damaged, so please say again which car this is."
     const val NAME_MISSING = "Type a name first, then tap again."
     const val FIND =
         "Usually: Settings > Car settings > CAN or Factory settings. Some units ask for a password; your seller can tell you. " +

@@ -68,12 +68,13 @@ class EngineTest {
         onDisk: () -> Unit = {},
         private val journalFile: File = File(tmp.root, "press"),
         car: String? = "cts-bnr",
+        chooses: Boolean = true,
     ) : EngineObserver {
         val bus = FakeBus()
         val dir = File(tmp.root, name)
         val journal = HookFile(journalFile)
         val progressFile = HookFile(File(tmp.root, "progress"))
-        val progress = Progress(progressFile).also { it.profileKey = car }
+        val progress = Progress(progressFile).also { if (chooses) it.profileKey = car }
         val log = LogThread(
             EventLog(dir, { Long.MAX_VALUE }, 1L shl 40, 0L) { onDisk(); FileOutputStream(it, true) }, clock,
         )
@@ -979,6 +980,38 @@ class EngineTest {
             assertEquals("$car", listOf(release), next.bus.sent())
             next.down()
         }
+    }
+
+    @Test fun `an older copy of the progress holds an older car, and nothing is pressed for it until one is chosen again`() {
+        for ((choice, why) in listOf("cts-bnr" to null, "other" to Refusal.WRONG_CAR)) {
+            val file = File(tmp.root, "progress")
+            listOf("", ".bak", ".tmp", ".tmp2").forEach { File(file.path + it).delete() }
+            Progress(file).run { profileKey = "cts-bnr"; profileKey = "other" } // the last choice is another car
+            file.writeText("damaged")
+            val r = Rig(name = "older-$choice", journalFile = File(tmp.root, "press-$choice"), chooses = false).ready()
+            assertTrue(r.progress.carLost)
+            assertEquals(r.refused(Refusal.WRONG_CAR), r.touch())
+            r.progress.mark(SectionId.CURRENT, "x", Outcome.DONE, emptyMap())
+            assertEquals("after a save", r.refused(Refusal.WRONG_CAR), r.touch())
+            assertEquals("after a kill", null, Progress(file).profileKey)
+            r.progress.profileKey = choice
+            assertEquals(choice, if (why == null) TouchEvent.Accepted(tempUp, false, 0) else r.refused(why), r.touch())
+            if (why == null) { r.closed(); r.finish() }
+            assertEquals(choice, if (why == null) listOf(press, release) else emptyList(), r.bus.sent())
+            r.down()
+        }
+    }
+
+    @Test fun `what a kill left is let go also while the car is lost`() {
+        val file = File(tmp.root, "progress")
+        Progress(file).run { profileKey = "cts-bnr"; profileKey = "cts-bnr" }
+        file.writeText("damaged")
+        PressJournal(File(tmp.root, "left")).open(OpenPress(3, L, clock.boot, 0))
+        val r = Rig(journalFile = File(tmp.root, "left"), chooses = false)
+        assertTrue(r.progress.carLost)
+        r.connect()
+        r.closed()
+        assertEquals(listOf(release), r.bus.sent())
     }
 
     @Test fun `neither of the gate's answers waits for the disk that the chosen car is saved on`() {

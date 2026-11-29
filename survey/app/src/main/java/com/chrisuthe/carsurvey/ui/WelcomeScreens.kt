@@ -68,7 +68,8 @@ internal class LocationScreen(host: MainActivity) : PageScreen(host) {
 internal class CarScreen(host: MainActivity) : PageScreen(host) {
     override fun page() = Page(
         "Which car is it?",
-        listOf(
+        listOfNotNull(
+            Para(Words.CAR_LOST, Style.WARN).takeIf { flow.carDamaged },
             Para("Choose yours if it is listed. Otherwise choose ANOTHER CAR: everything can be recorded there too, only the tests that press buttons are left out."),
         ),
         primary = Profiles.ALL.map { p -> primary(p.name) { flow.chooseCar(p.key) } } +

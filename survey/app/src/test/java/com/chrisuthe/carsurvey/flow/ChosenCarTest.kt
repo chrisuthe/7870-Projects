@@ -2,13 +2,16 @@ package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.core.Answer
 import com.chrisuthe.carsurvey.core.Outcome
+import com.chrisuthe.carsurvey.core.Progress
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StopReason
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The touch tests are only for the chosen car, and only at an id that is its own. */
 class ChosenCarTest : TouchRig() {
@@ -333,5 +336,141 @@ class ChosenCarTest : TouchRig() {
         choose(other)
         assertNull(answers("start")["otherCar"])
         assertEquals("$strange:false", answers("start")["starts"])
+    }
+
+    // ---- a progress that was not read from its own file ----
+
+    private val rigs = ArrayList<Again>()
+
+    @After fun deleteRigs() = rigs.forEach { it.tmp.delete() }
+
+    /** The app after a kill, with the progress as [lay] leaves it. */
+    private fun TouchRig.damaged(lay: (File) -> Unit = { it.writeText("damaged") }): Again = Again().also { rig ->
+        rigs += rig
+        rig.tmp.create()
+        tmp.root.copyRecursively(rig.tmp.root, overwrite = true)
+        lay(File(rig.tmp.root, "progress"))
+        rig.now = now + 60_000
+        rig.store.load()
+        rig.car.set(id = l, section = null)
+        rig.flow.isHeadUnit = true
+        rig.flow.shown(true)
+        rig.flow.update()
+        rig.settle()
+    }
+
+    @Test fun `an older copy holds an older choice, the car is asked again, and the run goes by the answer`() {
+        for (choice in listOf(cts, other)) Again().run {
+            rigs += this
+            tmp.create()
+            atHome(l, cts)
+            begin()
+            flow.home()
+            store.setProfile(other) // The last choice, which is in the file that is damaged and in no other.
+            assertEquals("the copy before it", cts, Progress(File(tmp.root, "progress.bak")).profileKey)
+            damaged().run {
+                assertEquals(Place.WhichCar, flow.place)
+                assertTrue(flow.carDamaged)
+                assertEquals("The saved answers were damaged, so please say again which car this is.", Words.CAR_LOST)
+                assertNull(progress.profileKey)
+                assertEquals("nothing of the tests before the answer", emptyList<Step>(), t.testsOf(cur))
+                flow.chooseCar(choice)
+                assertFalse(flow.carDamaged)
+                assertEquals(Place.Details, flow.place)
+                flow.skipDetails()
+                assertEquals(Place.Home, flow.place)
+                assertEquals(choice, progress.profileKey)
+                flow.resume(cur); flow.resumeNow(); settle()
+                if (choice == cts) {
+                    assertFalse(flow.run!!.withoutTests)
+                    assertEquals(6, flow.count(cur).tests)
+                } else {
+                    assertTrue(flow.run!!.withoutTests)
+                    endsWithoutTests(choice)
+                }
+            }
+        }
+    }
+
+    @Test fun `a kill before the answer does not forget the question`() {
+        atHome(l, cts)
+        begin()
+        flow.home()
+        store.addRun("x") // So that the copy has the run.
+        val first = damaged()
+        assertEquals(Place.WhichCar, first.flow.place)
+        val second = first.damaged { }
+        assertEquals(Place.WhichCar, second.flow.place)
+        assertTrue(second.flow.carDamaged)
+        second.store.setLast(cur) // Something is saved, and then it is killed again.
+        second.store.addRun("y")
+        val third = second.damaged { }
+        assertEquals(Place.WhichCar, third.flow.place)
+        assertTrue(third.flow.carDamaged)
+        third.flow.chooseCar(cts)
+        val last = third.damaged { }
+        assertEquals(Place.Home, last.flow.place)
+        assertFalse(last.flow.carDamaged)
+        assertEquals(6, last.flow.count(cur).tests)
+    }
+
+    @Test fun `a choice that the store has not taken yet is an answer`() {
+        atHome(l, cts)
+        damaged().run {
+            slow = true
+            flow.chooseCar(cts)
+            assertFalse(flow.carDamaged)
+            assertNull(progress.profileKey)
+        }
+    }
+
+    @Test fun `there is no way past the question`() {
+        atHome(l, cts)
+        begin()
+        flow.home()
+        damaged().run {
+            assertTrue(flow.back())
+            assertEquals(Place.Welcome, flow.place)
+            flow.welcomed()
+            assertEquals(Place.WhichCar, flow.place)
+            assertTrue(flow.carDamaged)
+            flow.update()
+            assertEquals(Place.WhichCar, flow.place)
+            assertNull(progress.profileKey)
+            assertTrue("a run has none without an answer", flow.allOf(cur).none { it is Step.Touch })
+        }
+    }
+
+    @Test fun `with nothing that can be read it is asked too, and with nothing at all it is the first time`() {
+        atHome(l, cts)
+        damaged { it.writeText("x"); File(it.path + ".bak").writeText("x") }.run {
+            assertEquals(Place.WhichCar, flow.place)
+            assertTrue(flow.carDamaged)
+        }
+        damaged { it.delete(); File(it.path + ".bak").delete() }.run {
+            assertEquals(Place.Welcome, flow.place)
+            assertFalse(flow.carDamaged)
+        }
+    }
+
+    @Test fun `a progress that was read from its own file asks nothing`() {
+        atHome(l, cts)
+        begin()
+        damaged { }.run {
+            assertEquals(Place.Home, flow.place)
+            assertFalse(flow.carDamaged)
+            assertEquals(cts, progress.profileKey)
+        }
+    }
+
+    @Test fun `what a kill in a watch left is settled before the car is asked`() {
+        atTest()
+        press()
+        damaged { it.copyTo(File(it.path + ".bak"), overwrite = true); it.writeText("x") }.run {
+            assertEquals(Place.WhichCar, flow.place)
+            assertEquals("killed in the watch", answers("tests")["stopped"])
+            flow.chooseCar(cts)
+            assertTrue(t.stopped(cur))
+        }
     }
 }

@@ -71,19 +71,25 @@ class Progress(private val file: File) {
     private var lost = false
     @Volatile
     private var profile: String? = null
+    private var lostCar = false
     private var raw: Set<SectionId> = emptySet()
     private var added: List<String> = emptyList()
-
-    init {
-        synchronized(lock) {
-            try { load() } catch (t: Throwable) { problemSet.add("progress: ${t.javaClass.simpleName}") }
-        }
-    }
 
     /** Whether the last save worked. Never waits for the disk. */
     @Volatile
     var saving = true
         private set
+
+    init {
+        synchronized(lock) {
+            try {
+                load()
+            } catch (t: Throwable) {
+                loseCar()
+                problemSet.add("progress: ${t.javaClass.simpleName}")
+            }
+        }
+    }
 
     val problems: List<String> get() = synchronized(lock) { problemSet.toList() }
 
@@ -126,10 +132,19 @@ class Progress(private val file: File) {
             }
         }
 
+    /**
+     * This was not read from its own file, so that the car in it can be older than the tester's last choice: there is
+     * none until they choose again, in this process or a later one.
+     */
+    val carLost: Boolean get() = synchronized(lock) { lostCar }
+
     /** The car that the tester chose. Reading it never waits for the disk: the gate of the presses does. */
     var profileKey: String?
         get() = profile
-        set(value) = changed { profile = value }
+        set(value) = changed {
+            profile = value
+            if (value != null) lostCar = false
+        }
 
     var rawIncluded: Set<SectionId>
         get() = synchronized(lock) { raw.toSet() }
@@ -200,6 +215,7 @@ class Progress(private val file: File) {
         original?.let { line("orig", it.toString()) }
         if (lost) line("lost")
         profile?.let { line("profile", it) }
+        if (lostCar) line("carlost")
         raw.forEach { line("raw", it.value) }
         added.forEach { line("added", it) }
         for ((s, ids) in seen) ids.forEach { line("seen", s, it.toString()) }
@@ -218,7 +234,12 @@ class Progress(private val file: File) {
         if (newest != null) {
             if (file.exists()) problemSet.add(RESTORED)
             absorb(newest.second)
-            // Put it in place at once so the next save never truncates the only good copy.
+            // Put it in place at once so the next save never truncates the only good copy. But not with a car in it: then
+            // the next start would take that for the tester's choice. Until what is written here is in place it stays.
+            if (loseCar()) {
+                part = if (newest.first == tmp1) tmp2 else tmp1
+                return save()
+            }
             try { moveIn(newest.first) } catch (t: Throwable) {
                 problemSet.add("progress: ${t.javaClass.simpleName}")
                 part = if (newest.first == tmp1) tmp2 else tmp1
@@ -228,9 +249,22 @@ class Progress(private val file: File) {
         val previous = readChecked(bak)
         if (previous != null) {
             problemSet.add(RESTORED)
-            return absorb(previous)
+            absorb(previous)
+            loseCar()
+            return
         }
-        if (file.exists() || bak.exists()) problemSet.add("progress: could not be read")
+        if (file.exists() || bak.exists()) {
+            loseCar()
+            problemSet.add("progress: could not be read")
+        }
+    }
+
+    /** Whether there was one. */
+    private fun loseCar(): Boolean {
+        val had = profile != null
+        profile = null
+        lostCar = true
+        return had
     }
 
     private fun readChecked(f: File): String? =
@@ -264,6 +298,7 @@ class Progress(private val file: File) {
                 }
                 "orig" -> f.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { original = it }
                 "lost" -> lost = true
+                "carlost" -> lostCar = true
                 "profile" -> f.getOrNull(1)?.let { profile = it }
                 "raw" -> f.getOrNull(1)?.let { rawSet.add(SectionId(it)) }
                 "added" -> f.getOrNull(1)?.let { addedList.add(it) }
@@ -278,6 +313,7 @@ class Progress(private val file: File) {
             }
         }
         raw = rawSet; added = addedList
+        if (lostCar) profile = null
     }
 
     private fun esc(s: String): String {

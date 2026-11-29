@@ -529,6 +529,174 @@ class ProgressTest {
         assertEquals(listOf(SectionId.NOTES, SectionId("run:weird")), loaded().recordedSections())
     }
 
+    // ---- the car that was chosen, in a copy that may be older than the choice ----
+
+    /** As saved with this car chosen, and nothing lost. */
+    private fun saved(car: String?): ByteArray {
+        val f = File(tmp.newFolder(), "p")
+        Progress(f).run { profileKey = car; mark(run, "button:a", Outcome.DONE, emptyMap()) }
+        return f.readBytes()
+    }
+
+    private fun wipe() = listOf(file, bak, part, tmp2).forEach { it.deleteRecursively() }
+
+    /** Every way in which a progress with a car comes from somewhere else than its own file. */
+    private fun otherWays(): Map<String, () -> Unit> {
+        val v = saved("cts-bnr")
+        val torn = v.copyOf(9)
+        return linkedMapOf(
+            "bak, file torn" to { file.writeBytes(torn); bak.writeBytes(v) },
+            "bak, file empty" to { file.writeBytes(ByteArray(0)); bak.writeBytes(v) },
+            "bak, no file" to { bak.writeBytes(v) },
+            "bak, no file, temp torn" to { bak.writeBytes(v); part.writeBytes(torn) },
+            "temp, file torn" to { file.writeBytes(torn); bak.writeBytes(v); part.writeBytes(v) },
+            "temp, no file" to { bak.writeBytes(v); part.writeBytes(v) },
+            "temp alone" to { part.writeBytes(v) },
+            "tmp2, file torn" to { file.writeBytes(torn); tmp2.writeBytes(v) },
+            "tmp2 alone" to { tmp2.writeBytes(v) },
+            "both temps" to { part.writeBytes(v); tmp2.writeBytes(v) },
+            "both temps, file torn" to { file.writeBytes(torn); part.writeBytes(v); tmp2.writeBytes(v); tmp2.setLastModified(9_000_000) },
+        )
+    }
+
+    private fun body(text: String) {
+        val crc = java.util.zip.CRC32().apply { update(text.toByteArray()) }.value
+        file.writeText("carsurvey-progress 1 ${crc.toString(16)}\n$text")
+    }
+
+    @Test fun `from its own file it has the car, and nothing is lost of it`() {
+        val v = saved("cts-bnr")
+        for (beside in listOf<() -> Unit>({ }, { bak.writeBytes(v) }, { part.writeBytes(v) }, { part.writeBytes(v.copyOf(9)) }, { bak.writeBytes(v.copyOf(9)) })) {
+            wipe()
+            file.writeBytes(v)
+            beside()
+            assertEquals("cts-bnr", loaded().profileKey)
+            assertFalse(loaded().carLost)
+        }
+    }
+
+    @Test fun `without any file no car was lost`() {
+        assertFalse(loaded().carLost)
+        assertNull(loaded().profileKey)
+    }
+
+    @Test fun `from anywhere else it has no car until one is chosen, however often it is loaded`() {
+        for ((way, lay) in otherWays()) {
+            wipe(); lay()
+            repeat(3) {
+                val p = loaded()
+                assertNull("$way, load $it", p.profileKey)
+                assertTrue("$way, load $it", p.carLost)
+                assertEquals("$way: the rest is kept", Outcome.DONE, p.outcome(run, "button:a"))
+                assertTrue("$way: it can be saved", p.saving)
+            }
+        }
+    }
+
+    @Test fun `with nothing that can be read it has none either, and says so`() {
+        for (lay in listOf<() -> Unit>({ file.writeText("rubbish") }, { bak.writeText("rubbish") }, { file.writeText("x"); bak.writeText("x"); part.writeText("x") })) {
+            wipe(); lay()
+            val p = loaded()
+            assertTrue(p.carLost)
+            assertNull(p.profileKey)
+            p.mark(run, "x", Outcome.DONE, emptyMap())
+            assertTrue("after a save and a kill", loaded().carLost)
+        }
+    }
+
+    @Test fun `what is saved before the choice does not bring the car back, nor does what is loaded after that`() {
+        for ((way, lay) in otherWays()) {
+            wipe(); lay()
+            loaded().run { mark(run, "x", Outcome.DONE, emptyMap()); mark(run, "y", Outcome.DONE, emptyMap()) }
+            assertTrue(way, loaded().carLost)
+            assertNull(way, loaded().profileKey)
+            file.writeText("rubbish") // once more, from what is the copy of it by now
+            assertTrue(way, loaded().carLost)
+            assertNull(way, loaded().profileKey)
+        }
+    }
+
+    @Test fun `once it is chosen it stays, in this process and the next`() {
+        for ((way, lay) in otherWays()) for (car in listOf("cts-bnr", "other")) {
+            wipe(); lay()
+            val p = loaded()
+            p.profileKey = car
+            assertEquals(way, car, p.profileKey); assertFalse(way, p.carLost)
+            assertEquals(way, car, loaded().profileKey); assertFalse(way, loaded().carLost)
+            p.mark(run, "x", Outcome.DONE, emptyMap())
+            assertEquals(way, car, loaded().profileKey); assertFalse(way, loaded().carLost)
+        }
+    }
+
+    @Test fun `a choice that could not be saved counts now, and is asked for again`() {
+        otherWays().values.first()()
+        val p = loaded()
+        part.mkdir(); File(part, "x").writeText("x") // nothing can be written there
+        p.profileKey = "cts-bnr"
+        assertFalse(p.saving)
+        assertEquals("cts-bnr", p.profileKey)
+        part.deleteRecursively()
+        assertTrue(loaded().carLost)
+        assertNull(loaded().profileKey)
+    }
+
+    @Test fun `taking the car away is no choice`() {
+        otherWays().values.first()()
+        val p = loaded()
+        p.profileKey = null
+        assertTrue(p.carLost)
+        assertTrue(loaded().carLost)
+    }
+
+    @Test fun `a kill anywhere in what loading writes leaves no file with the car in its place`() {
+        val v = saved("cts-bnr")
+        part.writeBytes(v)
+        loaded()
+        val written = file.readBytes()
+        assertFalse("the car is not in it", "cts-bnr" in String(written))
+        assertFalse("nothing is left over", part.exists() || tmp2.exists())
+        for (n in listOf(0, 9, written.size / 2, written.size)) {
+            wipe()
+            part.writeBytes(v); tmp2.writeBytes(written.copyOf(n))
+            val p = loaded()
+            assertTrue("$n", p.carLost); assertNull("$n", p.profileKey)
+            assertEquals("$n", Outcome.DONE, p.outcome(run, "button:a"))
+        }
+        wipe()
+        file.writeBytes(written); part.writeBytes(v) // killed before the old one was taken away
+        assertTrue(loaded().carLost); assertNull(loaded().profileKey)
+    }
+
+    @Test fun `if what loading writes cannot be written, there is no car and the only good copy stays`() {
+        val v = saved("cts-bnr")
+        part.writeBytes(v)
+        tmp2.mkdir(); File(tmp2, "x").writeText("x")
+        val p = loaded()
+        assertTrue(p.carLost); assertNull(p.profileKey); assertFalse(p.saving)
+        assertEquals(v.toList(), part.readBytes().toList())
+        assertTrue(loaded().carLost)
+    }
+
+    @Test fun `a file that names a car and says that it is lost has none`() {
+        body("profile\tcts-bnr\ncarlost\n")
+        assertTrue(loaded().carLost); assertNull(loaded().profileKey)
+    }
+
+    @Test fun `if loading itself fails there is no car`() {
+        val p = Progress(object : File(file.path) { override fun exists(): Boolean = throw IllegalStateException("boom") })
+        assertTrue(p.carLost); assertNull(p.profileKey)
+    }
+
+    @Test fun `with the car lost it is still known which runs were added, and the original id`() {
+        val f = File(tmp.newFolder(), "p")
+        Progress(f).run { profileKey = "cts-bnr"; originalId = 5; addedRuns = listOf("One") }
+        part.writeBytes(f.readBytes())
+        val p = loaded()
+        assertTrue(p.carLost)
+        assertEquals(5, p.originalId); assertEquals(listOf("One"), p.addedRuns); assertFalse(p.originalLost)
+        assertEquals(listOf("One"), loaded().addedRuns)
+    }
+
     @Test fun `answer keys are the agreed strings`() {
         assertEquals(
             listOf("changed", "followed", "note", "sent", "before", "after", "moved", "stop", "answer", "undo", "undoMoved", "heard", "camera"),
