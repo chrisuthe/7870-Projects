@@ -80,7 +80,7 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
                 add(number(step))
                 addAll(warnings())
                 if (waiting) {
-                    if (run.phase == Phase.INTERRUPTED) add(Para(Words.INTERRUPTED, Style.WARN))
+                    if (run.phase == Phase.INTERRUPTED) add(Para(run.interruption, Style.WARN))
                     add(Para(Words.WAITING, Style.STRONG))
                 } else {
                     // The question first: on a low screen the list may be under it.
@@ -133,7 +133,7 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
             Para(run.stage.text),
             Para("Watching... ${secondsLeft(run.endsAtMs, SystemClock.elapsedRealtime())}", Style.STRONG),
         )
-        Phase.INTERRUPTED -> listOf(Para(Words.INTERRUPTED, Style.WARN))
+        Phase.INTERRUPTED -> listOf(Para(run.interruption, Style.WARN))
         Phase.WRITING -> listOf(Para(run.stage.text, Style.STRONG), Para(Words.NO_NAMES))
         Phase.RESULT, Phase.DONE -> emptyList()
         else -> listOf(Para(run.stage.text, Style.STRONG))

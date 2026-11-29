@@ -26,6 +26,7 @@ internal object Words {
         "This app does not know the messages of the CAN setting that is chosen $WHERE. Without the tick below it " +
             "records only their kind and size. With it, it records them whole, which tells us much more."
     const val INTERRUPTED = "The car's data was interrupted, so this one does not count."
+    const val LEFT = "You left the app, so this one does not count."
     const val NOTHING_CHANGED = "No signal changed. That is fine."
     const val NOT_YET = "This part is not in this version yet."
     const val NO_NAMES = "Please don't include names or addresses."

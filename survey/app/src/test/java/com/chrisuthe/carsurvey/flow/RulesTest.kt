@@ -272,7 +272,7 @@ class RulesTest {
         .flatMap { Words.script(it) }.map { it.text } +
         StartView.entries.flatMap { v -> Kind.entries.flatMap { Words.start(v, it, "X", "", Note.WRITE) } } +
         Refusal.entries.map { Words.refusal(it) } +
-        listOf(Words.RAW, Words.STOPPED, Words.HELD, Words.KEEP_OPEN, Words.BLUETOOTH, Words.NO_ENGINE, Words.INTERRUPTED,
+        listOf(Words.RAW, Words.STOPPED, Words.HELD, Words.KEEP_OPEN, Words.BLUETOOTH, Words.NO_ENGINE, Words.INTERRUPTED, Words.LEFT,
             Words.setting(null), Words.setting(5), Words.PUT_BACK, Words.moved(5, 6))
 
     @Test fun `CAN setting is said only with where it is, and no car is named`() {

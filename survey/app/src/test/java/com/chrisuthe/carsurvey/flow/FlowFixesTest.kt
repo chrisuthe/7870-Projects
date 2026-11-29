@@ -442,6 +442,23 @@ class FlowFixesTest : FlowRig() {
         onStep("button:ac")
     }
 
+    @Test fun `an interruption says why, that of the last one`() {
+        inCurrent()
+        later(10_000)
+        flow.shown(false)
+        assertEquals("You left the app, so this one does not count.", flow.step!!.interruption)
+        flow.update(listOf(News.Break(now)))
+        assertEquals("it was over by then", Words.LEFT, flow.step!!.interruption)
+        flow.shown(true)
+        settle()
+        flow.again()
+        later(0)
+        later(1_000)
+        flow.update(listOf(News.Break(now)))
+        assertEquals(Phase.INTERRUPTED, flow.step!!.phase)
+        assertEquals("The car's data was interrupted, so this one does not count.", flow.step!!.interruption)
+    }
+
     @Test fun `DO IT AGAIN right after coming back waits its 2 s`() {
         inCurrent()
         later(10_000)

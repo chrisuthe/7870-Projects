@@ -48,6 +48,10 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
     var id: Int? = null
         private set
 
+    /** Why the last watch that was interrupted does not count. */
+    var interruption = Words.INTERRUPTED
+        private set
+
     /** What changed in the last watch that ended, if there was one in this step. */
     var seen: ChangeList? = null
         private set
@@ -106,12 +110,12 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
 
     /** The connection or the CAN id is not what it was: what was watched may be of another car. */
     fun onBreak(atMs: Long) {
-        if (phase == Phase.WATCHING && atMs in startedMs..endsAtMs) interrupt()
+        if (phase == Phase.WATCHING && atMs in startedMs..endsAtMs) interrupt(Words.INTERRUPTED)
     }
 
     /** The tester is elsewhere. */
     fun onLeft() {
-        if (phase == Phase.WATCHING) interrupt()
+        if (phase == Phase.WATCHING) interrupt(Words.LEFT)
     }
 
     /** [currentId] is only for what begins by itself. */
@@ -122,7 +126,7 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
             watch(nowMs, s.seconds)
         }
         if (phase != Phase.WATCHING || nowMs < endsAtMs) return
-        if (!steady) return interrupt()
+        if (!steady) return interrupt(Words.INTERRUPTED)
         if (s is Stage.Wait) {
             answers[BUSY] = BusyCodes.saved(busyCodes.at(endsAtMs))
             phase = Phase.DONE
@@ -137,7 +141,8 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
         forward()
     }
 
-    private fun interrupt() {
+    private fun interrupt(why: String) {
+        interruption = why
         phase = Phase.INTERRUPTED
         log(StepKind.SIGNAL, "interrupted")
     }
