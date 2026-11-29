@@ -399,6 +399,132 @@ class FlowFixesTest : FlowRig() {
         assertEquals("end", car.did.last())
     }
 
+    // A snapshot is only taken while the app is on the screen
+
+    @Test fun `WAIT goes on while the app is away, but the snapshot begins when it is back, and waits 2 s`() {
+        inCurrent()
+        flow.home()
+        id(null, connected = false)
+        flow.open(cur); carryOn(); flow.waitForId()
+        flow.shown(false)
+        id(l)
+        onStep("snapshot")
+        later(60_000)
+        assertEquals(Phase.READY, flow.step!!.phase)
+        assertFalse(flow.mayWatch)
+        flow.shown(true)
+        later(Flow.STEADY_MS - 1)
+        assertEquals(Phase.READY, flow.step!!.phase)
+        assertFalse(flow.mayWatch)
+        later(1)
+        assertEquals(Phase.WATCHING, flow.step!!.phase)
+        later(19_999)
+        onStep("snapshot")
+        later(1)
+        onStep("button:ac")
+        assertEquals(Outcome.DONE, progress.outcome(cur, "snapshot"))
+    }
+
+    @Test fun `leaving the app in a snapshot interrupts it, and it is done again`() {
+        inCurrent()
+        later(10_000)
+        flow.shown(false)
+        assertEquals(Phase.INTERRUPTED, flow.step!!.phase)
+        later(60_000)
+        assertNull(progress.outcome(cur, "snapshot"))
+        flow.shown(true)
+        later(60_000)
+        assertEquals("the tester says when", Phase.INTERRUPTED, flow.step!!.phase)
+        flow.again()
+        later(0)
+        assertEquals(Phase.WATCHING, flow.step!!.phase)
+        later(20_000)
+        onStep("button:ac")
+    }
+
+    @Test fun `DO IT AGAIN right after coming back waits its 2 s`() {
+        inCurrent()
+        later(10_000)
+        flow.shown(false); flow.shown(true)
+        flow.again()
+        later(0)
+        assertEquals(Phase.READY, flow.step!!.phase)
+        later(Flow.STEADY_MS)
+        assertEquals(Phase.WATCHING, flow.step!!.phase)
+    }
+
+    @Test fun `left before it began, it has not begun`() {
+        inCurrent()
+        flow.home()
+        car.outcome = null
+        flow.open(cur); flow.proceed()
+        flow.shown(false)
+        later(60_000)
+        car.answer(com.chrisuthe.carsurvey.StartOutcome.STARTED)
+        onStep("snapshot")
+        later(60_000)
+        assertEquals("by CONTINUE", Phase.READY, flow.step!!.phase)
+        flow.home()
+        flow.resume(cur)
+        flow.resumeNow()
+        car.answer(com.chrisuthe.carsurvey.StartOutcome.STARTED)
+        later(60_000)
+        onStep("snapshot")
+        assertEquals("by RESUME", Phase.READY, flow.step!!.phase)
+    }
+
+    @Test fun `what ended before they left has ended`() {
+        inCurrent()
+        later(20_000)
+        flow.shown(false)
+        onStep("button:ac")
+        assertEquals(Outcome.DONE, progress.outcome(cur, "snapshot"))
+    }
+
+    @Test fun `the other steps go on while the app is away, and are not held up when it is back`() {
+        inCurrent()
+        flow.skip()
+        flow.shown(false)
+        flow.go()
+        value(11, 0, 1)
+        later(5_000)
+        assertEquals(Phase.ASKING, flow.step!!.phase)
+        flow.answer("YES")
+        assertEquals("11:0>1", answers("button:ac")["changed"])
+        while ((flow.place as Place.AtStep).step.id != "body:tailgate") flow.skip()
+        flow.go()
+        flow.shown(true)
+        assertTrue(flow.mayWatch)
+        later(Flow.STEADY_MS - 1)
+        flow.shown(false); flow.shown(true)
+        later(5_000)
+        assertEquals(Phase.WATCHING, flow.step!!.phase)
+        flow.done()
+        assertEquals(Phase.RESULT, flow.step!!.phase)
+    }
+
+    @Test fun `told again that it is shown changes nothing`() {
+        inCurrent()
+        later(10_000)
+        flow.shown(true)
+        later(10_000)
+        onStep("button:ac")
+    }
+
+    @Test fun `an app that was never shown takes no snapshot`() {
+        store.load()
+        progress.originalId = l
+        store.setProfile("cts-bnr")
+        car.set(id = l, section = null)
+        flow.isHeadUnit = true
+        flow.update(); settle()
+        flow.open(cur); flow.proceed()
+        onStep("snapshot")
+        later(60_000)
+        onStep("snapshot")
+        assertEquals(Phase.READY, flow.step!!.phase)
+    }
+
     // I4
 
     @Test fun `a new note is asked for only while it is the first one`() {
@@ -1051,6 +1177,7 @@ class FlowFixesTest : FlowRig() {
         store.setProfile("cts-bnr")
         car.set(id = l, section = null)
         flow.isHeadUnit = true
+        flow.shown(true)
         flow.update(); settle()
         assertEquals(Place.Home, flow.place)
         assertTrue(flow.originalLost)

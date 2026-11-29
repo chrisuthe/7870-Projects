@@ -305,11 +305,208 @@ class ProgressStoreTest {
     @Test fun `a readable progress is believed, though the last file cannot be read`() {
         used()
         assertEquals(1507707, opened(locked()).snapshot.originalId)
-        withoutId()
-        val st = opened(locked())
-        assertFalse(st.snapshot.originalLost)
+    }
+
+    // K4: what lies beside a readable progress without an id
+
+    private var made = 0
+
+    /** A progress file as it is written, complete. */
+    private fun bytes(id: Int?, lost: Boolean = false): ByteArray {
+        val f = File(tmp.root.parentFile, "${tmp.root.name}-made-${made++}")
+        try {
+            val p = Progress(f)
+            p.profileKey = "other"
+            p.originalId = id
+            if (lost) p.loseOriginal()
+            return f.readBytes()
+        } finally {
+            tmp.root.parentFile.listFiles { _, n -> n.startsWith("${tmp.root.name}-made-") }!!.forEach { it.delete() }
+        }
+    }
+
+    private fun assertKnown(why: String, id: Int, st: ProgressStore = opened()) {
+        st.await().originalId = 1573243
+        st.refresh()
+        assertEquals(why, id, st.snapshot.originalId)
+        assertFalse(why, st.snapshot.originalLost)
+        assertEquals("$why, after a restart", id, store().await().originalId)
+    }
+
+    /** No id was ever seen, and the next one is the original. */
+    private fun assertNone(why: String, st: ProgressStore = opened()) {
+        assertFalse(why, st.snapshot.originalLost)
         st.await().originalId = 25
-        assertEquals(25, st.await().originalId)
+        assertEquals(why, 25, st.await().originalId)
+    }
+
+    @Test fun `a torn temp file beside a readable progress without an id is lost`() {
+        val whole = bytes(1507707)
+        for (name in listOf("progress.tmp", "progress.tmp2")) {
+            for (n in listOf(0, 1, 20, whole.size / 2, whole.size - 1)) {
+                withoutId()
+                file(name).writeBytes(whole.copyOf(n))
+                assertLost("$name, $n bytes", opened())
+            }
+        }
+    }
+
+    @Test fun `a complete one that was not moved gives the id`() {
+        for (name in listOf("progress.tmp", "progress.tmp2", "progress.bak")) {
+            withoutId()
+            file(name).writeBytes(bytes(1507707))
+            assertKnown(name, 1507707)
+        }
+        withoutId()
+        for (name in listOf("progress.tmp", "progress.bak")) file(name).writeBytes(bytes(1507707))
+        assertKnown("they agree", 1507707)
+        withoutId()
+        file("progress.tmp").writeText("torn")
+        file("progress.bak").writeBytes(bytes(1507707))
+        assertKnown("one is torn, and contradicts nothing", 1507707)
+    }
+
+    @Test fun `saves that failed when the id came are seen at the next start`() {
+        withoutId()
+        val p = Progress(file("progress"))
+        @Suppress("UNCHECKED_CAST")
+        p.mark(s, "x", Outcome.DONE, mapOf("a" to null) as Map<String, String>) // nothing can be saved from here on
+        p.originalId = 1507707
+        assertFalse(p.saving)
+        assertLost("the progress", opened())
+        withoutId()
+        file("last.tmp").writeText("carsurvey-last 1 ab")
+        assertLost("the last file", opened())
+        withoutId()
+        file("progress.tmp").writeText("")
+        file("last.tmp").writeText("")
+        assertLost("both, with nothing written", opened())
+    }
+
+    @Test fun `if they contradict each other it is lost`() {
+        withoutId()
+        file("progress.tmp").writeBytes(bytes(1507707))
+        file("progress.tmp2").writeBytes(bytes(1573243))
+        assertLost("two ids", opened())
+        withoutId()
+        file("progress.tmp").writeBytes(bytes(null, lost = true))
+        file("progress.bak").writeBytes(bytes(1507707))
+        assertLost("one says that it was lost", opened())
+        withoutId()
+        file("progress.bak").writeBytes(bytes(null, lost = true))
+        assertLost("the older one says so", opened())
+    }
+
+    @Test fun `a temp file without an id is lost, a bak without one is ordinary`() {
+        for (name in listOf("progress.tmp", "progress.tmp2")) {
+            withoutId()
+            file(name).writeBytes(bytes(null))
+            assertLost(name, opened())
+        }
+        withoutId()
+        file("progress.bak").writeBytes(bytes(null))
+        assertNone("bak")
+        withoutId()
+        store().run { setProfile("other"); addRun("One") }
+        assertTrue(file("progress.bak").exists())
+        assertNone("after some saves")
+        withoutId()
+        file("progress.bak").writeText("rubbish")
+        assertLost("a bak that cannot be read", opened())
+    }
+
+    @Test fun `an id in the progress or in the last file still wins`() {
+        used()
+        file("progress.tmp").writeBytes(bytes(1573243))
+        file("progress.tmp2").writeText("torn")
+        file("last.tmp").writeText("torn")
+        assertKnown("progress", 1507707)
+        val last = file("last").readBytes()
+        withoutId()
+        file("last").writeBytes(last)
+        file("progress.tmp").writeBytes(bytes(1573243))
+        assertKnown("last", 1507707)
+    }
+
+    @Test fun `a last file or its temp file that cannot be read is lost, one that can and has no id is not`() {
+        withoutId()
+        assertLost("locked", opened(locked()))
+        withoutId()
+        file("last").writeText("rubbish")
+        assertLost("rubbish", opened())
+        withoutId()
+        val right = file("last").readBytes()
+        file("last.tmp").writeBytes(right.copyOf(right.size - 1))
+        assertLost("torn", opened())
+        withoutId()
+        file("last").copyTo(file("last.tmp"))
+        assertNone("complete")
+        withoutId()
+        file("last").delete()
+        assertNone("none yet")
+    }
+
+    @Test fun `a kill at any point of a save does not lose an id that is known`() {
+        fun known() { empty(); used(); store().setProfile("other") }
+        val next = bytes(1507707)
+        for (name in listOf("progress.tmp", "progress.tmp2")) {
+            for (n in listOf(0, 1, next.size / 2, next.size - 1, next.size)) {
+                known()
+                file(name).writeBytes(next.copyOf(n))
+                assertKnown("writing $name, $n bytes", 1507707)
+                known()
+                file("last").delete()
+                file(name).writeBytes(next.copyOf(n))
+                assertKnown("the same without a last file", 1507707)
+            }
+            known()
+            file("last").delete()
+            file("progress.bak").delete()
+            file("progress").renameTo(file("progress.bak"))
+            file(name).writeBytes(next)
+            assertKnown("between the two moves of $name", 1507707)
+            known()
+            file("last").delete()
+            file("progress").writeBytes(next)
+            assertKnown("after them", 1507707)
+        }
+    }
+
+    @Test fun `a kill in the save that brings the id does not lose it once it is complete`() {
+        for (name in listOf("progress.tmp", "progress.tmp2")) {
+            withoutId()
+            file(name).writeBytes(bytes(1507707))
+            assertKnown("not moved", 1507707)
+            withoutId()
+            file("progress").renameTo(file("progress.bak"))
+            file(name).writeBytes(bytes(1507707))
+            assertKnown("between the moves", 1507707)
+        }
+    }
+
+    @Test fun `a kill between the moves before any id was seen is ordinary`() {
+        for (name in listOf("progress.tmp", "progress.tmp2")) {
+            withoutId()
+            file("progress").renameTo(file("progress.bak"))
+            file(name).writeBytes(bytes(null))
+            assertNone(name)
+        }
+        withoutId()
+        file("progress").delete()
+        file("progress.tmp").writeBytes(bytes(null))
+        assertNone("the first save of all")
+    }
+
+    @Test fun `a fresh install is not lost, from the first start to the first id`() {
+        assertNone("nothing there")
+        empty()
+        store()
+        assertNone("started once")
+        empty()
+        store().setProfile("cts-bnr")
+        store().run { mark(SectionId.NOTES, "details", Outcome.DONE, emptyMap()); addRun("One"); setLast(s) }
+        store()
+        assertNone("used without a connection")
     }
 
     @Test fun `a readable progress is believed, whatever is beside it`() {

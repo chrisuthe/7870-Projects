@@ -166,6 +166,9 @@ internal class Flow(
     private val mine = HashMap<Pair<SectionId, String>, Saved>()
     private var later: Int? = null
     private var waitsForId = false
+
+    /** Since when the app is on the screen. */
+    private var shownMs: Long? = null
     private var tickedFor: Int? = null
     private var tickedMs: Long? = null
     private var verifiedAt: Snap? = null
@@ -201,6 +204,26 @@ internal class Flow(
     private fun steady(id: Int?): Boolean {
         noticeId(id)
         return id != null && nowMs() - breakMs >= STEADY_MS
+    }
+
+    /** Whether the step that is shown may begin to watch, or go on. */
+    val mayWatch: Boolean get() = mayWatch(live)
+
+    /** A snapshot is of a car that is left alone, so it is only taken while the app is on the screen. */
+    private fun mayWatch(id: Int?): Boolean {
+        val since = shownMs
+        val alone = step?.step != Step.Snapshot || (since != null && nowMs() - since >= STEADY_MS)
+        return steady(id) && alone
+    }
+
+    /** The app came to the screen, or left it. Other steps go on without it: they may need the unit's own settings. */
+    fun shown(now: Boolean) {
+        if (!now) {
+            if (shownMs != null && step?.step == Step.Snapshot) step?.onLeft()
+            shownMs = null
+        } else if (shownMs == null) {
+            shownMs = nowMs()
+        }
     }
 
     private fun noticeId(id: Int?) {
@@ -273,7 +296,7 @@ internal class Flow(
 
     private fun keepStep(id: Int?) {
         val s = step ?: return
-        s.tick(nowMs(), steady(id), id)
+        s.tick(nowMs(), mayWatch(id), id)
         if (s.phase == StepRun.Phase.DONE) finish(Outcome.DONE)
     }
 

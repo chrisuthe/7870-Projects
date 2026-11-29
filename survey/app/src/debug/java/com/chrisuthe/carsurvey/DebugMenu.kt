@@ -23,6 +23,7 @@ internal object DebugMenu {
                 choose(activity, FakeBus.Press.entries.map { it.name }) { fake.press = FakeBus.Press.entries[it] }
             },
             (if (fake.gone) "Vendor back" else "Vendor gone") to { fake.gone = !fake.gone },
+            "Vendor back in 5 s" to { Handler(Looper.getMainLooper()).postDelayed({ fake.gone = false }, 5_000) },
             "Disconnect for 3 s" to { fake.blink() },
             "Move code..." to { ask(activity) { fake.move(it) } },
             "One press, in a section" to { press() },

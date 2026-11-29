@@ -541,6 +541,7 @@ class FlowTest : FlowRig() {
         val car2 = FakeCar().also { it.set(id = h, section = null) }
         val again = Flow(car2, store2, permissions) { now }
         again.isHeadUnit = true
+        again.shown(true)
         again.update()
         assertEquals("Home, which asks for the setting first", Place.PutBack, again.place)
         again.putBackLater()

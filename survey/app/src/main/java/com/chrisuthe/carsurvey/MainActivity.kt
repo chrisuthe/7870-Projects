@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         Hub.onNews = draw
+        flow.shown(true)
         ask()
         main.post(ticker)
     }
@@ -65,7 +66,13 @@ class MainActivity : Activity() {
         super.onStop()
         main.removeCallbacks(ticker)
         // After a quick reopening it is already the next one's.
-        if (Hub.onNews === draw) Hub.onNews = null
+        if (Hub.onNews !== draw) return
+        Hub.onNews = null
+        // Turning the screen leaves nothing.
+        if (!isChangingConfigurations) {
+            Hub.flush()
+            flow.shown(false)
+        }
     }
 
     @Deprecated("The way back on Android 12 and before, and with this target still after it")

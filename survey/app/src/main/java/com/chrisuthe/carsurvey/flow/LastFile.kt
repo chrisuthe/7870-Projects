@@ -13,24 +13,32 @@ import java.util.zip.CRC32
 internal class LastFile(dir: File, private val readText: (File) -> String = { it.readText() }) {
     data class Content(val section: SectionId?, val original: Int?)
 
-    /** [current] is whether it is as it is written now, and need not be written again. */
-    class Read(val content: Content?, val current: Boolean)
+    /**
+     * [current] is whether it is as it is written now, and need not be written again; [unreadable] whether there is
+     * something, the temp file included, that cannot be read.
+     */
+    class Read(val content: Content?, val current: Boolean, val unreadable: Boolean)
 
     private val file = File(dir, NAME)
     private val part = File(dir, "$NAME.tmp")
 
-    /** A complete file that was not moved into place any more is the newest there is. What cannot be read is not there. */
-    fun read(): Read {
-        val texts = listOf(file, part).mapNotNull { f ->
+    /** A complete file that was not moved into place any more is the newest there is. [names] is what there is in the directory. */
+    fun read(names: Collection<String>): Read {
+        val there = listOf(file, part).filter { it.name in names || it.exists() }
+        val texts = there.mapNotNull { f ->
             try {
-                if (f.isFile) readText(f) else null
+                readText(f)
             } catch (_: Throwable) {
                 null
             }
         }
         val content = texts.firstNotNullOfOrNull(::parse)
         val old = texts.firstNotNullOfOrNull { t -> t.trim().takeIf { OLD.matches(it) } }
-        return Read(content ?: old?.let { Content(SectionId(it), null) }, current = content != null)
+        return Read(
+            content ?: old?.let { Content(SectionId(it), null) },
+            current = content != null,
+            unreadable = texts.size < there.size || texts.any { parse(it) == null && !OLD.matches(it.trim()) },
+        )
     }
 
     fun write(c: Content) {

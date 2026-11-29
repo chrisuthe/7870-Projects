@@ -75,6 +75,45 @@ class ProgressTest {
         assertTrue(p.saving)
     }
 
+    @Test fun `a save that fails leaves its temp file, whatever it failed at`() {
+        val tmpFile = File(file.path + ".tmp")
+        val p = Progress(file)
+        p.profileKey = "a"
+        assertFalse(tmpFile.exists())
+        assertTrue(file.delete() && file.mkdirs() && File(file, "x").createNewFile()) // it cannot be moved there
+        p.originalId = 5
+        assertFalse(p.saving)
+        assertTrue("the move", tmpFile.exists())
+        assertTrue("complete", "orig\t5" in tmpFile.readText())
+
+        val other = File(tmp.newFolder(), "p")
+        val q = Progress(other)
+        q.profileKey = "a"
+        @Suppress("UNCHECKED_CAST")
+        q.mark(run, "x", Outcome.DONE, mapOf("a" to null) as Map<String, String>)
+        assertFalse(q.saving)
+        assertTrue("before anything was written", File(other.path + ".tmp").exists())
+        assertEquals("what there was is still there", "a", Progress(other).profileKey)
+    }
+
+    @Test fun `a save that fails before it writes does not touch a temp file that is there`() {
+        val p = Progress(file)
+        p.profileKey = "a"
+        File(file.path + ".tmp").writeText("something")
+        @Suppress("UNCHECKED_CAST")
+        p.mark(run, "x", Outcome.DONE, mapOf("a" to null) as Map<String, String>)
+        assertEquals("something", File(file.path + ".tmp").readText())
+    }
+
+    @Test fun `a save that works leaves no temp file`() {
+        val p = Progress(file)
+        File(file.path + ".tmp2").writeText("left over")
+        p.profileKey = "a"
+        assertEquals(listOf(file.name), file.parentFile.list()!!.filter { it.startsWith(file.name) })
+        p.profileKey = "b"
+        assertEquals(setOf(file.name, file.name + ".bak"), file.parentFile.list()!!.filter { it.startsWith(file.name) }.toSet())
+    }
+
     @Test fun `a lost original is never replaced, also on disk`() {
         val p = Progress(file)
         assertFalse(p.originalLost)

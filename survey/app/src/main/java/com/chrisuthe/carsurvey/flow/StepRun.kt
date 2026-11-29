@@ -109,6 +109,11 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
         if (phase == Phase.WATCHING && atMs in startedMs..endsAtMs) interrupt()
     }
 
+    /** The tester is elsewhere. */
+    fun onLeft() {
+        if (phase == Phase.WATCHING) interrupt()
+    }
+
     /** [currentId] is only for what begins by itself. */
     fun tick(nowMs: Long, steady: Boolean, currentId: Int? = null) {
         val s = stage

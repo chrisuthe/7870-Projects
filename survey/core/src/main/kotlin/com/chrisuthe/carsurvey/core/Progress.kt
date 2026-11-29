@@ -158,6 +158,8 @@ class Progress(private val file: File) {
         } catch (t: Throwable) {
             saving = false
             problemSet.add("progress: ${t.javaClass.simpleName}")
+            // What it failed at may come before the temp file: it tells the next start that something is missing.
+            try { part.createNewFile() } catch (_: Throwable) {}
         }
     }
 

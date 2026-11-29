@@ -44,8 +44,9 @@ private fun surveyOf(profileKey: String?, added: List<String>) =
  * called on that thread.
  *
  * Beside it there is the [LastFile], with the section that RESUME goes to and a second copy of the original id. If
- * the progress cannot be read the id comes from there, before any engine has it. If no id was read there, it is lost:
- * no id that comes later may become it. Whatever else goes wrong there ends in lost too.
+ * the progress has no id, or cannot be read, the id comes from there, or from what a save that did not end left,
+ * before any engine has it. If anything there cannot be read, or such a save left no id, it is lost: no id that
+ * comes later may become it. Whatever else goes wrong there ends in lost too.
  */
 internal class ProgressStore(
     private val dir: File,
@@ -104,13 +105,13 @@ internal class ProgressStore(
 
     private fun open(): Progress {
         dir.mkdirs()
+        val p = Progress(File(dir, PROGRESS))
         val names = try {
-            list(dir)
+            list(dir)?.toList() // After it was read: that moves a temp file into place which is the progress.
         } catch (t: Throwable) {
             problem(t)
             null
         }
-        val p = Progress(File(dir, PROGRESS))
         try {
             settleOriginal(p, names)
         } catch (t: Throwable) {
@@ -120,16 +121,34 @@ internal class ProgressStore(
         return p
     }
 
-    /** No original id yet: only if there is nothing at all, or a progress that can be read and says so. */
-    private fun settleOriginal(p: Progress, names: Array<String>?) {
-        val read = lastFile.read()
+    /**
+     * No original id yet: only if there is nothing at all, or if everything there is can be read and says so. An id
+     * that is only in a file beside the progress is the original, unless another file there says otherwise.
+     */
+    private fun settleOriginal(p: Progress, names: List<String>?) {
+        val read = lastFile.read(names.orEmpty())
         lastWritten = read.content?.takeIf { read.current }
         last = read.content ?: last
         if (p.originalId != null || p.originalLost) return
-        val beside = read.content?.original
-        val nothing = names != null && names.none { it.startsWith(PROGRESS) || it.startsWith(LastFile.NAME) }
-        val readable = names != null && p.problems.isEmpty() && File(dir, PROGRESS).isFile
-        if (beside != null) p.originalId = beside else if (!nothing && !readable) p.loseOriginal()
+        val beside = names.orEmpty().filter { it.startsWith(PROGRESS) && it != PROGRESS }.associateWith { readable(it) }
+        val ids = beside.values.mapNotNull { it?.originalId }.distinct()
+        val id = read.content?.original ?: ids.singleOrNull().takeIf { beside.values.none { it?.originalLost == true } }
+        if (id != null) {
+            p.originalId = id
+            return
+        }
+        val known = names ?: return p.loseOriginal()
+        val nothing = known.none { it.startsWith(PROGRESS) || it.startsWith(LastFile.NAME) }
+        // Saves that worked leave the progress and its .bak, and no temp file.
+        val ordinary = p.problems.isEmpty() && File(dir, PROGRESS).isFile && !read.unreadable && ids.isEmpty() &&
+            beside.all { (name, other) -> name == BAK && other != null && !other.originalLost }
+        if (!nothing && !ordinary) p.loseOriginal()
+    }
+
+    /** Only to look into it: reading a file that is complete changes nothing. Null if it is not complete. */
+    private fun readable(name: String): Progress? {
+        val f = File(dir, name)
+        return Progress(f).takeIf { f.isFile && it.problems.isEmpty() }
     }
 
     private fun change(what: (Progress) -> Unit) = executor.execute {
@@ -195,5 +214,6 @@ internal class ProgressStore(
 
     private companion object {
         const val PROGRESS = "progress"
+        const val BAK = "progress.bak"
     }
 }

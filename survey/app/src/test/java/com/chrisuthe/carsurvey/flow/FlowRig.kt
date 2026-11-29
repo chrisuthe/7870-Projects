@@ -100,6 +100,7 @@ abstract class FlowRig {
         store.setProfile(profile)
         car.set(id = id, section = null)
         flow.isHeadUnit = true
+        flow.shown(true)
         flow.update()
         settle()
         assertEquals(Place.Home, flow.place)

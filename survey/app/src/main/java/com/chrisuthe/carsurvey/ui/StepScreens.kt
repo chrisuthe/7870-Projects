@@ -73,7 +73,7 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
 
     override fun running(): Page {
         val run = flow.step ?: return doneBefore()
-        val waiting = !flow.steady && (run.phase == Phase.READY || run.phase == Phase.INTERRUPTED)
+        val waiting = !flow.mayWatch && (run.phase == Phase.READY || run.phase == Phase.INTERRUPTED)
         return Page(
             step.label,
             buildList {
