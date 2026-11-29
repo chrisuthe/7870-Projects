@@ -159,7 +159,7 @@ class TouchReportTest : TouchRig() {
         t.takeBack()
         val next = another()
         next.resume()
-        assertEquals(known, line(rig = next))
+        assertEquals("and the press that it was of is not missing", known.replace(" id:", " againMaybe: true id:"), line(rig = next))
     }
 
     @Test fun `the bus threw, for the press and for the undo`() {
@@ -259,6 +259,25 @@ class TouchReportTest : TouchRig() {
         t.takeBack(); accepted(undo = true)
         said(TouchEvent.NotSent(test, true, no))
         assertEquals("UNSURE: $sent | no answer | stop none | no undo id: $l why: not answered", line())
+    }
+
+    @Test fun `killed in a press that repeats an answered test, and in its undo, without opening the run`() {
+        atTest(); press(); finish(220, 225); allowUndo(); t.answer(Answer.YES)
+        later(2_000)
+        t.takeBack()
+        assertEquals("WORKED: $sent | answered YES | stop none | undo may have been sent id: $l", line(rig = another()))
+        accepted(undo = true)
+        assertEquals("WORKED: $sent | answered YES | stop none | undo may have been sent id: $l", line(rig = another()))
+        finish(225, 220, undo = true)
+        t.next(); flow.back(); t.again(); later(2_000)
+        t.send()
+        val known = "WORKED: $sent | answered YES | stop none | undo sent, signal moved againMaybe: true id: $l"
+        assertEquals(known, line(rig = another()))
+        accepted()
+        assertEquals(known, line(rig = another()))
+        val next = another()
+        assertTrue(report(next).any { "stopped: killed in the watch" in it })
+        assertEquals("NOT SENT: Fan up | skipped id: $l why: stopped", line("Fan up", next))
     }
 
     @Test fun `with the answers of an earlier round it still says that`() {

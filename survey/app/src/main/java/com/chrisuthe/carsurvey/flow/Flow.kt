@@ -13,6 +13,8 @@ import com.chrisuthe.carsurvey.core.Tap
 import com.chrisuthe.carsurvey.core.TouchEvent
 import com.chrisuthe.carsurvey.core.TouchTest
 import com.chrisuthe.carsurvey.core.Trouble
+import java.util.Collections
+import java.util.WeakHashMap
 
 /** What the screens need of the recorder. None of it waits. */
 internal interface Car {
@@ -59,8 +61,11 @@ internal sealed interface News {
     data class Touch(val event: TouchEvent, override val atMs: Long) : News
 }
 
-/** How much of a run there is, in its latest round. [all] and [done] are without the tests, [skipped] is with them. */
-internal data class Count(val all: Int, val done: Int, val skipped: Int, val tests: Int = 0, val testsDone: Int = 0)
+/**
+ * How much of a run there is, in its latest round. [all] and [done] are without the tests, [skipped] is with them.
+ * [ended] if the tests have ended, and the tester was not shown that yet.
+ */
+internal data class Count(val all: Int, val done: Int, val skipped: Int, val tests: Int = 0, val testsDone: Int = 0, val ended: Boolean = false)
 
 /** Which screen is shown. */
 internal sealed interface Place {
@@ -289,6 +294,9 @@ internal class Flow(
         val s = state
         val id = s?.takeIf { it.connected }?.id
         noticeId(id)
+        // What a process before this one left, before any page can show or count it. It is asked of the store whether
+        // this process did it already: what is watched in this one was not killed.
+        if (snap.loaded && SETTLED.add(store)) tests.settleKills()
         if (place == Place.Loading) enter()
         if (s != null && s.fullRaw && s.id != null && s.id != tickedFor) car.fullRaw(false) // Given for another id than it fell on.
         logRaw(s)
@@ -462,7 +470,7 @@ internal class Flow(
         // What a stop leaves undone is not going to be done any more.
         val tested = all.filter { tests.settled(s, it, round) || tests.stopped(s) }
         val skipped = (done + tested).count { saved(s, it.id)?.outcome == Outcome.SKIPPED }
-        return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size)
+        return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size, ended = tests.mustShow(s))
     }
 
     private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round ->
@@ -786,7 +794,7 @@ internal class Flow(
         car.step(START, StepKind.END, "done")
         val resumed = allOf(s).firstOrNull { it.id == p.resume && !again }
         val first = resumed ?: firstLeft(s) ?: return endOfRun(s)
-        val toShow = resumed == null && first is Step.Touch && tests.mustShow(s)
+        val toShow = first is Step.Touch && tests.mustShow(s)
         enterStep(s, first, p.redo || toShow, id)
     }
 
@@ -1079,6 +1087,10 @@ internal class Flow(
     }
 
     companion object {
+        /** The stores, of which a process has one, whose kills are settled. */
+        private val SETTLED: MutableSet<ProgressStore> =
+            Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ProgressStore, Boolean>()))
+
         const val OTHER_CAR = "other"
         const val START = "start"
         const val RAW = "raw"

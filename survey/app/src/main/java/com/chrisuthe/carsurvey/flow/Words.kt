@@ -121,6 +121,7 @@ internal object Words {
     /** What a run has so far, as Home says it. The tests count apart. */
     fun progress(c: Count): String = when {
         c.done == 0 -> "not started"
+        c.ended && c.done == c.all -> "tests ended"
         c.done < c.all || c.testsDone < c.tests ->
             "✓ ${c.done} of ${c.all} done" + if (c.testsDone > 0 || (c.done == c.all && c.tests > 0)) ", tests ${c.testsDone} of ${c.tests}" else ""
         c.skipped > 0 -> "✓ done, ${c.skipped} skipped"
@@ -161,6 +162,7 @@ internal object Words {
             AnswerKeys.MOVED -> listOf(if (value == "true") "The signal changed" else "The signal did not change")
             AnswerKeys.ANSWER -> listOf("Did the car really change: " + plain(value))
             AnswerKeys.STOP -> listOf(stopped(value))
+            TouchSaves.AGAIN_MAYBE -> listOf("It may have been pressed once more. That was not watched.")
             AnswerKeys.UNDO -> listOf(if (answers[AnswerKeys.UNDO_MAYBE] == "true") "The undo may have been sent" else "It was undone")
             else -> emptyList()
         }
@@ -248,6 +250,7 @@ internal object Words {
     const val CYCLED = "Did you switch the ignition off, and on again?"
     const val TESTS_END = "Tests end for this run. Use the car's own controls."
     const val MAYBE = "The button may have been pressed once."
+    private const val UNDO_UNSEEN = "The undo may have been sent, but the car's answer was not seen."
     private const val UNDO_MAYBE = "The undo may have been sent."
     private const val FAILED = "The press may not have arrived."
     private const val UNDO_NOT_SENT = "The undo was not sent."
@@ -313,7 +316,7 @@ internal object Words {
         val r = v.undoResult
         return listOf(
             when {
-                r == null -> Said("The undo may have been sent, but the car's answer was not seen.", warn = true)
+                r == null -> Said(UNDO_UNSEEN, warn = true)
                 v.undoCut -> Said("The undo may have been sent, but the car's data was interrupted.", warn = true)
                 v.undoFailed -> Said("The undo may not have arrived. " + signal(v.test.code, r), warn = true)
                 r.moved && r.before != null && r.after != null && r.before != r.after -> Said("Undone: ${r.before} -> ${r.after}")
@@ -386,6 +389,7 @@ internal object Words {
             }
             TestPage.STOP -> {
                 add(Said(stopped(tests.stopReason(v.section)), strong = true))
+                if (tests.undoUnseen(v.section)) add(Said(UNDO_UNSEEN, strong = true))
                 add(Said(TESTS_END, strong = true))
                 if (v.result != null) add(Said("$label, one press."))
                 addAll(recorded(v))

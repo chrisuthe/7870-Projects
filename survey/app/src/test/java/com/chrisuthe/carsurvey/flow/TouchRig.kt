@@ -111,14 +111,15 @@ abstract class TouchRig : FlowRig() {
 
     /** Not a test class of its own: it reads what another one saved. */
     internal class Again : TouchRig() {
-        fun disk(before: TouchRig, change: (Progress) -> Unit) {
+        fun disk(before: TouchRig, change: (Progress) -> Unit, open: Boolean = true) {
             tmp.create()
             before.tmp.root.copyRecursively(tmp.root, overwrite = true)
             change(Progress(File(tmp.root, "progress")))
             now = before.now + 60_000
             store.load()
             car.set(id = l, section = null)
-            flow.isHeadUnit = true
+            while (slow && !store.snapshot.loaded) queue.removeFirst().run()
+            if (open) flow.isHeadUnit = true
             flow.shown(true)
             flow.update()
             settle()

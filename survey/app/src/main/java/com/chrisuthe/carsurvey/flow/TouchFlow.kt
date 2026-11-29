@@ -116,6 +116,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     /** Whether the tests of [s] have ended, and the tester was never shown that. */
     fun mustShow(s: SectionId): Boolean = saves.record(s).run { stopped != null && !shown }
 
+    /** Whether an undo was killed after they had ended. */
+    fun undoUnseen(s: SectionId): Boolean = saves.record(s).undoUnseen
+
     /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */
     fun testsOf(s: SectionId): List<Step.Touch> = saves.testsOf(s)
 
@@ -224,13 +227,14 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         logPage()
     }
 
-    /** A section was begun. What a process before this one left is known only here. */
+    /** Once in a process, before anything is shown. */
+    fun settleKills() = saves.settleKills()
+
+    /** A section was begun. */
     fun begun(s: SectionId) {
         leave()
         dropConfirmation()
         streak = DeadStreak()
-        val r = saves.record(s)
-        if (r.watching != null && presses.values.none { !it.over && it.visit.section == s }) saves.killed(s)
         if (saves.record(s).stopped != null) car.keepStopped(s)
     }
 
@@ -346,7 +350,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         // One of them says that the page is another one by now. It says to tap again, so not if a tap was taken since,
         // and not where there is nothing to tap.
         val still = if (drawn.page == TestPage.TEST) on.phase == TouchRun.Phase.READY else on.result != null && !on.undone && !otherPress
-        if (drawn == flow.drawn() || (why == Finger.No.PAGE_CHANGED && on === visit && still && hasButton)) on.notTaken = why
+        val here = drawn == flow.drawn() || (why == Finger.No.PAGE_CHANGED && on === visit && still)
+        if (here && hasButton) on.notTaken = why
     }
 
     /** YES, NO or NOT SURE. */
