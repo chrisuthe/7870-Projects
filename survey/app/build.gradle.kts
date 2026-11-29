@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 
 plugins {
@@ -35,6 +36,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    testImplementation(libs.junit)
 }
 
 // The permissions the spec allows, and nothing else.
@@ -49,7 +51,7 @@ val allowedPermissions = setOf(
 
 val checkManifest by tasks.registering {
     group = "verification"
-    description = "Fails unless the merged release manifest has one exported component, no receiver and only the allowed permissions."
+    description = "Fails unless the merged release manifest has the launcher activity as its one exported component, no receiver and only the allowed permissions."
     val manifest = layout.buildDirectory.file("intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml")
     dependsOn("processReleaseManifest")
     inputs.file(manifest)
@@ -62,23 +64,102 @@ val checkManifest by tasks.registering {
         val receivers = doc.getElementsByTagName("receiver").length
         if (receivers != 0) problems += "$receivers <receiver> element(s); none are allowed"
 
-        var exported = 0
-        for (tag in listOf("activity", "activity-alias", "service", "provider")) {
-            val nodes = doc.getElementsByTagName(tag)
-            for (i in 0 until nodes.length) {
-                if ((nodes.item(i) as org.w3c.dom.Element).getAttributeNS(ns, "exported") == "true") exported++
+        fun elements(tag: String) = doc.getElementsByTagName(tag).let { n ->
+            (0 until n.length).map { n.item(it) as org.w3c.dom.Element }
+        }
+
+        val exported = listOf("activity", "activity-alias", "service", "provider").flatMap(::elements)
+            .filter { it.getAttributeNS(ns, "exported") == "true" }
+        if (exported.size != 1) problems += "${exported.size} exported components; exactly 1 is allowed"
+        for (e in exported) {
+            val names = listOf("action", "category").flatMap { tag ->
+                val n = e.getElementsByTagName(tag)
+                (0 until n.length).map { (n.item(it) as org.w3c.dom.Element).getAttributeNS(ns, "name") }
+            }
+            val launcher = listOf("android.intent.action.MAIN", "android.intent.category.LAUNCHER")
+            if (e.tagName != "activity" || names != launcher) {
+                problems += "exported ${e.tagName} ${e.getAttributeNS(ns, "name")} is not just the launcher activity"
             }
         }
-        if (exported != 1) problems += "$exported exported components; exactly 1 is allowed"
 
-        val perms = doc.getElementsByTagName("uses-permission")
-        for (i in 0 until perms.length) {
-            val name = (perms.item(i) as org.w3c.dom.Element).getAttributeNS(ns, "name")
-            if (name !in allowedPermissions) problems += "permission $name is not in the allowed list"
+        for (tag in listOf("uses-permission", "uses-permission-sdk-23")) {
+            for (e in elements(tag)) {
+                val name = e.getAttributeNS(ns, "name")
+                if (name !in allowedPermissions) problems += "$tag $name is not in the allowed list"
+            }
         }
 
         if (problems.isNotEmpty()) throw GradleException("checkManifest failed:\n  " + problems.joinToString("\n  "))
     }
 }
 
-tasks.named("check") { dependsOn(checkManifest) }
+/** Kotlin source without its comments. */
+fun code(file: File): String =
+    file.readText().replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "").replace(Regex("""//.*"""), "")
+
+val checkSendSite by tasks.registering {
+    group = "verification"
+    description = "Fails unless one function of SyuBus writes commands, nothing else transacts, and the release APK has no FakeBus."
+    val sources = listOf("main", "debug", "release").map { layout.projectDirectory.dir("src/$it") }
+    val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+    dependsOn("assembleRelease")
+    inputs.files(sources)
+    inputs.file(apk)
+    doLast {
+        val problems = mutableListOf<String>()
+        val files = sources.flatMap { it.asFile.walk().filter { f -> f.isFile && f.extension in setOf("kt", "java") } }
+        val (bus, others) = files.partition { it.name == "SyuBus.kt" && "main" in it.relativeTo(projectDir).path }
+        for (f in others) {
+            val text = code(f)
+            if (Regex("""\btransact\b""").containsMatchIn(text)) problems += "${f.name} calls transact; only SyuBus may"
+            if ("TXN_CMD" in text) problems += "${f.name} uses TXN_CMD; only SyuBus may"
+        }
+
+        val text = bus.singleOrNull()?.let(::code).orEmpty()
+        val declared = Regex("""\bconst val TXN_CMD\b""").findAll(text).count()
+        if (declared != 1) problems += "TXN_CMD is declared $declared times in SyuBus; it must be once"
+        val functions = Regex("""\bfun (?:<[^>]*> )?(\w+)\(""").findAll(text).toList()
+        val users = Regex("""\bTXN_CMD\b""").findAll(text).map { it.range.first }
+            .filterNot { text.substring(0, it).endsWith("const val ") }
+            .map { at -> functions.lastOrNull { it.range.first < at }?.groupValues?.get(1) ?: "no function" }.toList()
+        if (users != listOf("send")) problems += "TXN_CMD is used in $users; it must be once, in send"
+        // Every call names its transaction, and each is made in one place: no other number can be a command.
+        val calls = Regex("""\btransact\b(?:\((\w+),)?""").findAll(text).map { it.groupValues[1] }.toList().sorted()
+        val expected = listOf("TXN_CMD", "TXN_GET_MODULE", "TXN_REGISTER", "TXN_UNREGISTER")
+        if (calls != expected) problems += "SyuBus calls transact with $calls; it must be $expected"
+
+        var hasBus = false
+        ZipFile(apk.get().asFile).use { zip ->
+            for (entry in zip.entries().asSequence().filter { it.name.endsWith(".dex") }) {
+                val bytes = zip.getInputStream(entry).use { it.readBytes() }.toString(Charsets.ISO_8859_1)
+                if ("FakeBus" in bytes) problems += "the release APK's ${entry.name} contains FakeBus"
+                if ("Lcom/chrisuthe/carsurvey/bus/SyuBus;" in bytes) hasBus = true
+            }
+        }
+        if (!hasBus) problems += "SyuBus is not in the release APK: this check reads the wrong thing"
+
+        if (problems.isNotEmpty()) throw GradleException("checkSendSite failed:\n  " + problems.joinToString("\n  "))
+    }
+}
+
+val checkInternal by tasks.registering {
+    group = "verification"
+    description = "Fails unless only core can make a GatedCommand or a GateResult.Allowed."
+    val core = rootProject.layout.projectDirectory.dir("core/src/main/kotlin/com/chrisuthe/carsurvey/core")
+    val classes = mapOf("GatedCommand.kt" to "class GatedCommand", "SendGate.kt" to "class Allowed")
+    inputs.files(classes.keys.map { core.file(it) })
+    doLast {
+        val problems = mutableListOf<String>()
+        for ((name, declaration) in classes) {
+            val text = code(core.file(name).asFile)
+            val head = Regex("""(\w+ )?""" + declaration + """\b *([\w ]*)\(""").findAll(text).toList()
+            val good = head.size == 1 && head[0].groupValues[1] != "data " &&
+                head[0].groupValues[2] == "internal constructor" &&
+                Regex("""\bconstructor\b""").findAll(text).count() == 1
+            if (!good) problems += "$name: the only constructor of $declaration must be internal, and it no data class"
+        }
+        if (problems.isNotEmpty()) throw GradleException("checkInternal failed:\n  " + problems.joinToString("\n  "))
+    }
+}
+
+tasks.named("check") { dependsOn(checkManifest, checkSendSite, checkInternal) }

@@ -1,0 +1,140 @@
+package com.chrisuthe.carsurvey
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import com.chrisuthe.carsurvey.bus.BusFactory
+import com.chrisuthe.carsurvey.core.Engine
+import com.chrisuthe.carsurvey.core.EventLog
+import com.chrisuthe.carsurvey.core.LogThread
+import com.chrisuthe.carsurvey.core.PressJournal
+import com.chrisuthe.carsurvey.core.Progress
+import com.chrisuthe.carsurvey.core.SectionId
+import java.io.File
+import java.util.Collections
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * The only owner of the process' [Engine]. It is kept until its shutdown has returned true; only then is
+ * another one made, with a bus, a log, a progress and a journal of its own. So do not hold on to an engine:
+ * ask for it again for every section.
+ */
+object Recorder {
+    private class Held(val engine: Engine, val log: LogThread, val progress: Progress)
+
+    private val main = Handler(Looper.getMainLooper())
+    private val background =
+        Executors.newSingleThreadExecutor { Thread(it, "survey-recorder").apply { isDaemon = true } }
+    private val own: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
+    private val asking = AtomicBoolean()
+
+    @Volatile
+    private var app: Context? = null
+
+    /** A copy: asking the progress itself would wait for its disk. */
+    @Volatile
+    private var progressProblems: List<String> = emptyList()
+
+    private val keeper = Keeper(::make, ::shutDown) { Thread.sleep(RETRY_MS) }
+
+    /** True once it is known that this is not a head unit: there is no bus, and so no engine. */
+    @Volatile
+    var unsupported = false
+        private set
+
+    /** The engine there is, if there is one; it may be shutting down, and then starts nothing more. Never waits. */
+    val current: Engine? get() = keeper.current?.engine
+
+    /** The progress of [current]. There may be no other on its file. */
+    val progress: Progress? get() = keeper.current?.progress
+
+    /** What went wrong since the process started. Never waits; what the progress says may be one call old. */
+    val problems: List<String>
+        get() {
+            val h = keeper.current
+            if (h != null && asking.compareAndSet(false, true)) {
+                background.execute {
+                    asking.set(false)
+                    progressProblems = h.progress.problems
+                }
+            }
+            return (synchronized(own) { own.toList() } + h?.log?.problems.orEmpty() + progressProblems).distinct()
+        }
+
+    internal fun problem(text: String) {
+        own.add(text)
+    }
+
+    fun filesDir(context: Context): File = File(context.filesDir, "survey")
+
+    /**
+     * The engine, made if there is none. Null if this is not a head unit, or if it could not be made (see
+     * [problems]). It waits for the disk, and for an engine that is being shut down. But not on the main
+     * thread: there it gives what there is, or null. Use [getAsync] there.
+     */
+    fun get(context: Context): Engine? {
+        val a = context.applicationContext
+        app = a
+        if (Looper.myLooper() == Looper.getMainLooper()) return keeper.live?.engine
+        val engine = try {
+            keeper.get()?.engine
+        } catch (t: Throwable) {
+            problem("recorder: ${t.javaClass.simpleName}")
+            null
+        }
+        // Only now can the service see it, and a press that was open from the start changes no state.
+        if (engine != null) main.post { RecorderService.update(a) }
+        return engine
+    }
+
+    /** As [get], without waiting. [onReady] is called on the main thread. */
+    fun getAsync(context: Context, onReady: (Engine?) -> Unit) {
+        val a = context.applicationContext
+        background.execute {
+            val engine = get(a)
+            main.post { onReady(engine) }
+        }
+    }
+
+    /** Starts recording [section], with the service. Call it while the app is on the screen. */
+    fun startSection(context: Context, section: SectionId) {
+        RecorderService.start(context)
+        getAsync(context) { it?.startSection(section) }
+    }
+
+    /** Never waits: it is tried on a thread of its own until it works. */
+    internal fun release() = keeper.release()
+
+    private fun make(): Held? {
+        val context = checkNotNull(app)
+        val bus = BusFactory.create(context, ::problem)
+        unsupported = bus == null
+        if (bus == null) return null
+        val dir = filesDir(context)
+        dir.mkdirs()
+        val clock = AndroidClock(context)
+        val log = LogThread(EventLog(dir, { dir.usableSpace }), clock)
+        try {
+            val progress = Progress(File(dir, "progress"))
+            val engine = Engine(bus, PressJournal(File(dir, "press")), log, progress, clock)
+            engine.addObserver(RecorderService.Watcher(context))
+            engine.start()
+            return Held(engine, log, progress)
+        } catch (t: Throwable) {
+            log.close(RETRY_MS) // No engine has it, and nothing was written yet.
+            throw t
+        }
+    }
+
+    private fun shutDown(h: Held): Boolean {
+        val down = h.engine.shutdown()
+        if (down) {
+            own.addAll(h.log.problems)
+            own.addAll(h.progress.problems)
+        }
+        return down
+    }
+
+    private const val RETRY_MS = 5_000L
+}
