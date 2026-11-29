@@ -13,6 +13,7 @@ import com.chrisuthe.carsurvey.core.PressJournal
 import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.core.Progress
 import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.core.Tap
 import com.chrisuthe.carsurvey.core.TouchEvent
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -253,8 +254,9 @@ class FakeBusTest {
         eventually("id") { engine.state.id == ids[0] && engine.state.values[65] != null }
         engine.startSection(SectionId.CURRENT)
         Thread.sleep(200)
-        engine.confirm(Confirm.entries.toSet())
-        engine.touch(cts.touches.first { it.key == "temp_up" })
+        val tap = Tap(1, SectionId.CURRENT, 1507707)
+        engine.confirm(Confirm.entries.toSet(), tap)
+        engine.touch(cts.touches.first { it.key == "temp_up" }, tap)
         eventually("finished") { touches.size == 2 }
         assertTrue(touches[0] is TouchEvent.Accepted)
         val result = (touches[1] as TouchEvent.Finished).result

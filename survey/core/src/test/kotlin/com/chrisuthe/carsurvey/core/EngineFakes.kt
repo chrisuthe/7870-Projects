@@ -19,6 +19,11 @@ internal fun eventually(what: String, condition: () -> Boolean) {
     }
 }
 
+/** A tap on a page that shows how it is now. */
+internal fun Engine.tap(no: Long = 0) = Tap(no, state.section ?: SectionId.CURRENT, vehicle.id ?: 0)
+internal fun Engine.confirm(items: Set<Confirm>) = confirm(items, tap())
+internal fun Engine.touch(test: TouchTest) = touch(test, tap())
+
 /** Call it to wait in it until [open]. */
 internal class Block : () -> Unit {
     private val entered = CountDownLatch(1)

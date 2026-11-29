@@ -123,13 +123,13 @@ class EngineTest {
 
         fun next(): TouchEvent = touches.poll(WAIT_S, TimeUnit.SECONDS) ?: error("no touch event")
         fun touch(test: TouchTest = tempUp): TouchEvent { engine.touch(test); return next() }
-        fun undo(): TouchEvent { engine.undo(); return next() }
-        fun refused(why: Refusal, test: TouchTest = tempUp, undo: Boolean = false) = TouchEvent.Refused(test, undo, why)
+        fun undo(test: TouchTest = tempUp): TouchEvent { engine.undo(test, engine.tap()); return next() }
+        fun refused(why: Refusal, test: TouchTest = tempUp, undo: Boolean = false) = TouchEvent.Refused(test, undo, why, 0)
         fun closed() { eventually("closed") { !engine.sequencer.open }; sync() }
 
         /** A press that is accepted, sent and released. */
         fun pressed(test: TouchTest = tempUp) {
-            assertEquals(TouchEvent.Accepted(test, false), touch(test))
+            assertEquals(TouchEvent.Accepted(test, false, 0), touch(test))
             closed()
         }
 
@@ -172,7 +172,7 @@ class EngineTest {
         /** A press whose release never works, so it stays open. */
         fun openAndIdle() {
             bus.onSend = { if (it.value == 0) throw IOException("no") }
-            assertEquals(TouchEvent.Accepted(tempUp, false), touch())
+            assertEquals(TouchEvent.Accepted(tempUp, false, 0), touch())
             eventually("gave up") { steps().any { "stays open" in it } }
         }
     }
@@ -205,7 +205,7 @@ class EngineTest {
         val caller = thread(isDaemon = true) {
             val e = r.engine
             e.touched(); e.setFullRaw(true); e.step("s", StepKind.TAP, ""); e.confirm(cts.confirms); e.touch(tempUp)
-            e.undo(); e.onGps(0f, null); e.testerPowerCycled(); e.startSection(SectionId.AUDIO); e.endSection()
+            e.undo(tempUp, r.engine.tap()); e.onGps(0f, null); e.testerPowerCycled(); e.startSection(SectionId.AUDIO); e.endSection()
             e.addObserver(r); e.removeObserver(r); e.start(); e.state
         }
         caller.join(5_000)
@@ -844,7 +844,7 @@ class EngineTest {
         val taps = List(2) { thread(isDaemon = true) { barrier.await(); r.engine.touch(tempUp) } }
         taps.forEach { it.join(5_000) }
         assertEquals(
-            setOf(TouchEvent.Accepted(tempUp, false), r.refused(Refusal.TOO_SOON)),
+            setOf(TouchEvent.Accepted(tempUp, false, 0), r.refused(Refusal.TOO_SOON)),
             setOf(r.next(), r.next()),
         )
         r.closed()
@@ -890,7 +890,7 @@ class EngineTest {
     private fun Rig.heldAtTheJournal(): Block {
         val b = block()
         journal.hook = { if (Thread.currentThread().name == "press-sender") b() }
-        assertEquals(TouchEvent.Accepted(tempUp, false), touch())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), touch())
         b.awaitEntered()
         return b
     }
@@ -911,7 +911,7 @@ class EngineTest {
             b.open()
             r.closed()
             r.tick(5_000)
-            assertEquals(name, TouchEvent.NotSent(tempUp, false), r.next())
+            assertEquals(name, TouchEvent.NotSent(tempUp, false, 0), r.next())
             assertEquals(name, 0, r.bus.sends.size)
             r.down()
         }
@@ -949,7 +949,7 @@ class EngineTest {
         b.open()
         r.closed()
         r.tick()
-        assertEquals(TouchEvent.NotSent(tempUp, false), r.next())
+        assertEquals(TouchEvent.NotSent(tempUp, false, 0), r.next())
         assertFalse(r.state.touching)
         assertNull(r.state.undoAllowed)
         r.down()
@@ -967,7 +967,7 @@ class EngineTest {
         assertTrue(r.state.touching)
         assertEquals(0, r.touches.size)
         r.tick(1)
-        assertEquals(TouchEvent.NotSent(tempUp, false), r.next())
+        assertEquals(TouchEvent.NotSent(tempUp, false, 0), r.next())
     }
 
     @Test fun `the watch starts with the values from before the press, even when the car answers inside the send`() {
@@ -1017,6 +1017,7 @@ class EngineTest {
         assertFalse(r.state.touching)
         assertTrue(r.state.stopped)
         assertNull(r.state.undoAllowed)
+        assertEquals(TouchEvent.NotWatched(tempUp, false, 0), r.touches.poll())
         assertEquals(emptyList<TouchEvent>(), r.touches.toList())
         r.tick(2_000)
         assertEquals(r.refused(Refusal.STOPPED), r.touch())
@@ -1032,7 +1033,7 @@ class EngineTest {
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() }
         noWatch()
-        assertEquals(TouchEvent.Accepted(tempUp, true), r.undo())
+        assertEquals(TouchEvent.Accepted(tempUp, true, 0), r.undo())
         b.awaitEntered()
         clock.onElapsed = {}
         r.engine.endSection()
@@ -1042,7 +1043,7 @@ class EngineTest {
         r.section()
         assertTrue(r.state.stopped)
         assertNull(r.state.undoAllowed)
-        assertEquals(0, r.touches.size)
+        assertEquals(listOf(TouchEvent.NotWatched(tempUp, true, 0)), r.touches.toList())
         b.open()
         r.closed()
         r.down()
@@ -1068,7 +1069,7 @@ class EngineTest {
         val r = Rig(QUICK_DOG.copy(recoverWithinMs = 60_000)).ready()
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() }
-        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
         b.awaitEntered()
         r.value(27, 225)
         assertEquals(225, r.finish().after)
@@ -1090,7 +1091,7 @@ class EngineTest {
         assertEquals(0, r.touches.size)
         assertEquals(StopReason.DEFROST, r.finish().stop)
         assertEquals(r.refused(Refusal.STOPPED, fanUp), r.touch(fanUp))
-        assertEquals(TouchEvent.Accepted(tempUp, true), r.undo())
+        assertEquals(TouchEvent.Accepted(tempUp, true, 0), r.undo())
         r.closed()
         assertEquals(listOf(press, release, 2 to 1, 2 to 0), r.bus.sent())
         r.down()
@@ -1167,24 +1168,22 @@ class EngineTest {
         r.pressed()
         r.value(27, 225)
         r.finish()
-        assertEquals(TouchEvent.Accepted(tempUp, true), r.undo())
+        assertEquals(TouchEvent.Accepted(tempUp, true, 0), r.undo())
         assertNull(r.state.undoAllowed)
         r.closed()
         r.value(27, 220)
         r.tick(5_000)
         assertEquals(
-            TouchEvent.Finished(tempUp, true, TouchWatch.Result(225, 220, true, null, true)), r.next(),
+            TouchEvent.Finished(tempUp, true, TouchWatch.Result(225, 220, true, null, true), false, 0), r.next(),
         )
         assertNull(r.state.undoAllowed)
         assertEquals(r.refused(Refusal.NOT_ON_LIST, undo = true), r.undo())
         assertEquals(listOf(press, release, 2 to 1, 2 to 0), r.bus.sent())
     }
 
-    @Test fun `an undo with nothing ever touched does nothing`() {
+    @Test fun `an undo with nothing ever touched is refused`() {
         val r = Rig().ready()
-        r.engine.undo()
-        r.sync()
-        assertEquals(0, r.touches.size)
+        assertEquals(r.refused(Refusal.NOT_ON_LIST, undo = true), r.undo())
         assertEquals(0, r.bus.sends.size)
     }
 
@@ -1238,7 +1237,7 @@ class EngineTest {
         val r = Rig().ready()
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() }
-        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
         b.awaitEntered()
         r.bus.id(H)
         r.bus.id(L)
@@ -1264,6 +1263,172 @@ class EngineTest {
         assertFalse(result.undoAllowed)
         assertTrue(r.state.stopped)
         assertNull(r.state.undoAllowed)
+    }
+
+    // What a tap says is compared with what there is when its turn comes.
+
+    private fun tap(no: Long = 1, section: SectionId = SectionId.CURRENT, id: Int = L) = Tap(no, section, id)
+
+    @Test fun `a tap on a page that showed another id is refused, also if the state was late`() {
+        val r = Rig().ready()
+        val b = block()
+        r.bus.onRegister = { r.bus.onRegister = {}; b() }
+        r.bus.later { onEvent(7, 1000, intArrayOf(H), null, null) }
+        b.awaitEntered() // Between taking the id in and publishing it.
+        assertEquals(L, r.state.id)
+        r.engine.confirm(cts.confirms, tap())
+        clock.advance(1_500)
+        assertEquals(L, r.state.id)
+        r.engine.touch(tempUp, tap(2))
+        b.open()
+        assertEquals(TouchEvent.Refused(tempUp, false, Refusal.WRONG_ID, 2), r.next())
+        r.engine.touch(tempUp, tap(3, id = H))
+        assertEquals("nor was that confirmed", TouchEvent.Refused(tempUp, false, Refusal.NOT_CONFIRMED, 3), r.next())
+        assertEquals(0, r.bus.sends.size)
+    }
+
+    @Test fun `a confirmation for another id or section does nothing, and taking it back always works`() {
+        val r = Rig()
+        r.connect(H)
+        r.section()
+        r.engine.confirm(cts.confirms, tap(id = L))
+        assertEquals(r.refused(Refusal.NOT_CONFIRMED), r.touch())
+        r.engine.confirm(cts.confirms, tap(id = H, section = SectionId.added(1)))
+        assertEquals(r.refused(Refusal.NOT_CONFIRMED), r.touch())
+        r.confirm()
+        r.engine.confirm(emptySet(), tap(id = L, section = SectionId.added(1)))
+        assertEquals(r.refused(Refusal.NOT_CONFIRMED), r.touch())
+        assertEquals(0, r.bus.sends.size)
+    }
+
+    @Test fun `a tap on a page of another section is refused`() {
+        val r = Rig().ready()
+        r.engine.touch(tempUp, tap(1, SectionId.added(1)))
+        assertEquals(TouchEvent.Refused(tempUp, false, Refusal.NOT_CONFIRMED, 1), r.next())
+        r.pressed()
+        r.finish()
+        r.engine.undo(tempUp, tap(2, SectionId.added(1)))
+        assertEquals(TouchEvent.Refused(tempUp, true, Refusal.NOT_CONFIRMED, 2), r.next())
+        r.engine.undo(tempUp, tap(3, id = H))
+        assertEquals(TouchEvent.Refused(tempUp, true, Refusal.WRONG_ID, 3), r.next())
+        assertEquals(listOf(press, release), r.bus.sent())
+        assertEquals(tempUp, r.state.undoAllowed)
+    }
+
+    @Test fun `without a connection a tap is refused for that`() {
+        val r = Rig().ready()
+        r.bus.disconnect()
+        r.engine.touch(tempUp, tap())
+        assertEquals(TouchEvent.Refused(tempUp, false, Refusal.NOT_CONNECTED, 1), r.next())
+    }
+
+    @Test fun `every event says which tap it is for`() {
+        val r = Rig().ready()
+        val b = r.busy()
+        r.engine.touch(tempUp, tap(11))
+        r.engine.endSection()
+        clock.advance(4_000)
+        r.engine.startSection(SectionId.CURRENT)
+        r.engine.confirm(cts.confirms, tap(12))
+        clock.advance(1_000)
+        r.engine.touch(tempUp, tap(13))
+        b.open()
+        assertEquals(TouchEvent.Refused(tempUp, false, Refusal.TOO_SOON, 11), r.next())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 13), r.next())
+        r.closed()
+        r.tick(5_000)
+        assertEquals(13L, (r.next() as TouchEvent.Finished).no)
+        r.engine.undo(tempUp, tap(14))
+        assertEquals(TouchEvent.Accepted(tempUp, true, 14), r.next())
+        r.closed()
+        r.tick(5_000)
+        assertEquals(14L, (r.next() as TouchEvent.Finished).no)
+    }
+
+    @Test fun `what was not sent and what was not watched say it too`() {
+        val r = Rig().ready()
+        val b = block()
+        r.journal.hook = { if (Thread.currentThread().name == "press-sender") b() }
+        r.engine.touch(tempUp, tap(21))
+        assertEquals(TouchEvent.Accepted(tempUp, false, 21), r.next())
+        b.awaitEntered()
+        r.bus.value(1031, 30)
+        r.sync()
+        b.open()
+        r.closed()
+        r.tick(5_000)
+        assertEquals(TouchEvent.NotSent(tempUp, false, 21), r.next())
+        r.value(1031, 0)
+        noWatch()
+        r.engine.touch(tempUp, tap(22))
+        assertEquals(TouchEvent.Accepted(tempUp, false, 22), r.next())
+        eventually("sent") { r.bus.sent() == listOf(press, release) }
+        clock.onElapsed = {}
+        r.closed()
+        r.tick(5_000)
+        assertEquals(TouchEvent.NotWatched(tempUp, false, 22), r.next())
+        assertTrue(r.state.stopped)
+    }
+
+    @Test fun `what is finished says whether it was cut`() {
+        for ((name, change) in listOf<Pair<String, Rig.() -> Unit>>(
+            "not" to {},
+            "id" to { bus.id(H) },
+            "reconnect" to { bus.disconnect(); bus.connect(); bus.id(L) },
+            "disconnect" to { bus.disconnect() },
+        )) {
+            val r = Rig(name = name, journalFile = File(tmp.root, "press-$name")).ready()
+            r.pressed()
+            r.change()
+            r.tick(5_000)
+            assertEquals(name, name != "not", (r.next() as TouchEvent.Finished).cut)
+        }
+    }
+
+    @Test fun `an undo is refused if it names another test than the one that may be undone`() {
+        val r = Rig().ready()
+        r.pressed()
+        r.finish()
+        assertEquals(r.refused(Refusal.NOT_ON_LIST, fanUp, undo = true), r.undo(fanUp))
+        assertEquals(listOf(press, release), r.bus.sent())
+        assertEquals(tempUp, r.state.undoAllowed)
+        assertEquals(TouchEvent.Accepted(tempUp, true, 0), r.undo())
+    }
+
+    @Test fun `a section that is known to be stopped stays so, and no other one`() {
+        val r = Rig().ready()
+        r.engine.keepStopped(SectionId.added(1))
+        r.sync()
+        assertFalse(r.state.stopped)
+        r.engine.keepStopped(SectionId.CURRENT)
+        r.sync()
+        assertTrue(r.state.stopped)
+        assertEquals(r.refused(Refusal.STOPPED), r.touch())
+        r.section()
+        r.confirm()
+        assertEquals(r.refused(Refusal.STOPPED), r.touch())
+        assertEquals(0, r.bus.sends.size)
+    }
+
+    private fun set(o: Any, field: String, value: Any?) =
+        o.javaClass.getDeclaredField(field).apply { isAccessible = true }.set(o, value)
+
+    @Test fun `the second question compares the tap's section and id again`() {
+        val r = Rig().ready()
+        val b = r.heldAtTheJournal()
+        val allowed = r.pending().allowed
+        assertTrue(r.engine.touches.recheck(allowed))
+        for (other in listOf(SectionId.added(1), null)) {
+            set(r.engine, "section", other)
+            assertFalse("$other", r.engine.touches.recheck(allowed))
+        }
+        set(r.engine, "section", SectionId.CURRENT)
+        assertTrue(r.engine.touches.recheck(allowed))
+        set(r.pending(), "tap", tap(id = H))
+        assertFalse(r.engine.touches.recheck(allowed))
+        b.open()
+        r.closed()
+        assertEquals(0, r.bus.sends.size)
     }
 
     @Test fun `the second question is no on another id, even when that one was confirmed`() {
@@ -1312,7 +1477,7 @@ class EngineTest {
         r.connect()
         r.section()
         for (tap in listOf<Engine.() -> Unit>(
-            { touched() }, { step("s", StepKind.TAP, "") }, { touch(tempUp) }, { undo() },
+            { touched() }, { step("s", StepKind.TAP, "") }, { touch(tempUp) }, { undo(tempUp, this.tap()) },
             { confirm(cts.confirms) }, { startSection(SectionId.CURRENT) },
         )) {
             r.tick(THIRTY_MIN - 1)
@@ -1328,7 +1493,7 @@ class EngineTest {
         val r = Rig().ready()
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() }
-        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
         b.awaitEntered()
         r.tick(THIRTY_MIN)
         assertEquals(SectionId.CURRENT, r.state.section)
@@ -1365,7 +1530,7 @@ class EngineTest {
         val r = Rig(QUICK_DOG.copy(recoverWithinMs = 10_000)).ready()
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() }
-        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
         b.awaitEntered()
         r.value(28, 230)
         assertEquals(230, r.state.values[28])
@@ -1391,7 +1556,7 @@ class EngineTest {
         val r = Rig(QUICK_DOG).ready()
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() else throw IOException() }
-        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
         b.awaitEntered()
         r.finish()
         assertFalse(r.engine.shutdown())
@@ -1444,7 +1609,7 @@ class EngineTest {
         r.sync()
         assertFalse(r.engine.shutdown()) // what became of it is not known yet
         r.tick(6_000)
-        assertEquals(TouchEvent.NotSent(tempUp, false), r.next())
+        assertEquals(TouchEvent.NotSent(tempUp, false, 0), r.next())
         assertTrue(r.engine.shutdown())
         assertTrue("touch:temp_up SIGNAL not sent" in r.steps())
         assertEquals(0, r.bus.sends.size)
@@ -1463,7 +1628,7 @@ class EngineTest {
             b.open()
             r.closed()
             r.tick(6_000)
-            assertEquals(name, TouchEvent.NotSent(tempUp, false), r.next())
+            assertEquals(name, TouchEvent.NotSent(tempUp, false, 0), r.next())
             assertEquals(name, 0, r.bus.sends.size)
             r.down()
         }
@@ -1476,7 +1641,7 @@ class EngineTest {
         b.open()
         r.closed()
         r.tick(6_000)
-        assertEquals(TouchEvent.NotSent(tempUp, false), r.next())
+        assertEquals(TouchEvent.NotSent(tempUp, false, 0), r.next())
         assertEquals(0, r.bus.sends.size)
         b = r.heldAtTheJournal()
         r.tick(2_000)
@@ -1493,7 +1658,7 @@ class EngineTest {
         r.engine.touch(tempUp)
         clock.advance(1_500)
         busy.open()
-        assertEquals(TouchEvent.Accepted(tempUp, false), r.next())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.next())
         b.awaitEntered()
         clock.advance(501)
         b.open()
@@ -1510,7 +1675,7 @@ class EngineTest {
             val r = Rig(name = name, journalFile = File(tmp.root, "press-$name")).ready()
             val b = block()
             r.bus.onSend = { if (it.value == 1) b() }
-            assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+            assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
             b.awaitEntered()
             r.change()
             r.sync()
@@ -1641,7 +1806,7 @@ class EngineTest {
         disk.awaitEntered()
         val held = block()
         r.bus.onSend = { if (it.value == 1) held() else throw IOException() }
-        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
         held.awaitEntered()
         held.open()
         eventually("gave up") { r.bus.sends.size > 5 && r.inSequencer("jobRunning") == false }

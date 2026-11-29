@@ -9,6 +9,7 @@ import android.widget.EditText
 import com.chrisuthe.carsurvey.bus.FakeBus
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.core.Tap
 import com.chrisuthe.carsurvey.ui.Btn
 
 /** A long press on a title. All of it needs the fake car. */
@@ -43,9 +44,11 @@ internal object DebugMenu {
         Handler(Looper.getMainLooper()).postDelayed({
             val engine = Recorder.current
             val test = engine?.state?.profile?.touches?.firstOrNull()
-            if (engine != null && test != null) {
-                engine.confirm(Confirm.entries.toSet())
-                engine.touch(test)
+            val id = engine?.state?.id
+            if (engine != null && test != null && id != null) {
+                val tap = Tap(-1, SectionId.CURRENT, id)
+                engine.confirm(Confirm.entries.toSet(), tap)
+                engine.touch(test, tap)
             }
         }, 1_500)
     }

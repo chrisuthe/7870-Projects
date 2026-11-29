@@ -35,7 +35,7 @@ class Engine internal constructor(
     }
     private val gate = SendGate(vehicle)
     internal val filter = PrivacyFilter()
-    internal val touches = Touches(vehicle, gate, bus, memory, thread, log, clock, ::valuesNow, ::emit)
+    internal val touches = Touches(vehicle, gate, bus, memory, thread, log, clock, ::valuesNow, { section }, ::emit)
     internal val sequencer = try {
         PressSequencer(
             touches.sink, journal, clock::bootCount, touches::recheck, timings, clock::wallMs, touches::sequencerSays,
@@ -49,6 +49,7 @@ class Engine internal constructor(
     private val observers = ArrayList<EngineObserver>()
     private val values = HashMap<Int, Int>()
     private var valuesCopy: Map<Int, Int>? = null
+    @Volatile // Only read elsewhere, by the sender.
     private var section: SectionId? = null
     private var lastTapMs = 0L
     private var ticking = false
@@ -125,25 +126,33 @@ class Engine internal constructor(
         if (section != null) log.step(stepId, kind, text)
     }
 
-    /** Counts for what was known of the car at the time of this call, and from then. */
-    fun confirm(items: Set<Confirm>) {
+    /**
+     * Counts for what was known of the car at the time of this call, and from then, if that is still what [tap] says.
+     * No [items] take back what was given, whatever it says.
+     */
+    fun confirm(items: Set<Confirm>, tap: Tap) {
         val epoch = vehicle.epoch
         val given = items.toSet()
         post { now ->
             lastTapMs = now
-            if (vehicle.epoch == epoch) gate.confirm(given, now)
+            val same = vehicle.epoch == epoch && vehicle.id == tap.id && section == tap.section
+            if (same || given.isEmpty()) gate.confirm(given, now)
         }
     }
 
-    fun touch(test: TouchTest) = post { now ->
+    /** Refused unless the section and the id are still the ones that [tap] says. So is [undo]. */
+    fun touch(test: TouchTest, tap: Tap) = post { now ->
         lastTapMs = now
-        touches.touch(test, section, now)
+        touches.touch(test, section, tap, now)
     }
 
-    fun undo() = post { now ->
+    fun undo(test: TouchTest, tap: Tap) = post { now ->
         lastTapMs = now
-        touches.undo(section, now)
+        touches.undo(test, section, tap, now)
     }
+
+    /** The touch tests of [section] were stopped in an earlier process. It cannot be taken back. */
+    fun keepStopped(section: SectionId) = post { memory.stopped.add(section) }
 
     /** Written as module -1 code 1: cm/s, and accuracy in 10 cm or -1. Not a tap. */
     fun onGps(speedMps: Float, accuracyM: Float?) = post { now ->

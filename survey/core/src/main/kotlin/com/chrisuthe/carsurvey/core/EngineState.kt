@@ -1,12 +1,31 @@
 package com.chrisuthe.carsurvey.core
 
+/** A tap of the tester, with the section and the CAN id of the page that it was made on. [no] tells taps apart. */
+data class Tap(val no: Long, val section: SectionId, val id: Int)
+
+/** [no] is the tap's. Every accepted one ends with one of [NotSent], [Finished] and [NotWatched]. */
 sealed interface TouchEvent {
-    data class Refused(val test: TouchTest, val isUndo: Boolean, val why: Refusal) : TouchEvent
-    data class Accepted(val test: TouchTest, val isUndo: Boolean) : TouchEvent
+    val test: TouchTest
+    val isUndo: Boolean
+    val no: Long
+
+    data class Refused(
+        override val test: TouchTest, override val isUndo: Boolean, val why: Refusal, override val no: Long,
+    ) : TouchEvent
+
+    data class Accepted(override val test: TouchTest, override val isUndo: Boolean, override val no: Long) : TouchEvent
 
     /** It was accepted, but the press never went to the bus. */
-    data class NotSent(val test: TouchTest, val isUndo: Boolean) : TouchEvent
-    data class Finished(val test: TouchTest, val isUndo: Boolean, val result: TouchWatch.Result) : TouchEvent
+    data class NotSent(override val test: TouchTest, override val isUndo: Boolean, override val no: Long) : TouchEvent
+
+    /** [cut] if the connection or the id changed meanwhile: the [result] is only of what came before. */
+    data class Finished(
+        override val test: TouchTest, override val isUndo: Boolean, val result: TouchWatch.Result, val cut: Boolean,
+        override val no: Long,
+    ) : TouchEvent
+
+    /** It was sent, but nothing looked at what the car did. That counts as a stop. */
+    data class NotWatched(override val test: TouchTest, override val isUndo: Boolean, override val no: Long) : TouchEvent
 }
 
 /**

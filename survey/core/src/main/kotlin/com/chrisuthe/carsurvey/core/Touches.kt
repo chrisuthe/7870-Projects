@@ -42,6 +42,7 @@ internal class Touches(
     private val log: LogThread,
     private val clock: Clock,
     private val values: () -> Map<Int, Int>,
+    private val sectionNow: () -> SectionId?,
     private val emit: (TouchEvent) -> Unit,
 ) {
     /** One accepted touch. [status] is from before its press, so that the press does not refuse itself. */
@@ -49,6 +50,7 @@ internal class Touches(
         val allowed: GateResult.Allowed,
         val status: PressStatus,
         val section: SectionId,
+        val tap: Tap,
         val tappedMs: Long,
         val submittedMs: Long,
     ) {
@@ -76,7 +78,6 @@ internal class Touches(
     @Volatile
     var pending: Pending? = null
         private set
-    private var lastTouched: TouchTest? = null
 
     /** Set when a shutdown was asked for: nothing is accepted or pressed any more. */
     @Volatile
@@ -91,21 +92,19 @@ internal class Touches(
 
     fun stopped(section: SectionId?): Boolean = section != null && section in memory.stopped
 
-    /** [section] is the active one, or null. [tappedMs] is when the tap was made. */
-    fun touch(test: TouchTest, section: SectionId?, tappedMs: Long) =
-        ask(test, isUndo = false, section, tappedMs)
+    /** [section] is the active one, or null. [tappedMs] is when the [tap] was made. */
+    fun touch(test: TouchTest, section: SectionId?, tap: Tap, tappedMs: Long) =
+        ask(test, isUndo = false, section, tap, tappedMs)
 
-    /** Says nothing if there was never anything to undo. */
-    fun undo(section: SectionId?, tappedMs: Long) {
-        val test = undoAllowed ?: lastTouched ?: return
-        ask(test, isUndo = true, section, tappedMs)
-    }
+    fun undo(test: TouchTest, section: SectionId?, tap: Tap, tappedMs: Long) =
+        ask(test, isUndo = true, section, tap, tappedMs)
 
-    private fun ask(test: TouchTest, isUndo: Boolean, section: SectionId?, tappedMs: Long) {
+    private fun ask(test: TouchTest, isUndo: Boolean, section: SectionId?, tap: Tap, tappedMs: Long) {
         val now = clock.elapsedMs()
-        fun refuse(why: Refusal) = emit(TouchEvent.Refused(test, isUndo, why))
+        fun refuse(why: Refusal) = emit(TouchEvent.Refused(test, isUndo, why, tap.no))
         if (closing) return refuse(Refusal.LOCKED_OUT)
-        if (section == null) return refuse(Refusal.NOT_CONFIRMED)
+        if (section == null || section != tap.section) return refuse(Refusal.NOT_CONFIRMED)
+        if (vehicle.connected && vehicle.id != tap.id) return refuse(Refusal.WRONG_ID)
         if (pending != null || now - tappedMs > STALE_TAP_MS) return refuse(Refusal.TOO_SOON)
 
         val status = PressStatus(
@@ -115,16 +114,15 @@ internal class Touches(
             is GateResult.Refused -> return refuse(result.why)
             is GateResult.Allowed -> result
         }
-        pending = Pending(allowed, status, section, tappedMs, now) // Before the submit: the sender may ask at once.
+        pending = Pending(allowed, status, section, tap, tappedMs, now) // Before the submit: the sender may ask at once.
         if (!sequencer.submit(allowed)) {
             pending = null
             return refuse(if (sequencer.lockedOut) Refusal.LOCKED_OUT else Refusal.PRESS_OPEN)
         }
         memory.lastPressAtMs = now
-        lastTouched = test
         undoAllowed = null
         step(test, StepKind.SENT, if (isUndo) "undo accepted" else "accepted")
-        emit(TouchEvent.Accepted(test, isUndo))
+        emit(TouchEvent.Accepted(test, isUndo, tap.no))
     }
 
     private fun askGate(test: TouchTest, isUndo: Boolean, status: PressStatus, now: Long): GateResult =
@@ -141,6 +139,7 @@ internal class Touches(
         val p = pending ?: return false
         val now = clock.elapsedMs()
         if (p.allowed !== allowed || p.cancelled || closing || now - p.tappedMs > STALE_TAP_MS) return false
+        if (vehicle.id != p.tap.id || sectionNow() != p.tap.section) return false
         val again = askGate(allowed.test, allowed.isUndo, p.status, now)
         return again is GateResult.Allowed && again.test == allowed.test && again.isUndo == allowed.isUndo &&
             again.n == allowed.n && again.id == allowed.id
@@ -224,7 +223,7 @@ internal class Touches(
         } else if (now - p.submittedMs >= WINDOW_MS && !sequencer.open) {
             pending = null
             step(p.test, StepKind.SIGNAL, if (p.isUndo) "undo not sent" else "not sent")
-            emit(TouchEvent.NotSent(p.test, p.isUndo))
+            emit(TouchEvent.NotSent(p.test, p.isUndo, p.tap.no))
         }
     }
 
@@ -234,6 +233,7 @@ internal class Touches(
         memory.stopped.add(p.section)
         undoAllowed = null
         step(p.test, StepKind.SIGNAL, if (p.isUndo) "undo, sent, not watched" else "sent, not watched")
+        emit(TouchEvent.NotWatched(p.test, p.isUndo, p.tap.no))
     }
 
     private fun finish(p: Pending, now: Long) {
@@ -248,7 +248,7 @@ internal class Touches(
         val cut = if (p.watchCut) ", cut short" else ""
         val change = "${r.before ?: "?"} > ${r.after ?: "?"}, stop ${r.stop ?: "none"}$cut"
         step(p.test, StepKind.SIGNAL, if (p.isUndo) "undo, $change" else change)
-        emit(TouchEvent.Finished(p.test, p.isUndo, r))
+        emit(TouchEvent.Finished(p.test, p.isUndo, r, p.watchCut, p.tap.no))
     }
 
     private companion object {
