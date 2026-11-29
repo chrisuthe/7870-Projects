@@ -67,7 +67,7 @@ internal class ServicePolicy(private val out: Actions, private val nowMs: () -> 
     private var coming = 0
     private var comingUntilMs = 0L
 
-    /** The service is gone: the engine is not needed any more, as soon as nothing else needs it. */
+    /** The service is gone and so is the app: the engine goes as soon as nothing else needs it. */
     private var releaseWanted = false
     private var visible = 0
     private var hiddenSinceMs = nowMs()
@@ -109,7 +109,7 @@ internal class ServicePolicy(private val out: Actions, private val nowMs: () -> 
 
     fun onServiceDestroyed() = event {
         service = null
-        releaseWanted = true
+        releaseWanted = visible == 0 // On the screen the next section uses it.
     }
 
     /** Somebody else asked for the engine; [onAnswer] follows. */

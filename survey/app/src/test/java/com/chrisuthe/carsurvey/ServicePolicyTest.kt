@@ -95,7 +95,83 @@ class ServicePolicyTest {
         state(null)
         did("stop")
         destroyed()
+        did()
+    }
+
+    // The app on the screen keeps its engine
+
+    /** Records [s] on the engine that there is, until the service is gone. */
+    private fun aSection(s: SectionId) {
+        start(s)
+        assertEquals(listOf("start", "begin ${s.value}"), did)
+        state(s)
+        arrives()
+        answer()
+        later(60_000)
+        policy.endSection()
+        state(null)
+        destroyed()
+        assertEquals(listOf("start", "begin ${s.value}", "foreground", "ask", "end", "stop"), did)
+        did.clear()
+    }
+
+    @Test fun `with the app on the screen, sections follow each other on one engine`() {
+        opened()
+        aSection(a)
+        later(3_600_000)
+        did()
+        aSection(b)
+        later(3_600_000)
+        did()
+    }
+
+    @Test fun `left after that, it is released 60 s later, not before`() {
+        opened()
+        aSection(a)
+        policy.onActivityStopped()
+        assertEquals(60_000L, wakeIn)
+        later(59_999)
+        did()
+        later(1)
         did("release")
+    }
+
+    @Test fun `with the app not on the screen, the end of the service releases it at once`() {
+        recording()
+        policy.onActivityStopped()
+        later(1_000)
+        policy.endSection()
+        state(null)
+        later(ServicePolicy.EXPECT_MS)
+        did.clear()
+        destroyed()
+        did("release")
+    }
+
+    @Test fun `on the screen, nothing that ends with the service releases it, also later`() {
+        for (s in listOf(EngineView(Stage.LIVE, open = true), EngineView(Stage.LIVE, touching = true))) {
+            recording()
+            view = s
+            refuse = true
+            destroyed()
+            state(null)
+            later(3_600_000)
+            assertEquals(0, count("release"))
+            policy.onActivityStopped()
+            later(59_999)
+            assertEquals(0, count("release"))
+            refuse = false
+            did.clear()
+        }
+    }
+
+    @Test fun `on the screen, a service that goes while the engine is built does not release it`() {
+        policy.onActivityStarted()
+        arrives()
+        destroyed()
+        answer(EngineView(Stage.LIVE))
+        later(3_600_000)
+        assertEquals(0, count("release"))
     }
 
     @Test fun `the service follows a section that ended by itself`() {
@@ -131,6 +207,7 @@ class ServicePolicyTest {
         arrives()
         answer()
         did("foreground", "ask")
+        policy.onActivityStopped()
         state(null)
         did("stop")
         destroyed()
@@ -155,6 +232,7 @@ class ServicePolicyTest {
     @Test fun `destroyed while a touch is watched, the engine is kept until it is over`() {
         recording()
         later(ServicePolicy.EXPECT_MS)
+        policy.onActivityStopped()
         state(null, touching = true)
         refuse = true
         destroyed()

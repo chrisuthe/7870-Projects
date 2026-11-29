@@ -18,9 +18,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The only owner of the process' [Engine]. It is kept until its shutdown has returned true; only then is
- * another one made, with a bus, a log, a progress and a journal of its own. So do not hold on to an engine:
- * ask for it again for every section. When it is released, and all about the service, is decided by [policy],
- * on the main thread.
+ * another one made, with a bus, a log, a progress and a journal of its own. While the app is on the screen it is
+ * kept from section to section, but do not hold on to it: ask for it again for every section. When it is
+ * released, and all about the service, is decided by [policy], on the main thread.
  */
 object Recorder {
     private class Held(val engine: Engine, val log: LogThread, val progress: Progress)
