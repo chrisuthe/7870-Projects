@@ -20,8 +20,8 @@ internal class TouchScreen(host: MainActivity, private val place: Place.AtStep) 
     private val watching get() = btn("WATCHING", Look.GREY) {}
 
     /** The only two buttons that press something in the car. */
-    private val undo get() = listOfNotNull(finger("UNDO", "UNDO") { tests.takeBack() }.takeIf { tests.undoOffered })
-    private val send get() = finger("SEND ONE PRESS", "SEND") { tests.send() }
+    private val undo get() = listOfNotNull(finger("UNDO", "UNDO", Look.PLAIN) { tests.takeBack() }.takeIf { tests.undoOffered })
+    private val send get() = finger("SEND ONE PRESS", "SEND", Look.PRIMARY) { tests.send() }
 
     override val notices: Boolean get() = tests.page != TestPage.LOCKOUT
 

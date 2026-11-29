@@ -13,6 +13,7 @@ import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StepKind
 import com.chrisuthe.carsurvey.core.Tap
 import com.chrisuthe.carsurvey.core.TouchEvent
+import com.chrisuthe.carsurvey.core.TouchTest
 
 /** What is shown where a step would be, while the step is a touch test. */
 internal enum class TestPage {
@@ -48,9 +49,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     var visit: TouchRun? = null
         private set
 
-    /** "Did you switch the ignition off, and on again?" is asked. */
-    var asksCycled = false
-        private set
+    /** Where "Did you switch the ignition off, and on again?" was asked for. */
+    private var askedAt: Place? = null
 
     private val state: EngineState? get() = flow.state
 
@@ -58,6 +58,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
 
     /** Whether a press from before may still be held: then there is nothing but the lockout page. */
     val lockedOut: Boolean get() = state?.run { lockedOut || (open && !touching) } ?: false
+
+    /** Whether it is asked now. Another screen does not ask it. */
+    val asksCycled: Boolean get() = askedAt != null && askedAt == flow.place && state?.lockedOut == true
 
     /** Null if no touch test is shown, or if the run's own pages are: it has stopped, or the setting is another one. */
     val page: TestPage?
@@ -129,6 +132,10 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             }
         }
 
+    /** What the undo of [test] presses. */
+    fun undoLabel(test: TouchTest): String =
+        Profiles.ALL.flatMap { it.touches }.firstOrNull { it.n == test.undoN && it.code == test.code }?.label ?: test.label
+
     // ---- what happens by itself ----
 
     /** [atMs] is when the engine said it. */
@@ -139,6 +146,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             is TouchEvent.Refused -> {
                 if (p.over) return
                 p.over = true
+                watched(v)
                 v.refused(p.isUndo, e.why)
                 if (e.why == Refusal.NOT_CONFIRMED) dropConfirmation()
                 log(v, StepKind.SIGNAL, (if (p.isUndo) "undo " else "") + "refused: ${e.why.name}")
@@ -191,6 +199,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             // The engine refuses a tap that is older than 2 s, so nothing becomes of this one any more.
             if (p.over || p.accepted || state?.touching == true || nowMs() - p.tappedMs < NO_ANSWER_MS) continue
             p.over = true
+            watched(p.visit)
             p.visit.notSent(p.isUndo)
         }
         if (confirmedMs != null && !confirmed) dropConfirmation()
@@ -198,7 +207,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             dropConfirmation()
             visit?.let { if (it.pressed) it.heldUp = true }
         }
-        if (state?.lockedOut != true) asksCycled = false
+        if (!asksCycled) askedAt = null
         val s = flow.run?.section
         if (s != null && state?.section == s && state?.stopped == true && record(s).stopped == null && presses.values.none { !it.over }) {
             setRecord(s, record(s).copy(stopped = STOPPED))
@@ -220,8 +229,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     private fun killed(s: SectionId, key: String) {
         val id = "touch:$key"
         val old = flow.saved(s, id)
-        if (old != null && old.outcome != Outcome.DONE) {
-            flow.mark(s, id, Outcome.DONE, old.answers + mapOf(AnswerKeys.SENT to "true", WHY to KILLED))
+        if (old?.outcome != Outcome.DONE) {
+            val known = old?.answers.orEmpty() + common(flow.startOf(s).id, flow.startOf(s).again)
+            flow.mark(s, id, Outcome.DONE, known + mapOf(AnswerKeys.SENT to "true", WHY to KILLED))
         }
         val r = record(s)
         setRecord(s, r.copy(stopped = r.stopped ?: KILLED, watching = null))
@@ -389,6 +399,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         val no = ++lastNo
         lastTapMs = nowMs()
         presses[no] = Press(v, isUndo, nowMs())
+        setRecord(v.section, record(v.section).copy(watching = v.test.key)) // Before it is sent: there may be a kill.
         v.tapped(isUndo)
         logPage()
         return Tap(no, v.section, v.id)
@@ -504,12 +515,12 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
 
     /** I SWITCHED THE CAR OFF AND ON: asks once. */
     fun askCycled() {
-        if (state?.lockedOut == true) asksCycled = true
+        if (state?.lockedOut == true) askedAt = flow.place
     }
 
     fun cycled(yes: Boolean) {
         if (asksCycled && yes) car.powerCycled()
-        asksCycled = false
+        askedAt = null
     }
 
     // ---- what is said ----

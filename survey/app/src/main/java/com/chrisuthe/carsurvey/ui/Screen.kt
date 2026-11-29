@@ -82,7 +82,7 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
     protected fun btn(label: String, look: Look = Look.PLAIN, what: () -> Unit) = Btn(label, look, null, what)
 
     /** Presses something in the car. */
-    protected fun finger(label: String, name: String, what: () -> Unit) = Btn(label, Look.PRIMARY, name, what)
+    protected fun finger(label: String, name: String, look: Look, what: () -> Unit) = Btn(label, look, name, what)
 
     protected fun primary(label: String, what: () -> Unit) = btn(label, Look.PRIMARY, what)
 

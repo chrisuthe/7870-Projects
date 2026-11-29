@@ -2,6 +2,7 @@ package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.Profiles
+import com.chrisuthe.carsurvey.core.Progress
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StopReason
@@ -10,6 +11,7 @@ import com.chrisuthe.carsurvey.core.TouchTest
 import com.chrisuthe.carsurvey.core.TouchWatch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import java.io.File
 
 /** A [FlowRig] at the touch tests. What the engine would say is said by hand. */
 abstract class TouchRig : FlowRig() {
@@ -98,10 +100,10 @@ abstract class TouchRig : FlowRig() {
     }
 
     /** The app as it is after a kill: what is on the disk, and nothing else. */
-    internal fun another(): Again {
+    internal fun another(change: (Progress) -> Unit = {}): Again {
         val rig = Again()
         others += rig
-        rig.disk(this)
+        rig.disk(this, change)
         return rig
     }
 
@@ -109,9 +111,10 @@ abstract class TouchRig : FlowRig() {
 
     /** Not a test class of its own: it reads what another one saved. */
     internal class Again : TouchRig() {
-        fun disk(before: TouchRig) {
+        fun disk(before: TouchRig, change: (Progress) -> Unit) {
             tmp.create()
             before.tmp.root.copyRecursively(tmp.root, overwrite = true)
+            change(Progress(File(tmp.root, "progress")))
             now = before.now + 60_000
             store.load()
             car.set(id = l, section = null)
@@ -120,6 +123,13 @@ abstract class TouchRig : FlowRig() {
             flow.update()
             settle()
         }
+    }
+
+    /** As if it had never been marked. */
+    internal fun Progress.forget(step: String) {
+        val entries = Progress::class.java.getDeclaredField("entries").apply { isAccessible = true }.get(this) as MutableMap<*, *>
+        entries.keys.removeAll { (it as Pair<*, *>).second == step }
+        rawIncluded = rawIncluded // Which saves it.
     }
 
     internal fun at(s: SectionId, step: String) = progress.outcome(s, step)

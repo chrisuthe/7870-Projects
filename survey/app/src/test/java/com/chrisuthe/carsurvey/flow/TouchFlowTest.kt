@@ -404,6 +404,38 @@ class TouchFlowTest : TouchRig() {
         assertEquals("Signal 21: none -> 5", r(null, 5, true))
     }
 
+    @Test fun `every page says which button it is about, and UNDO what it presses`() {
+        atTest()
+        t.send()
+        assertTrue(text(), "Temperature up" in text())
+        accepted()
+        assertTrue(text(), "Temperature up" in text())
+        assertFalse("it may not have been sent yet", "was pressed" in text())
+        finish(220, 225)
+        assertTrue(text(), "Temperature up" in text())
+        assertFalse("UNDO" in text())
+        allowUndo()
+        assertTrue(text(), "UNDO presses Temperature down once." in text())
+        t.takeBack()
+        assertTrue(text(), "Temperature down" in text())
+        accepted(undo = true); allowUndo(null)
+        assertTrue(text(), "Temperature down" in text())
+        finish(225, 220, undo = true)
+        assertTrue(text(), "Temperature up" in text())
+        t.answer(Answer.YES)
+        t.again(); later(2_000); press(); finish(220, 225); allowUndo(); t.answer(Answer.YES)
+        t.takeBack(); accepted(undo = true); finish(225, 220, undo = true)
+        assertEquals(TestPage.UNDONE, t.page)
+        assertTrue(text(), "Temperature up" in text())
+        t.next(); flow.back()
+        assertEquals(TestPage.DONE_BEFORE, t.page)
+        assertTrue(text(), "Temperature up" in text())
+        repeat(5) { t.next(); if (t.page == TestPage.TEST) t.skip() }
+        for (id in tests) assertTrue(id, t.undoLabel(step(id)).isNotEmpty())
+        assertEquals("A/C", t.undoLabel(step("touch:ac")))
+        assertEquals("Fan down", t.undoLabel(step("touch:fan_up")))
+    }
+
     @Test fun `an event of another tap changes nothing on the page`() {
         atTest()
         t.send()
@@ -973,6 +1005,21 @@ class TouchFlowTest : TouchRig() {
         assertEquals(TestPage.CONFIRM, t.page)
     }
 
+    @Test fun `nor is it carried to another screen`() {
+        atTest()
+        car.state = car.state!!.copy(lockedOut = true); later(1)
+        t.askCycled()
+        val drawn = flow.drawn()
+        flow.home()
+        car.state = car.state!!.copy(lockedOut = true); later(1)
+        assertFalse(t.asksCycled)
+        flow.tap("YES", drawn, same = true) { t.cycled(true) }
+        t.cycled(true)
+        assertFalse("cycled" in car.did)
+        t.askCycled(); t.cycled(true)
+        assertTrue("cycled" in car.did)
+    }
+
     // Going through them
 
     @Test fun `done before, with NEXT and DO IT AGAIN, and the old answers stay until there are new ones`() {
@@ -1052,7 +1099,7 @@ class TouchFlowTest : TouchRig() {
         val mine = said.filter { it.startsWith("touch:temp_up ") }
         assertEquals("touch:temp_up START Temperature up", mine.first())
         assertEquals(1, mine.count { "never been tried" in it })
-        assertEquals(1, mine.count { "PROMPT Signal 27: 220 -> 225 Did the car really change?" in it })
+        assertEquals(1, mine.count { "PROMPT Temperature up, one press. Signal 27: 220 -> 225 Did the car really change?" in it })
         assertEquals("touch:temp_up END DONE", mine.last())
         assertTrue(said.indexOf("touch:temp_up END DONE") < said.indexOf("touch:temp_down START Temperature down"))
     }
@@ -1081,6 +1128,28 @@ class TouchFlowTest : TouchRig() {
             next.t.next()
         }
         assertEquals(Place.Finished(cur), next.flow.place)
+    }
+
+    @Test fun `killed right after the tap, before anything was said, it counts as sent`() {
+        atTest()
+        t.send()
+        val next = another()
+        next.resume()
+        assertEquals("killed in the watch", next.answers("tests")["stopped"])
+        assertEquals("true", next.answers("touch:temp_up")["sent"])
+        assertEquals(listOf(cur), next.car.kept)
+    }
+
+    @Test fun `but not after a refusal, nor after a tap that was given up, nor one that was not sent`() {
+        atTest()
+        t.send(); said(TouchEvent.Refused(test, false, Refusal.MOVING, no))
+        another().let { it.resume(); assertFalse(it.t.stopped(cur)) }
+        later(2_000)
+        t.send(); later(TouchFlow.NO_ANSWER_MS)
+        another().let { it.resume(); assertFalse(it.t.stopped(cur)) }
+        later(2_000)
+        t.send(); accepted(); said(TouchEvent.NotSent(test, false, no))
+        another().let { it.resume(); assertFalse(it.t.stopped(cur)); onStepOf(it, "touch:temp_up") }
     }
 
     @Test fun `killed at the question is no stop, and the test is still to be done`() {

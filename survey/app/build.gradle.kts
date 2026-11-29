@@ -210,7 +210,7 @@ val checkSendSite by tasks.registering {
         for (name in listOf("sendPress", "sendUndo")) only(name, """\b$name\b""", "Flow.kt", "Session.kt", "TouchFlow.kt")
         for (name in listOf("send", "takeBack")) {
             only("TouchFlow.$name", """\b$name`?\s*\(|::\s*`?$name\b""", "TouchFlow.kt", "TouchScreens.kt")
-            only("the button for $name", """finger\("", ""\) \{ tests\.$name\(\) \}""", "TouchScreens.kt")
+            only("the button for $name", """finger\("", "", \S+\) \{ tests\.$name\(\) \}""", "TouchScreens.kt")
         }
 
         var hasBus = false

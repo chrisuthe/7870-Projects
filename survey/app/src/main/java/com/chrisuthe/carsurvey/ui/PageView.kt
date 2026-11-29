@@ -90,7 +90,9 @@ internal class PageView(
             val y = if (before != null && now.labels == before.labels) scroll?.scrollY else null
             build(p, n)
             if (y != null && y > 0) scroll?.let { s -> s.post { s.scrollTo(0, y) } }
-            if (p.slow && before != null && now.labels != before.labels) hide() else hideOrShow()
+            val other = before != null && now.labels != before.labels
+            val asks = before != null && now.notice?.second.orEmpty() != before.notice?.second.orEmpty()
+            if ((p.slow && other) || asks) hide() else hideOrShow()
         }
         set(title, p.title)
         p.body.forEachIndexed { i, para -> set(paras[i], para.text) }
@@ -147,7 +149,7 @@ internal class PageView(
                 setPadding(dp(16), dp(8), dp(16), dp(8))
             }
             box.addView(text(20f, Color.WHITE).apply { text = n.text })
-            n.buttons.forEachIndexed { i, b -> box.addView(button(b) { notice?.buttons?.getOrNull(i) }, wide()) }
+            n.buttons.forEachIndexed { i, b -> box.addView(button(b) { notice?.buttons?.getOrNull(i) }.also(rows::add), wide().apply { topMargin = dp(8) }) }
             addView(box, wide())
         }
         title = text(26f, Color.WHITE).apply {
@@ -292,7 +294,7 @@ internal class PageView(
             Look.PLAIN -> PLAIN to Color.WHITE
             Look.GREY -> GREY to GREY_TEXT
         }
-        if (b.look == Look.PRIMARY) typeface = Typeface.DEFAULT_BOLD
+        typeface = if (b.look == Look.PRIMARY) Typeface.DEFAULT_BOLD else Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setTextColor(fore)
         background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), box(back), null)
     }

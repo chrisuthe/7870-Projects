@@ -112,6 +112,17 @@ class TouchReportTest : TouchRig() {
         assertTrue(report(next).any { "stopped: killed in the watch" in it })
     }
 
+    @Test fun `killed before what is known of the press was saved, it was sent all the same`() {
+        atTest(); press()
+        val next = another { p -> p.mark(cur, "touch:temp_up", com.chrisuthe.carsurvey.core.Outcome.SKIPPED, emptyMap()) }
+        next.resume()
+        assertTrue(line(rig = next), line(rig = next).startsWith("UNSURE: Temperature up | sent | ? > ?"))
+        // And with nothing saved of it at all, which only the order of two saves decides.
+        val none = another { it.forget("touch:temp_up") }
+        none.resume()
+        assertEquals("UNSURE: Temperature up | sent | ? > ? | no answer | stop none | no undo id: $l why: killed in the watch", line(rig = none))
+    }
+
     @Test fun `killed in the watch of the undo`() {
         atTest(); press(); finish(220, 225); allowUndo()
         t.takeBack(); accepted(undo = true)

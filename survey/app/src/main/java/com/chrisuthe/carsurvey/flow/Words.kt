@@ -299,6 +299,7 @@ internal object Words {
     /** What a page of the touch tests says, in order. */
     fun test(page: TestPage, v: TouchRun, tests: TouchFlow, state: EngineState?): List<Said> = buildList {
         val label = v.test.label
+        val undo = tests.undoLabel(v.test)
         v.notTaken?.let { add(Said(it.text, warn = true)) }
         v.refusal?.let { add(Said(refusal(it), warn = true)) }
         if (v.notSent) add(Said("It was not sent.", warn = true))
@@ -331,21 +332,25 @@ internal object Words {
                 add(Said(WARNING))
             }
             TestPage.PRESSING -> add(Said("Pressing: $label...", strong = true))
-            TestPage.UNDOING -> add(Said("Undoing: $label...", strong = true))
-            TestPage.WATCHING -> add(Said("$label was pressed once. Look at the car and listen.", strong = true))
-            TestPage.UNDO_WATCHING -> add(Said("$label is being undone with one press. Look at the car and listen.", strong = true))
+            TestPage.UNDOING -> add(Said("Undoing: $undo...", strong = true))
+            TestPage.WATCHING -> add(Said("$label, one press. Look at the car and listen.", strong = true))
+            TestPage.UNDO_WATCHING -> add(Said("To undo it: $undo, one press. Look at the car and listen.", strong = true))
             TestPage.OTHER_PRESS -> {
                 add(Said("The last press is still being watched.", strong = true))
                 add(Said(MINUTE))
             }
             TestPage.ASKING -> {
+                add(Said("$label, one press."))
                 if (result != null) add(Said(signal(v.test.code, result)))
                 addAll(undone(v))
                 add(Said(if (v.undone) CHANGED_BEFORE else CHANGED, strong = true))
             }
             TestPage.CUT -> add(Said("$INTERRUPTED The button was pressed once.", strong = true))
             TestPage.OFFER_STOP -> add(Said("The car does not seem to take these presses.", strong = true))
-            TestPage.UNDONE -> addAll(undone(v))
+            TestPage.UNDONE -> {
+                add(Said("$label, one press."))
+                addAll(undone(v))
+            }
             TestPage.RECORDED -> {
                 add(Said("Recorded: $label", strong = true))
                 addAll(recorded(v))
@@ -353,13 +358,15 @@ internal object Words {
             TestPage.STOP -> {
                 add(Said(stopped(tests.stopReason(v.section)), strong = true))
                 add(Said(TESTS_END, strong = true))
+                if (v.result != null) add(Said("$label, one press."))
                 addAll(recorded(v))
             }
             TestPage.DONE_BEFORE -> {
-                add(Said("Done before.", strong = true))
+                add(Said("$label: done before.", strong = true))
                 if (tests.stopped(v.section)) add(Said(stopped(tests.stopReason(v.section)) + " " + TESTS_END, strong = true))
             }
         }
+        if (tests.undoOffered) add(Said("UNDO presses $undo once."))
     }
 
     private fun recorded(v: TouchRun): List<Said> = buildList {
