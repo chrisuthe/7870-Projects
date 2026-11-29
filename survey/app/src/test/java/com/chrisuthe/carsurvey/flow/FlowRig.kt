@@ -131,9 +131,12 @@ abstract class FlowRig {
     internal class FakeUsage : Usage {
         override var allowed = false
         val reads = ArrayList<String>()
-        var done: ((UsageResult?) -> Unit)? = null
+        var done: ((UsageResult) -> Unit)? = null
+        var cleaned = 0
 
-        override fun read(events: Boolean, showAll: Boolean, onDone: (UsageResult?) -> Unit) {
+        override fun clean() { cleaned++ }
+
+        override fun read(events: Boolean, showAll: Boolean, onDone: (UsageResult) -> Unit) {
             reads += if (events) "read all names: $showAll" else "own only"
             done = onDone
         }

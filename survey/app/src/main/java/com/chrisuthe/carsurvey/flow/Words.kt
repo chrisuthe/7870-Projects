@@ -176,7 +176,7 @@ internal object Words {
             AnswerKeys.MOVED -> listOf(if (value == "true") "The signal changed" else "The signal did not change")
             AnswerKeys.ANSWER -> listOf("Did the car really change: " + plain(value))
             AnswerKeys.STOP -> listOf(stopped(value))
-            TouchSaves.AGAIN_MAYBE -> listOf("It may have been pressed once more. That was not watched.")
+            TouchSaves.AGAIN_MAYBE -> listOf("It may have been pressed once more. There is no answer for that.")
             AnswerKeys.UNDO -> listOf(if (answers[AnswerKeys.UNDO_MAYBE] == "true") "The undo may have been sent" else "It was undone")
             else -> emptyList()
         }
@@ -270,12 +270,15 @@ internal object Words {
                 "software and of this app.",
         ),
         when {
+            a.skipping -> Said("One moment...", strong = true)
             a.reading -> Said("Reading...", strong = true)
             a.screenMissing && !a.allowed -> Said("This unit has no such screen. Skip this one.", strong = true)
             !a.allowed -> Said("First tap OPEN USAGE ACCESS, choose Car Survey there, switch it on, and come back.", strong = true)
             else -> null
         },
-        Said("It could not be saved. Storage may be full. Tap READ IT NOW to try again.", warn = true).takeIf { a.failed },
+        Said("It could not be saved. Storage may be full. Tap READ IT NOW to try again.", warn = true).takeIf { a.failed == UsageResult.NotSaved },
+        Said("Nothing could be read. Tap READ IT NOW again, or skip this one.", warn = true).takeIf { a.failed == UsageResult.Nothing },
+        Said("What could be written without it was not saved. Storage may be full.", warn = true).takeIf { a.skipFailed },
         a.result?.let { Said("Saved: ${it.events} events.", strong = true) },
         Said("There were more than that. The newest ${UsageLines.MAX} are kept.").takeIf { a.result?.cut == true },
         a.before?.takeIf { a.result == null && !a.reading }?.let { Said("Done before: $it events. READ IT NOW reads it again.") },
@@ -335,7 +338,7 @@ internal object Words {
             ALONE, tone = t,
         )
         val tell = Stage.Tell("On the head unit's own sound screen, set $set Then come back.")
-        return if (t == Tone.entries.first()) listOf(tell, heard) else listOf(heard)
+        return listOf(tell, heard)
     }
 
     private fun radio() = Stage.Ask(
@@ -386,7 +389,7 @@ internal object Words {
     // ---- the touch tests ----
 
     const val WARNING = "This presses a real climate button in your car. Use the car's own controls if anything looks wrong."
-    private const val GPS_OFF = "GPS is off, so the app cannot check that the car is standing still. Make sure that it is."
+    private const val UNCHECKED = "so the app cannot check that the car is standing still. Make sure that it is."
     const val CYCLED = "Did you switch the ignition off, and on again?"
     const val TESTS_END = "Tests end for this run. Use the car's own controls."
     const val MAYBE = "The button may have been pressed once."
@@ -490,7 +493,11 @@ internal object Words {
             TestPage.INTRO -> {
                 add(Said("Next come the touch tests. The app can press a few climate buttons for you, one tap each, and you say what the car did."))
                 add(Said("This has never been tried on this car.", strong = true))
-                if (!tests.speedSeen) add(Said(GPS_OFF, warn = true))
+                when (tests.speed) {
+                    SpeedState.OFF -> add(Said("GPS is off, $UNCHECKED", warn = true))
+                    SpeedState.NO_SIGNAL -> add(Said("GPS has no signal yet, $UNCHECKED", warn = true))
+                    SpeedState.SEEN -> Unit
+                }
                 add(Said("Keep this app open, and a hand near the car's own controls. Nobody's hands in the vents or in the engine bay. You can stop at any time."))
             }
             TestPage.WAITING -> add(Said(WAITING, strong = true))

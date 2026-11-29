@@ -50,14 +50,6 @@ internal class PageView(
         fun notTaken(name: String, why: Finger.No, seen: Any)
     }
 
-    private data class Shape(
-        val paras: List<Style>, val fields: List<Field>, val ticks: Int, val list: List<Pair<String, Look>>,
-        val primary: List<Pair<String, Look>>, val others: List<Pair<String, Look>>,
-        val notice: Pair<String, List<String>>?, val status: Boolean,
-    ) {
-        val labels get() = (list + primary + others).map { it.first }
-    }
-
     private var shape: Shape? = null
     private var page: Page? = null
     private var notice: Notice? = null
@@ -66,6 +58,13 @@ internal class PageView(
     private var hiddenUntilMs = 0L
     private lateinit var title: TextView
     private val paras = ArrayList<TextView>()
+    private var parasOf: List<Style> = emptyList()
+    private lateinit var texts: LinearLayout
+
+    /** The buttons of the page, with what each of them is now and how it looks. */
+    private class Shown(val view: TextView, val now: () -> Btn?, var look: Look)
+
+    private val buttons = ArrayList<Shown>()
     private val rows = ArrayList<View>()
     private val ticks = ArrayList<CheckBox>()
     private var scroll: ScrollView? = null
@@ -89,11 +88,7 @@ internal class PageView(
         page = p
         keepScreenOn = p.stayOn
         notice = n
-        fun looks(b: List<Btn>) = b.map { it.label to it.look }
-        val now = Shape(
-            p.body.map { it.style }, p.fields, p.ticks.size, looks(p.list), looks(p.primary), looks(p.others),
-            n?.let { it.text to it.buttons.map { b -> b.label } }, p.status != null,
-        )
+        val now = Shape.of(p, n?.let { it.text to it.buttons.map { b -> b.label } })
         val before = shape
         if (now != before) {
             shape = now
@@ -105,6 +100,8 @@ internal class PageView(
             if ((p.slow && other) || asks) hide() else hideOrShow()
         }
         set(title, p.title)
+        fillTexts(p)
+        for (b in buttons) b.now()?.takeIf { it.look != b.look }?.let { b.look = it.look; b.view.paint(it.look) }
         p.body.forEachIndexed { i, para -> set(paras[i], para.text) }
         p.ticks.forEachIndexed { i, t ->
             set(ticks[i], t.label)
@@ -145,8 +142,8 @@ internal class PageView(
     private fun build(p: Page, n: Notice?) {
         generation++ // First: a button that is taken away from under a finger is told so meanwhile.
         removeAllViews()
-        paras.clear()
         rows.clear()
+        buttons.clear()
         ticks.clear()
         status = null
         if (built) builtMs = SystemClock.elapsedRealtime()
@@ -178,7 +175,11 @@ internal class PageView(
             orientation = VERTICAL
             setPadding(dp(16), 0, dp(16), dp(4))
         }
-        for (para in p.body) inner.addView(para(para.style).also(paras::add), wide())
+        texts = LinearLayout(context).apply { orientation = VERTICAL }
+        paras.clear()
+        parasOf = emptyList()
+        inner.addView(texts, wide())
+        fillTexts(p)
         for (f in p.fields) addField(inner, f)
         p.ticks.indices.forEach { i ->
             val box = CheckBox(context).apply {
@@ -233,6 +234,16 @@ internal class PageView(
         }
     }
 
+    /** The lines of text have a place of their own, so that they can change without the buttons. */
+    private fun fillTexts(p: Page) {
+        val styles = p.body.map { it.style }
+        if (styles == parasOf) return
+        parasOf = styles
+        texts.removeAllViews()
+        paras.clear()
+        for (style in styles) texts.addView(para(style).also(paras::add), wide())
+    }
+
     private fun para(style: Style) = when (style) {
         Style.BODY -> text(20f, SOFT)
         Style.STRONG -> text(24f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD }
@@ -283,11 +294,12 @@ internal class PageView(
     private fun inRow() = resources.configuration.let { if (it.screenHeightDp < LOW && it.screenWidthDp >= WIDE) 4 else 2 }
 
     private fun button(b: Btn, now: () -> Btn?): TextView {
-        fun still() = now()?.let { it.label == b.label && it.look == b.look && it.finger == b.finger } == true
+        fun still() = b.isStill(now(), page?.steady == true)
         if (b.finger != null) return fingerButton(b, b.finger, ::still) { now()?.action?.invoke() }
         return Button(context).apply {
             dress(b)
             setOnClickListener { if (ready() && still()) taps.tapped(b.label, taps.drawn, ::still) { now()?.action?.invoke() } }
+            buttons += Shown(this, now, b.look)
         }
     }
 
@@ -323,12 +335,16 @@ internal class PageView(
         gravity = Gravity.CENTER
         stateListAnimator = null
         setPadding(dp(12), dp(8), dp(12), dp(8))
-        val (back, fore) = when (b.look) {
+        paint(b.look)
+    }
+
+    private fun TextView.paint(look: Look) {
+        val (back, fore) = when (look) {
             Look.PRIMARY -> ACCENT to Color.BLACK
             Look.PLAIN -> PLAIN to Color.WHITE
             Look.GREY -> GREY to GREY_TEXT
         }
-        typeface = if (b.look == Look.PRIMARY) Typeface.DEFAULT_BOLD else Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = if (look == Look.PRIMARY) Typeface.DEFAULT_BOLD else Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setTextColor(fore)
         background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), box(back), null)
     }

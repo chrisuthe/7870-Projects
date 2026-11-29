@@ -13,6 +13,9 @@ internal interface SpeedSource {
     fun stop()
 }
 
+/** What there is of the speed: OFF also if it may not be used or is not there, NO_SIGNAL if it is on and says nothing. */
+internal enum class SpeedState { OFF, NO_SIGNAL, SEEN }
+
 /** Decides when the GPS is on: while the app is on the screen and something is recorded. */
 internal class GpsSwitch(
     private val source: SpeedSource,
@@ -30,6 +33,8 @@ internal class GpsSwitch(
 
     /** Whether there was a speed that the gate still looks at. */
     val gives: Boolean get() = on && lastMs?.let { nowMs() - it < FRESH_MS } ?: false
+
+    val state: SpeedState get() = if (gives) SpeedState.SEEN else if (on) SpeedState.NO_SIGNAL else SpeedState.OFF
 
     fun update(onScreen: Boolean, section: Boolean) {
         val wanted = onScreen && section && source.ready

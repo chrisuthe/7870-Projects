@@ -48,10 +48,10 @@ object Report {
         part("Unit") { unit(device) }
         part("CAN settings") { canSettings(progress, survey, device, listed, ::hasOutcome) }
         (known.exceptionOrNull() ?: extra.exceptionOrNull())?.let { e -> part("Runs") { throw e } }
-        for (s in listed.filter { it.isRun() && hasOutcome(it) }) {
+        for (s in listed.filter { it.isRun && hasOutcome(it) }) {
             part(runCatching { survey.title(s) }.getOrDefault(s.value)) { run(progress, survey, s) }
         }
-        for (s in listed.filter { !it.isRun() && hasOutcome(it) }) {
+        for (s in listed.filter { !it.isRun && hasOutcome(it) }) {
             part(runCatching { survey.title(s) }.getOrDefault(s.value)) {
                 for (id in progress.recorded(s)) stepBlock(progress, s, id, labelOf(survey, s, id))
             }
@@ -69,8 +69,6 @@ object Report {
         }
         return out.toString()
     }
-
-    private fun SectionId.isRun() = value.startsWith("run:")
 
     private fun unknown(progress: Progress) = if (progress.originalLost) "lost" else "not seen"
 
@@ -97,7 +95,7 @@ object Report {
         val orig = progress.originalId
         val now = device.ids.lastOrNull()
         val runs = (runCatching { survey.sections() }.getOrDefault(emptyList()) + SectionId.CURRENT + progress.recordedSections())
-            .distinct().filter { it.isRun() }
+            .distinct().filter { it.isRun }
         val mayNot = "WARNING: the original CAN setting may not have been put back."
         val head: String
         if (orig == null) {
@@ -148,7 +146,7 @@ object Report {
         line("Original: " + (progress.originalId?.let { idText(it) } ?: unknown(progress)))
         if (device.ids.isNotEmpty()) line("Reported by the box now: " + device.ids.joinToString(", ") { idText(it) })
         val raw = progress.rawIncluded
-        for (s in sections.filter { it.isRun() }) {
+        for (s in sections.filter { it.isRun }) {
             val ids = progress.idsSeen(s)
             if (ids.isEmpty() && !hasOutcome(s)) continue
             line(survey.title(s) + ":")

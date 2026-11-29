@@ -1566,7 +1566,7 @@ class TouchFlowTest : TouchRig() {
             assertEquals("$what: $tests", mapOf("stopped" to "killed in the watch"), tests)
             val lines = Words.saved(test)
             assertEquals("$lines", "The button was pressed once", lines.first())
-            assertTrue("$lines", "It may have been pressed once more. That was not watched." in lines)
+            assertTrue("$lines", "It may have been pressed once more. There is no answer for that." in lines)
             shownOnce(this, what, "The app was closed while a press was being watched, so the car's answer was not seen. The button may have been pressed once.")
             accepted("touch:recirc")
         }
@@ -1713,11 +1713,16 @@ class TouchFlowTest : TouchRig() {
         assertEquals(0, c.tests)
         assertFalse("there is no page that says it", c.ended)
         assertEquals("✓ done, 32 skipped", Words.progress(c))
-        val without = another()
-        without.flow.open(cur)
-        without.id(null, connected = false)
-        without.carryOn()
-        assertFalse(without.flow.count(cur).let { it.ended && it.tests == 0 })
+        val without = another { p ->
+            p.mark(ctsH, "start", Outcome.DONE, mapOf("id" to "$h", "withoutTests" to "false", "starts" to "$h:false"))
+            p.mark(ctsH, "tests", Outcome.DONE, mapOf("watching" to "fan_up"))
+        }
+        assertEquals("killed in the watch", without.progress.answers(ctsH, "tests")["stopped"])
+        assertTrue("it has them, and they ended", without.flow.count(ctsH).let { it.tests == 6 && it.ended })
+        without.flow.open(ctsH); without.flow.changing(); without.carryOn(); without.flow.startAgain()
+        without.onStep("snapshot")
+        assertEquals(0, without.flow.count(ctsH).tests)
+        assertFalse(without.flow.count(ctsH).ended)
     }
 
     @Test fun `a press that repeats an answered one says so from Accepted on`() {

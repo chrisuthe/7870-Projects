@@ -6,7 +6,14 @@ import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
 
 /** What came of reading which apps were used. */
-internal class UsageResult(val events: Int, val cut: Boolean, val access: Boolean)
+internal sealed interface UsageResult {
+    data class Saved(val events: Int, val cut: Boolean) : UsageResult
+    data object NoAccess : UsageResult
+
+    /** Android gave nothing. */
+    data object Nothing : UsageResult
+    data object NotSaved : UsageResult
+}
 
 /** Which apps were used, as Android tells it. */
 internal interface Usage {
@@ -15,9 +22,12 @@ internal interface Usage {
 
     /**
      * Reads it and writes the file, on a thread of its own. Without [events] only what is known of this app and the
-     * unit's start. Nothing is written if access is needed and not there. [onDone] comes later, with null if it failed.
+     * unit's start. [onDone] comes later.
      */
-    fun read(events: Boolean, showAll: Boolean, onDone: (UsageResult?) -> Unit)
+    fun read(events: Boolean, showAll: Boolean, onDone: (UsageResult) -> Unit)
+
+    /** Takes away what a write that was killed left, on the same thread. */
+    fun clean()
 }
 
 /** Apps and restarts. Nothing is recorded for it, and nothing is read without a tap. */
@@ -31,15 +41,28 @@ internal class AppsFlow(private val flow: Flow, private val usage: Usage) {
         private set
     var reading = false
         private set
-    var failed = false
+
+    /** What [read] came to on this visit, if it was not a result. */
+    var failed: UsageResult? = null
         private set
+
+    /** SKIP was tapped, and what it writes is not written yet. [reading] is true too. */
+    var skipping = false
+        private set
+
+    /** What it writes could not be written. */
+    var skipFailed = false
+        private set
+
+    /** What ends after the page was left says nothing on another visit. */
+    private var visit = 0
 
     /** The unit has no screen on which the access could be given. */
     var screenMissing = false
         private set
 
     /** What was read on this visit. */
-    var result: UsageResult? = null
+    var result: UsageResult.Saved? = null
         private set
 
     private val here: Boolean get() = flow.place == Place.Apps
@@ -52,10 +75,13 @@ internal class AppsFlow(private val flow: Flow, private val usage: Usage) {
     val before: String? get() = saved?.takeIf { it.outcome == Outcome.DONE }?.answers?.get(EVENTS)
 
     fun open() {
+        visit++
         showAll = false
-        failed = false
+        failed = null
+        skipFailed = false
         screenMissing = false
         result = null
+        usage.clean()
         look()
     }
 
@@ -77,14 +103,15 @@ internal class AppsFlow(private val flow: Flow, private val usage: Usage) {
         if (!here || reading || !allowed) return
         val all = showAll
         reading = true
-        failed = false
+        failed = null
+        skipFailed = false
         result = null
         usage.read(events = true, showAll = all) { r ->
             reading = false
             when {
-                r == null -> failed = true
-                !r.access -> allowed = false
-                else -> {
+                r is UsageResult.Nothing || r is UsageResult.NotSaved -> failed = r
+                r is UsageResult.NoAccess -> allowed = false
+                r is UsageResult.Saved -> {
                     result = r
                     val answers = mapOf(EVENTS to r.events.toString(), "cut" to r.cut.toString(), "allNames" to all.toString())
                     flow.mark(SectionId.APPS, Step.Apps.id, Outcome.DONE, answers)
@@ -96,9 +123,24 @@ internal class AppsFlow(private val flow: Flow, private val usage: Usage) {
     /** SKIP. What needs no access is written all the same. */
     fun skip() {
         if (!here || !canSkip) return
-        usage.read(events = false, showAll = false) {}
         flow.mark(SectionId.APPS, Step.Apps.id, Outcome.SKIPPED, emptyMap())
-        flow.home()
+        val mine = visit
+        reading = true
+        skipping = true
+        failed = null
+        skipFailed = false
+        usage.read(events = false, showAll = false) { r ->
+            reading = false
+            skipping = false
+            if (here && mine == visit) {
+                if (r is UsageResult.Saved) flow.home() else skipFailed = true
+            }
+        }
+    }
+
+    /** NEXT, after a SKIP whose file failed. */
+    fun next() {
+        if (here && skipFailed) flow.home()
     }
 
     fun page(): List<Said> = Words.apps(this)

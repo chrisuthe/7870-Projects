@@ -325,6 +325,163 @@ class SectionFlowTest : FlowRig() {
         assertEquals(5, said.filter { " PROMPT On the head unit's own sound screen" in it }.toSet().size)
     }
 
+    private fun tell(b: Balance) {
+        assertEquals("the page that asks for it", Phase.TELLING, s.phase)
+        assertTrue(s.stage.text, s.stage.text.startsWith("On the head unit's own sound screen, set "))
+        assertEquals(b, (s.step as Step.Sound).balance)
+    }
+
+    @Test fun `RESUME at a later tone asks for its setting again, also after it stopped by itself`() {
+        atTones()
+        flow.skip()
+        assertEquals("not again within the setting", Phase.PICKING, s.phase)
+        flow.home()
+        flow.resume(audio); flow.resumeNow()
+        onStep("tone:center:right")
+        tell(Balance.CENTER)
+        flow.told(); flow.skip()
+        onStep("tone:center:both")
+        assertEquals(Phase.PICKING, s.phase)
+        later(5_000); car.set(section = null); flow.update()
+        flow.resumeNow()
+        onStep("tone:center:both")
+        tell(Balance.CENTER)
+    }
+
+    @Test fun `SKIP on the page that asks skips one tone, and the next one asks`() {
+        atHome()
+        inSection(audio)
+        repeat(4) { flow.skip() }
+        for (t in Tone.entries) {
+            onStep("tone:center:${t.key}")
+            tell(Balance.CENTER)
+            flow.skip()
+            assertEquals(Outcome.SKIPPED, progress.outcome(audio, "tone:center:${t.key}"))
+        }
+        onStep("tone:front:left")
+        tell(Balance.FRONT)
+        assertNull("only that one tone", progress.outcome(audio, "tone:front:left"))
+    }
+
+    @Test fun `redo from looking through, and all again, ask for it`() {
+        atTones()
+        played(); flow.pick("FL"); flow.choose()
+        played(); flow.pick("FR"); flow.choose()
+        while (flow.place is Place.AtStep) { if (s.phase == Phase.TELLING) flow.told(); flow.skip() }
+        flow.back(); flow.open(audio); flow.lookThrough()
+        repeat(5) { flow.next() }
+        assertEquals("tone:center:right", (flow.place as Place.Look).step.id)
+        flow.redo(); flow.beginSection()
+        onStep("tone:center:right")
+        tell(Balance.CENTER)
+        flow.home(); flow.open(audio); flow.allAgain(); flow.beginSection()
+        repeat(4) { flow.skip() }
+        tell(Balance.CENTER)
+    }
+
+    @Test fun `DO IT AGAIN of one tone asks for it, unless it is still set`() {
+        atTones()
+        played(); flow.pick("FL"); flow.choose()
+        flow.back()
+        assertTrue(flow.doneBefore)
+        flow.redo()
+        assertEquals("it is still set", Phase.PICKING, s.phase)
+        flow.home(); flow.resume(audio); flow.resumeNow()
+        flow.back()
+        onStep("tone:center:left")
+        flow.redo()
+        tell(Balance.CENTER)
+    }
+
+    @Test fun `BACK over a change of setting asks for the earlier one, and then for the later one again`() {
+        atTones()
+        repeat(4) { played(); flow.pick("FL"); flow.choose() }
+        onStep("tone:front:left")
+        tell(Balance.FRONT)
+        flow.told()
+        flow.back()
+        onStep("tone:center:low")
+        flow.redo()
+        tell(Balance.CENTER)
+        flow.told()
+        played(); flow.pick("FR"); flow.choose()
+        onStep("tone:front:left")
+        tell(Balance.FRONT)
+    }
+
+    @Test fun `leaving the app and coming back keeps the page and what is set`() {
+        atTones()
+        flow.shown(false); later(60_000); flow.shown(true); flow.update()
+        assertEquals(Phase.PICKING, s.phase)
+        flow.skip()
+        assertEquals(Phase.PICKING, s.phase)
+    }
+
+    @Test fun `in a new process it is asked for again`() {
+        atTones()
+        flow.skip()
+        val store2 = ProgressStore(tmp.root, { it.run() }).also { it.load() }
+        val car2 = FakeCar().also { it.set(id = l, section = null) }
+        val again = Flow(car2, store2, permissions, device) { now }
+        again.isHeadUnit = true; again.shown(true); again.update()
+        again.resume(audio); again.resumeNow()
+        assertEquals("tone:center:right", (again.place as Place.AtStep).step.id)
+        assertEquals(Phase.TELLING, again.step!!.phase)
+    }
+
+    @Test fun `NEXT of the subwoofer's lead waits for something that is typed`() {
+        atHome()
+        inSection(audio)
+        repeat(2) { flow.skip() }
+        onStep("wiring:sub_lead")
+        for (empty in listOf(null, "", " \t ")) {
+            if (empty == null) flow.drafts.remove("step") else flow.drafts["step"] = empty
+            assertFalse(flow.mayWrite)
+            flow.write()
+            onStep("wiring:sub_lead")
+            assertEquals("what is typed stays", empty, flow.drafts["step"])
+        }
+        flow.drafts["step"] = " x"
+        assertTrue(flow.mayWrite)
+        flow.write()
+        assertEquals("x", answers("wiring:sub_lead", audio)["sub_lead"])
+        flow.home()
+        inCurrentRun()
+        flow.skip()
+        while (flow.step!!.step != Step.ClimateOffOn) flow.skip()
+        settle(); flow.go(); later(10_000)
+        assertEquals(Phase.WRITING, s.phase)
+        assertTrue("the runs' stay as they are", flow.mayWrite)
+        flow.write()
+        assertEquals(Phase.READY, s.phase)
+    }
+
+    @Test fun `SKIP keeps a note that was typed, and no ticks`() {
+        atHome()
+        inSection(audio)
+        flow.skip()
+        flow.drafts["step"] = " front goes to the amp "
+        flow.pick("FRONT")
+        flow.skip()
+        assertEquals(Outcome.SKIPPED, progress.outcome(audio, "wiring:rca"))
+        assertEquals(mapOf("note" to "front goes to the amp"), answers("wiring:rca", audio))
+        assertTrue(said.toString(), "wiring:rca ANSWER note=front goes to the amp" in said)
+        flow.back(); flow.skip()
+        assertEquals("a second SKIP does not take it away", mapOf("note" to "front goes to the amp"), answers("wiring:rca", audio))
+        onStep("wiring:sub_lead")
+        flow.drafts["step"] = "half an answer"
+        flow.skip()
+        assertEquals("that is no note", emptyMap<String, String>(), answers("wiring:sub_lead", audio))
+        flow.home()
+        inSection(radio)
+        flow.drafts["step"] = "no antenna"
+        flow.skip()
+        assertEquals(mapOf("note" to "no antenna"), answers("radio:fm", radio))
+        flow.drafts["step"] = "  "
+        flow.skip()
+        assertEquals(emptyMap<String, String>(), answers("radio:am", radio))
+    }
+
     @Test fun `a tap on PLAY plays the page's tone, and nothing else does`() {
         atTones()
         flow.update(); later(5_000)
@@ -382,12 +539,13 @@ class SectionFlowTest : FlowRig() {
         flow.home()
         flow.resume(audio); flow.resumeNow()
         assertEquals(1, a.level)
-        flow.louder(); flow.louder()
+        flow.told(); flow.louder(); flow.louder()
+        assertEquals(3, a.level)
         later(5_000)
         car.set(section = null); flow.update()
         flow.resumeNow()
         assertEquals("also after it stopped by itself", 1, a.level)
-        flow.play()
+        flow.told(); flow.play()
         assertEquals("play right 0.1", speaker.did.last { it.startsWith("play") })
     }
 

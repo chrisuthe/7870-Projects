@@ -95,6 +95,7 @@ internal open class StepScreen(host: MainActivity, place: Place.AtStep) : RunScr
             fields = if (writes(run)) listOf(Field("step", "Type it here")) else emptyList(),
             ticks = ticks(run),
             shortTicks = true,
+            steady = !section.isRun,
             primary = if (waiting) emptyList() else primaries(run),
             others = mine(run) + others(waiting),
             status = status(section),
@@ -134,12 +135,7 @@ internal open class StepScreen(host: MainActivity, place: Place.AtStep) : RunScr
         return listOf(Para(if (lines.isEmpty()) Words.NOTHING_CHANGED else "What changed:\n" + lines.joinToString("\n")))
     }
 
-    private fun writes(run: StepRun): Boolean = when (val s = run.stage) {
-        is Stage.Write -> run.phase == Phase.WRITING
-        is Stage.Ask -> run.phase == Phase.ASKING && s.note
-        is Stage.Pick -> run.phase == Phase.PICKING && s.note
-        else -> false
-    }
+    private fun writes(run: StepRun): Boolean = run.phase == Phase.WRITING || run.takesNote
 
     private fun ticks(run: StepRun): List<Tick> = (run.stage as? Stage.Pick)?.takeIf { run.phase == Phase.PICKING }?.options.orEmpty()
         .map { o -> Tick(o.label, o.value in run.picked, true) { flow.pick(o.value) } }
@@ -163,7 +159,7 @@ internal open class StepScreen(host: MainActivity, place: Place.AtStep) : RunScr
         Phase.READY -> if (run.stage is Stage.Wait) listOf(watching()) else listOf(primary("I'M DOING IT NOW") { flow.go() })
         Phase.INTERRUPTED -> listOf(primary("DO IT AGAIN") { flow.again() })
         Phase.ASKING -> (run.stage as Stage.Ask).options.map { o -> primary(o.label) { flow.answer(o.value) } }
-        Phase.WRITING -> listOf(primary("NEXT") { flow.write() })
+        Phase.WRITING -> listOf(if (flow.mayWrite) primary("NEXT") { flow.write() } else btn("NEXT", Look.GREY) {})
         Phase.RESULT -> listOf(primary("NEXT") { flow.nextPage() })
         Phase.WATCHING -> when {
             (run.stage as? Stage.Do)?.byHand != true -> listOf(watching())
@@ -199,7 +195,7 @@ internal class SoundScreen(host: MainActivity, place: Place.AtStep) : StepScreen
         return listOf(
             btn("QUIETER", look(audio.level > 1)) { flow.quieter() },
             btn("LOUDER", look(audio.level < AudioFlow.MAX_LEVEL)) { flow.louder() },
-            primary("PLAY") { flow.play() }, // It looks the same while it plays: another look would not take a tap for a moment.
+            primary("PLAY") { flow.play() },
             choose(),
         )
     }

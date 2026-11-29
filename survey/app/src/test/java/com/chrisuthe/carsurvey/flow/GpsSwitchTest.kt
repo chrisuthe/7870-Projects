@@ -147,12 +147,31 @@ class GpsSwitchTest : TouchRig() {
         val line = "GPS is off, so the app cannot check that the car is standing still. Make sure that it is."
         atTests()
         assertTrue(text(), line in text())
+        val noSignal = "GPS has no signal yet, so the app cannot check that the car is standing still. Make sure that it is."
         gps.ready = true; flow.update()
-        assertTrue("there is no speed yet", line in text())
+        assertTrue("on, and there is no speed yet", noSignal in text() && line !in text())
         gps.out!!(0f, 3f)
-        assertFalse(text(), line in text())
+        assertFalse(text(), line in text() || noSignal in text())
         later(5_000)
-        assertTrue(text(), line in text())
+        assertTrue(text(), noSignal in text() && line !in text())
+        gps.ready = false; flow.update()
+        assertTrue(text(), line in text() && noSignal !in text())
+    }
+
+    @Test fun `off, on without a signal, and seen`() {
+        assertEquals(SpeedState.OFF, switch.state)
+        gps.ready = true
+        switch.update(onScreen = true, section = true)
+        assertEquals(SpeedState.NO_SIGNAL, switch.state)
+        gps.out!!(0f, null)
+        assertEquals(SpeedState.SEEN, switch.state)
+        now += 5_000
+        assertEquals(SpeedState.NO_SIGNAL, switch.state)
+        switch.update(onScreen = true, section = false)
+        assertEquals(SpeedState.OFF, switch.state)
+        gps.fails = true
+        switch.update(onScreen = true, section = true)
+        assertEquals("it could not be started", SpeedState.OFF, switch.state)
     }
 
     @Test fun `who is refused for moving knows what to do`() {

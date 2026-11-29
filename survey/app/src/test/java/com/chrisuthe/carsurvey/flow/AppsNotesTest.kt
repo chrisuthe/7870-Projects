@@ -31,7 +31,7 @@ class AppsNotesTest : FlowRig() {
         inApps()
     }
 
-    private val some = UsageResult(events = 12, cut = false, access = true)
+    private val some = UsageResult.Saved(events = 12, cut = false)
 
     // Apps and restarts
 
@@ -105,7 +105,7 @@ class AppsNotesTest : FlowRig() {
 
     @Test fun `it says so if it was cut`() {
         ready()
-        a.read(); usage.done!!(UsageResult(200_000, cut = true, access = true))
+        a.read(); usage.done!!(UsageResult.Saved(200_000, cut = true))
         assertTrue(text(), "There were more than that. The newest 200000 are kept." in text())
         assertEquals("true", answers("apps", apps)["cut"])
     }
@@ -128,20 +128,21 @@ class AppsNotesTest : FlowRig() {
 
     @Test fun `if it fails it is not done, and can be tried again`() {
         ready()
-        a.read(); usage.done!!(null)
-        assertTrue(text(), "It could not be saved." in text())
+        a.read(); usage.done!!(UsageResult.NotSaved)
+        assertTrue(text(), "It could not be saved. Storage may be full. Tap READ IT NOW to try again." in text())
+        assertFalse(text(), "Nothing could be read." in text())
         assertNull(progress.outcome(apps, "apps"))
         a.read()
         assertFalse(text(), "It could not be saved." in text())
         usage.done!!(some)
         assertEquals(Outcome.DONE, progress.outcome(apps, "apps"))
-        a.read(); usage.done!!(null)
+        a.read(); usage.done!!(UsageResult.NotSaved)
         assertEquals("what there was stays", "12", answers("apps", apps)["events"])
     }
 
     @Test fun `access that is gone when it reads is not a result`() {
         ready()
-        a.read(); usage.done!!(UsageResult(0, cut = false, access = false))
+        a.read(); usage.done!!(UsageResult.NoAccess)
         assertFalse(a.allowed)
         assertNull(progress.outcome(apps, "apps"))
         assertTrue(text(), "OPEN USAGE ACCESS" in text())
@@ -152,11 +153,14 @@ class AppsNotesTest : FlowRig() {
         assertTrue(a.canSkip)
         a.skip()
         assertEquals(listOf("own only"), usage.reads)
-        assertEquals(Outcome.SKIPPED, progress.outcome(apps, "apps"))
+        assertEquals("it stays until that is written", Place.Apps, flow.place)
+        a.skip(); a.read()
+        assertEquals("once", listOf("own only"), usage.reads)
+        assertEquals("a kill meanwhile loses nothing", Outcome.SKIPPED, progress.outcome(apps, "apps"))
+        usage.done!!(UsageResult.Saved(0, cut = false))
         assertEquals(Place.Home, flow.place)
+        assertFalse(a.skipFailed)
         assertEquals("✓ done, 1 skipped", Words.progress(flow.count(apps)))
-        usage.done!!(UsageResult(0, cut = false, access = false))
-        assertEquals("nothing changes when it is written", Outcome.SKIPPED, progress.outcome(apps, "apps"))
 
         usage.allowed = true
         flow.open(apps)
@@ -168,7 +172,143 @@ class AppsNotesTest : FlowRig() {
         assertEquals(Place.Apps, flow.place)
     }
 
-    // The file
+    @Test fun `a SKIP whose file fails says so, with NEXT`() {
+        inApps()
+        a.skip(); usage.done!!(UsageResult.NotSaved)
+        assertEquals(Place.Apps, flow.place)
+        assertTrue(a.skipFailed)
+        assertTrue(text(), "What could be written without it was not saved. Storage may be full." in text())
+        assertEquals(Outcome.SKIPPED, progress.outcome(apps, "apps"))
+        a.next()
+        assertEquals(Place.Home, flow.place)
+        flow.open(apps)
+        assertFalse("it was of that visit", a.skipFailed)
+        a.next()
+        assertEquals("NEXT is nowhere else", Place.Apps, flow.place)
+    }
+
+    @Test fun `a SKIP that ends after the page was left takes nobody away from where they are`() {
+        inApps()
+        a.skip()
+        flow.home(); flow.open(apps)
+        usage.done!!(UsageResult.Saved(0, cut = false))
+        assertEquals(Place.Apps, flow.place)
+        assertFalse(a.reading)
+        a.skip()
+        flow.home(); flow.more()
+        usage.done!!(UsageResult.NotSaved)
+        assertEquals(Place.More, flow.place)
+        flow.back(); flow.open(apps)
+        assertFalse(a.skipFailed)
+    }
+
+    @Test fun `a reading that gave nothing is no result, and has a sentence of its own`() {
+        ready()
+        a.read(); usage.done!!(UsageResult.Nothing)
+        assertTrue(text(), "Nothing could be read. Tap READ IT NOW again, or skip this one." in text())
+        assertFalse(text(), "could not be saved" in text())
+        assertNull(progress.outcome(apps, "apps"))
+        assertTrue("SKIP stays", a.canSkip)
+        a.read()
+        assertFalse(text(), "Nothing could be read." in text())
+        usage.done!!(some)
+        a.read(); usage.done!!(UsageResult.Nothing)
+        assertEquals("what there was stays", "12", answers("apps", apps)["events"])
+    }
+
+    @Test fun `what a kill left of a write is taken away when the page is opened`() {
+        inApps()
+        assertEquals(1, usage.cleaned)
+        flow.home(); flow.open(apps)
+        assertEquals(2, usage.cleaned)
+    }
+
+    // What is read, and the file
+
+    private class Source : UsageSource {
+        override var allowed = true
+        override val wallMs = 1_000L
+        override val uptimeMs = 400L
+        var all: List<Triple<Long, Int, String?>>? = listOf(Triple(5L, 1, "a.b"))
+        var throwing = false
+        var exits = true
+
+        override fun events(to: (Long, Int, String?) -> Unit): Boolean {
+            all?.forEach { to(it.first, it.second, it.third) }
+            if (throwing) throw SecurityException()
+            return all != null
+        }
+
+        override fun exits(to: (Long, Int, Int, Int) -> Unit) { if (exits) to(7, 3, 9, 100) else throw SecurityException() }
+    }
+
+    private val problems = ArrayList<String>()
+    private val dir by lazy { tmp.newFolder() }
+    private val source = Source()
+    private val reader by lazy { UsageReader(source, UsageFile(dir), "own") { problems += it.javaClass.simpleName } }
+    private fun written() = File(dir, "usage.jsonl").takeIf { it.exists() }?.readText()
+
+    @Test fun `what is read is written`() {
+        assertEquals(UsageResult.Saved(1, cut = false), reader.read(events = true, showAll = false))
+        assertEquals(
+            listOf(
+                """{"t":5,"type":1,"pkg":"app1"}""", """{"t":7,"reason":3,"status":9,"importance":100}""",
+                """{"boot":600,"uptime":400,"read":1000,"access":true,"events":1,"cut":false}""", "",
+            ),
+            written()!!.split("\n"),
+        )
+    }
+
+    @Test fun `access is what it is, also at SKIP`() {
+        for (access in listOf(true, false)) {
+            source.allowed = access
+            assertEquals(UsageResult.Saved(0, cut = false), reader.read(events = false, showAll = false))
+            assertTrue(written(), "\"access\":$access,\"events\":0" in written()!!)
+            assertFalse("no event", "app1" in written()!!)
+        }
+        assertEquals(UsageResult.NoAccess, reader.read(events = true, showAll = false))
+    }
+
+    @Test fun `a reading that fails or gives nothing leaves the old file`() {
+        reader.read(events = true, showAll = false)
+        val old = written()
+        val ways = listOf<Pair<String, () -> Unit>>(
+            "null" to { source.all = null }, "empty" to { source.all = emptyList() },
+            "only kinds that nobody was told about" to { source.all = listOf(Triple(1L, 5, "x.y")) },
+            "it throws" to { source.all = listOf(Triple(1L, 1, "x.y")); source.throwing = true },
+        )
+        for ((what, way) in ways) {
+            way()
+            assertEquals(what, UsageResult.Nothing, reader.read(events = true, showAll = false))
+            assertEquals(what, old, written())
+        }
+        assertEquals(listOf("SecurityException"), problems)
+    }
+
+    @Test fun `exits that cannot be read take nothing else away`() {
+        source.exits = false
+        assertEquals(UsageResult.Saved(1, cut = false), reader.read(events = true, showAll = false))
+        assertEquals(listOf("SecurityException"), problems)
+        assertTrue("app1" in written()!!)
+    }
+
+    @Test fun `a file that cannot be written is said so`() {
+        File(dir, "usage.jsonl.tmp").mkdir()
+        File(dir, "usage.jsonl.tmp/x").writeText("in the way")
+        assertEquals(UsageResult.NotSaved, reader.read(events = true, showAll = false))
+        assertEquals(UsageResult.NotSaved, reader.read(events = false, showAll = false))
+        assertNull(written())
+    }
+
+    @Test fun `what a kill left is cleaned away, and the file stays`() {
+        reader.read(events = true, showAll = false)
+        val old = written()
+        File(dir, "usage.jsonl.tmp").writeText("half, with names")
+        reader.clean()
+        assertEquals(listOf("usage.jsonl"), dir.list()!!.toList())
+        assertEquals(old, written())
+        reader.clean()
+    }
 
     @Test fun `the file is replaced whole, or stays as it was`() {
         val dir = tmp.newFolder()
@@ -185,7 +325,8 @@ class AppsNotesTest : FlowRig() {
     @Test fun `its names are none that the progress looks at`() {
         val dir = tmp.newFolder()
         assertThrows(IOException::class.java) { UsageFile(dir).write(sequence { yield("half"); throw IOException() }) }
-        assertEquals(listOf("usage.jsonl.tmp"), dir.list()!!.toList())
+        assertEquals("nothing is left of it", emptyList<String>(), dir.list()!!.toList())
+        File(dir, "usage.jsonl.tmp").writeText("of a kill")
         val store = ProgressStore(dir, { it.run() }).also { it.load() }
         assertFalse("an id that comes may become the first one", store.snapshot.originalLost)
     }

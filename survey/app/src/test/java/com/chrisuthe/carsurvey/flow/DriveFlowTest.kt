@@ -247,6 +247,17 @@ class DriveFlowTest : FlowRig() {
         assertEquals(Outcome.DONE, progress.outcome(drive, "drive"))
     }
 
+    @Test fun `what Home says of a part is only of this round`() {
+        driving()
+        later(30_000)
+        assertEquals("0:30 recorded so far", Words.progress(flow.count(drive)))
+        d.stop(); flow.next(); flow.back()
+        flow.open(drive); flow.allAgain(); flow.beginSection()
+        assertEquals("the 30 s are of the round before", "not started", Words.progress(flow.count(drive)))
+        flow.home()
+        assertEquals("not started", Words.progress(flow.count(drive)))
+    }
+
     @Test fun `the raw tick comes before it, never in it`() {
         atHome()
         chosen(strange)

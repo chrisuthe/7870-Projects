@@ -40,9 +40,9 @@ internal fun secondsLeft(endsAtMs: Long, nowMs: Long): Int = (((endsAtMs - nowMs
 /**
  * One step as the tester goes through it. Knows no screen and no clock. What is to be recorded goes to [log]. Once
  * [phase] is DONE, [answers] is what is to be saved, as it was at [id]. Nothing is watched, and no watch ends, unless
- * the caller says that the connection is steady.
+ * the caller says that the connection is steady. With [isSet] what it would ask to be set is so already.
  */
-internal class StepRun(val step: Step, private val busy: Set<Int>, private val log: (StepKind, String) -> Unit) {
+internal class StepRun(val step: Step, private val busy: Set<Int>, private val isSet: Boolean = false, private val log: (StepKind, String) -> Unit) {
     enum class Phase { READY, WATCHING, INTERRUPTED, ASKING, WRITING, TELLING, PICKING, RESULT, DONE }
 
     private val script = Words.script(step)
@@ -81,8 +81,17 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
 
     fun begin(nowMs: Long) {
         log(StepKind.START, step.label)
+        if (isSet && stage is Stage.Tell) at++
         enter()
     }
+
+    /** Whether a note may be typed on this page. */
+    val takesNote: Boolean
+        get() = when (val s = stage) {
+            is Stage.Ask -> phase == Phase.ASKING && s.note
+            is Stage.Pick -> phase == Phase.PICKING && s.note
+            else -> false
+        }
 
     /** I'M DOING IT NOW, while [id] is reported. At another id than before, the step starts again. */
     fun go(nowMs: Long, id: Int) {

@@ -14,7 +14,7 @@ internal object Restore {
     /** The runs that may have left another setting behind: the ones that the report counts. */
     fun relevant(snap: Snap): List<SectionId> =
         (snap.survey.sections() + snap.outcomes.keys + snap.idsSeen.keys).distinct()
-            .filter { it.value.startsWith("run:") }
+            .filter { it.isRun }
             .filter { s ->
                 (s != SectionId.CURRENT && !snap.outcomes[s].isNullOrEmpty()) ||
                     snap.idsSeen[s].orEmpty().any { it != snap.originalId }

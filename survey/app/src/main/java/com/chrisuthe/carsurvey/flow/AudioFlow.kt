@@ -1,5 +1,6 @@
 package com.chrisuthe.carsurvey.flow
 
+import com.chrisuthe.carsurvey.core.Balance
 import com.chrisuthe.carsurvey.core.Tone
 
 /** Why there is no sound. */
@@ -28,6 +29,9 @@ internal class AudioFlow(private val speaker: Speaker) {
         private set
     var problem: NoSound? = null
         private set
+
+    /** The setting of the head unit for which IT IS SET was tapped last, in this section. */
+    var set: Balance? = null
 
     /** The level at which it was. */
     private var triedGain = ""
@@ -76,6 +80,7 @@ internal class AudioFlow(private val speaker: Speaker) {
     fun begun() {
         newPage()
         level = 1
+        set = null
     }
 
     fun answers(): Map<String, String> = LinkedHashMap<String, String>().also { a ->

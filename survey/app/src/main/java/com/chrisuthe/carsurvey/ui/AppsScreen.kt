@@ -13,11 +13,13 @@ internal class AppsScreen(host: MainActivity) : PageScreen(host) {
             warnings() + said(apps.page()),
             ticks = listOf(Tick(Words.ALL_NAMES, apps.showAll, !apps.reading) { apps.tick() }),
             primary = when {
+                apps.skipFailed -> listOf(primary("NEXT") { apps.next() })
+                apps.skipping -> listOf(btn("NEXT", Look.GREY) {})
                 !apps.allowed -> listOf(primary("OPEN USAGE ACCESS") { host.openUsageAccess() })
                 apps.reading -> listOf(btn("READ IT NOW", Look.GREY) {})
                 else -> listOf(primary("READ IT NOW") { apps.read() })
             },
-            others = listOfNotNull(btn("SKIP") { apps.skip() }.takeIf { apps.canSkip }, btn("BACK") { flow.back() }, btn("HOME") { flow.home() }),
+            others = listOfNotNull(btn("SKIP") { apps.skip() }.takeIf { apps.canSkip && !apps.skipFailed }, btn("BACK") { flow.back() }, btn("HOME") { flow.home() }),
         )
     }
 }

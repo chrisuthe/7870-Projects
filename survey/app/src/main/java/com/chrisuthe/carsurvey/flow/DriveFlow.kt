@@ -103,6 +103,10 @@ internal class DriveFlow(private val flow: Flow, private val car: Car, private v
         round().takeIf { it > 0 }?.let { a[StartInfo.AGAIN] = it.toString() }
     }
 
+    /** What there is of the drive in [round], in seconds. Nothing in any other section. */
+    fun soFar(s: SectionId, round: Int): Int =
+        flow.saved(s, Step.Drive.id)?.answers?.takeIf { round(it) == round }?.get(SECONDS)?.toIntOrNull() ?: 0
+
     private fun round() = flow.startOf(SectionId.DRIVE).again
     private fun round(answers: Map<String, String>) = answers[StartInfo.AGAIN]?.toIntOrNull() ?: 0
 

@@ -1,6 +1,7 @@
 package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.StartOutcome
+import com.chrisuthe.carsurvey.core.AnswerKeys
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.Outcome
@@ -504,7 +505,7 @@ internal class Flow(
         // What a stop leaves undone is not going to be done any more.
         val tested = all.filter { tests.settled(s, it, round) || tests.stopped(s) }
         val skipped = (done + tested).count { saved(s, it.id)?.outcome == Outcome.SKIPPED }
-        val soFar = saved(s, Step.Drive.id)?.answers?.get(DriveFlow.SECONDS)?.toIntOrNull() ?: 0
+        val soFar = drive.soFar(s, round)
         return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size, all.isNotEmpty() && tests.mustShow(s), soFar)
     }
 
@@ -971,7 +972,8 @@ internal class Flow(
             car.step(next.id, StepKind.PROMPT, "Done before")
             return
         }
-        step = StepRun(next, busyCodes(s)) { kind, text -> if (recording && !moved) car.step(next.id, kind, text) }
+        val isSet = next is Step.Sound && audio.set == next.balance
+        step = StepRun(next, busyCodes(s), isSet) { kind, text -> if (recording && !moved) car.step(next.id, kind, text) }
             .also { it.begin(nowMs()) }
         keepStep(live) // What begins by itself begins now.
     }
@@ -1021,11 +1023,18 @@ internal class Flow(
     fun again() = act { s, _ -> s.again(nowMs()) }
     fun answer(value: String) = act { s, _ -> s.answer(value, nowMs(), drafts["step"].orEmpty()) }
     fun notSure() = act { s, _ -> s.notSure() }
-    fun told() = act { s, _ -> s.told() }
+    fun told() = act { s, _ ->
+        val asked = s.phase == StepRun.Phase.TELLING
+        s.told()
+        (s.step as? Step.Sound)?.takeIf { asked }?.let { audio.set = it.balance }
+    }
     fun pick(value: String) = act { s, _ -> s.pick(value) }
 
     /** Whether what is ticked may be said: something is, and what was to be listened to was played, or tried. */
     val mayChoose: Boolean get() = step?.run { picked.isNotEmpty() && (tone == null || audio.tried) } ?: false
+
+    /** Whether what is typed may be said. Where there is NOT SURE, nothing is no answer. */
+    val mayWrite: Boolean get() = (step?.stage as? Stage.Write)?.notSure != true || drafts["step"].orEmpty().isNotBlank()
 
     /** NEXT, below the ticks. */
     fun choose() = act { s, _ ->
@@ -1044,7 +1053,7 @@ internal class Flow(
     fun louder() = act { s, _ -> if (s.tone != null) audio.louder() }
     fun quieter() = act { s, _ -> if (s.tone != null) audio.quieter() }
     fun nextPage() = act { s, _ -> s.next() }
-    fun write() = act { s, _ -> s.write(drafts.remove("step").orEmpty(), nowMs()) }
+    fun write() = act { s, _ -> if (mayWrite) s.write(drafts.remove("step").orEmpty(), nowMs()) }
     fun skip() = act { _, _ -> if (canSkip) finish(Outcome.SKIPPED) }
     fun notFitted() = act { _, _ -> if (canSkip) finish(Outcome.NOT_FITTED) }
 
@@ -1091,12 +1100,21 @@ internal class Flow(
         val s = step ?: return
         val answers = LinkedHashMap<String, String>()
         if (outcome == Outcome.DONE) answers.putAll(s.answers)
+        if (outcome == Outcome.SKIPPED && s.takesNote) keptNote(p)?.let { answers[AnswerKeys.NOTE] = it }
         (s.id ?: run?.startId)?.let { answers[StartInfo.ID] = it.toString() }
         startOf(p.section).again.takeIf { it > 0 }?.let { answers[StartInfo.AGAIN] = it.toString() }
         mark(p.section, p.step.id, outcome, answers)
         car.step(p.step.id, StepKind.END, outcome.name)
         if (p.step == Step.Snapshot && outcome == Outcome.DONE) run?.busy = BusyCodes.parse(s.answers[StepRun.BUSY])
         after(p)
+    }
+
+    /** What is typed beside a question that is skipped, or what was when it was skipped before. */
+    private fun keptNote(p: Place.AtStep): String? {
+        val typed = drafts["step"].orEmpty().trim()
+        if (typed.isEmpty()) return saved(p.section, p.step.id)?.answers?.get(AnswerKeys.NOTE)
+        car.step(p.step.id, StepKind.ANSWER, "${AnswerKeys.NOTE}=$typed")
+        return typed
     }
 
     private fun after(p: Place.AtStep) {

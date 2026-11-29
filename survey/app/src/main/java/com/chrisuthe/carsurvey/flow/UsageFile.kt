@@ -7,12 +7,24 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
-/** usage.jsonl, which is replaced as a whole: until all of it is on the disk, the one before stays. */
+/** usage.jsonl, which is replaced as a whole: until all of it is on the disk, the one before stays. One that fails leaves nothing. */
 internal class UsageFile(private val dir: File) {
     private val file = File(dir, NAME)
     private val part = File(dir, "$NAME.tmp")
 
-    fun write(lines: Sequence<String>) {
+    fun write(lines: Sequence<String>) = try {
+        replace(lines)
+    } catch (t: Throwable) {
+        clean()
+        throw t
+    }
+
+    /** Takes away what a write left that did not end. Not while one is under way. */
+    fun clean() {
+        part.delete()
+    }
+
+    private fun replace(lines: Sequence<String>) {
         dir.mkdirs()
         FileOutputStream(part).use { out ->
             val text = out.bufferedWriter()
