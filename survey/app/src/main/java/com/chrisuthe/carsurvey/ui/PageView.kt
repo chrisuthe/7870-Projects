@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.Editable
 import android.text.InputFilter
@@ -72,6 +74,7 @@ internal class PageView(
     private var generation = 0
     private var status: TextView? = null
     private val unhide = Runnable { hideOrShow() }
+    private val main = Handler(Looper.getMainLooper())
 
     /** Said on every screen. */
     class Notice(val text: String, val buttons: List<Btn>)
@@ -278,16 +281,16 @@ internal class PageView(
         ready = { ready() && SystemClock.elapsedRealtime() >= hiddenUntilMs },
         many = { taps.manyContacts },
         seen = { Seen(taps.drawn, generation) },
+        // Both of these later: while a touch is being handed down, no view may be taken away.
         onEnd = { end, at ->
             at as Seen
-            when {
+            main.post { when {
                 at.generation != generation || !still() -> taps.notTaken(name, Finger.No.PAGE_CHANGED, at.drawn)
                 end is Finger.End.Refused -> taps.notTaken(name, end.why, at.drawn)
                 else -> taps.pressed(name, b.label, at.drawn, still, what)
-            }
+            } }
         },
-        // Not now: it may come in the middle of making the page.
-        onLost = { at -> if (changedSince(at as Seen)) post { taps.notTaken(name, Finger.No.PAGE_CHANGED, at.drawn) } },
+        onLost = { at -> main.post { if (changedSince(at as Seen)) taps.notTaken(name, Finger.No.PAGE_CHANGED, at.drawn) } },
     ).apply { dress(b) }
 
     /** What was on the screen when a finger came down. */
