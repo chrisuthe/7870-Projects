@@ -1,6 +1,5 @@
 package com.chrisuthe.carsurvey.ui
 
-import com.chrisuthe.carsurvey.DebugMenu
 import com.chrisuthe.carsurvey.MainActivity
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.flow.Restore
@@ -33,7 +32,6 @@ internal class HomeScreen(host: MainActivity) : PageScreen(host) {
                 open.isNotEmpty() -> listOf(primary("START: ${survey.title(open.first())}") { flow.open(open.first()) })
                 else -> emptyList()
             },
-            onTitleHeld = { DebugMenu.open(host) }.takeIf { DebugMenu.ENABLED },
         )
     }
 

@@ -43,9 +43,12 @@ class RulesTest {
 
     @Test fun `no value before`() {
         assertEquals("21:->4", saved(Triple(21, null, 4)))
-        assertEquals("21:->3", saved(Triple(21, null, 4), Triple(21, 4, 3)))
+        assertEquals("what came in between is kept", "160:->1>0", saved(Triple(160, null, 1), Triple(160, 1, 0)))
+        assertEquals("21:->4>3", saved(Triple(21, null, 4), Triple(21, 4, 9), Triple(21, 9, 3)))
+        assertEquals("21:->4", saved(Triple(21, null, 4), Triple(21, 4, 5), Triple(21, 5, 4)))
         assertEquals("21:->-1", saved(Triple(21, null, -1)))
         assertEquals(listOf("Signal 21: none -> 4"), changes(emptySet(), Triple(21, null, 4)).shown())
+        assertEquals(listOf("Signal 160: none -> 1 -> 0"), changes(emptySet(), Triple(160, null, 1), Triple(160, 1, 0)).shown())
     }
 
     @Test fun `12 are shown, all are saved`() {
@@ -171,6 +174,14 @@ class RulesTest {
             assertFalse(s, jargon.containsMatchIn(s))
         }
         assertEquals("The last button press may not have been let go. Switch the car off and on before continuing.", Words.refusal(Refusal.LOCKED_OUT))
+    }
+
+    @Test fun `only for a setting that the app knows does it say that it sees it`() {
+        for (view in listOf(StartView.INTRO, StartView.INTRO_OR_READY)) {
+            assertFalse(Words.start(view, Kind.ADDED, "X").any { "sees by itself" in it })
+            assertTrue(Words.start(view, Kind.ADDED, "X").any { "cannot tell" in it })
+        }
+        assertTrue(Words.start(StartView.INTRO, Kind.SUGGESTED, "X").any { "sees by itself" in it })
     }
 
     /** Everything that the survey asks, of every step. */

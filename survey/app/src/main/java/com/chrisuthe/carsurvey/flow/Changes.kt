@@ -3,7 +3,10 @@ package com.chrisuthe.carsurvey.flow
 import java.util.TreeMap
 import kotlin.math.abs
 
-/** What one code did in a watch. [first] is null if it had no value before; [mid] is set if it came back. */
+/**
+ * What one code did in a watch. [first] is null if it had no value before. [mid] is set if it came back to [first],
+ * or if it had no value before and then had more than one.
+ */
 internal data class Change(val code: Int, val first: Int?, val mid: Int?, val last: Int) {
     /** As it is saved: "21:3>4", "21:3>4>3", "21:->4". */
     val saved: String
@@ -32,6 +35,8 @@ internal data class ChangeList(val changes: List<Change>, val busy: List<Change>
 internal class Changes {
     private class Track(val first: Int?) {
         var last = 0
+
+        /** From the first value; the one that came first if there was none. */
         var farthest: Int? = null
     }
 
@@ -40,14 +45,14 @@ internal class Changes {
     fun onValue(code: Int, before: Int?, after: Int) {
         val t = tracks.getOrPut(code) { Track(before) }
         t.last = after
-        val first = t.first ?: return
         val far = t.farthest
+        val first = t.first ?: return run { if (far == null) t.farthest = after }
         if (far == null || abs(after.toLong() - first) > abs(far.toLong() - first)) t.farthest = after
     }
 
     fun list(busy: Set<Int>): ChangeList {
         val all = tracks.map { (code, t) ->
-            Change(code, t.first, t.farthest.takeIf { t.last == t.first && it != t.first }, t.last)
+            Change(code, t.first, t.farthest.takeIf { (t.first == null || t.last == t.first) && it != t.last }, t.last)
         }.filter { it.mid != null || it.first != it.last }
         val (noisy, quiet) = all.partition { it.code in busy }
         return ChangeList(quiet, noisy)

@@ -36,7 +36,7 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             if (Recorder.current == null && !Recorder.unsupported) ask()
-            Hub.update()
+            Hub.wake()
             main.postDelayed(this, TICK_MS)
         }
     }
@@ -85,7 +85,7 @@ class MainActivity : Activity() {
         Recorder.getAsync(this) {
             asked = false
             flow.isHeadUnit = !Recorder.unsupported
-            Hub.update()
+            Hub.wake()
         }
     }
 

@@ -392,6 +392,14 @@ class FlowTest {
         assertEquals("raw false", car.did.last())
     }
 
+    @Test fun `a tick stays over a reconnect on the same id`() {
+        atRaw()
+        flow.tickRaw(strange)
+        car.set(id = null, raw = true, connected = false); flow.update()
+        car.set(id = strange, raw = true); flow.update()
+        assertFalse("raw false" in car.did)
+    }
+
     @Test fun `it is never given without a section, nor for an id whose messages are known`() {
         atHome(strange)
         flow.tickRaw(strange)

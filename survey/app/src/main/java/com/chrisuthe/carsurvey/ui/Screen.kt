@@ -1,6 +1,7 @@
 package com.chrisuthe.carsurvey.ui
 
 import android.view.View
+import com.chrisuthe.carsurvey.DebugMenu
 import com.chrisuthe.carsurvey.MainActivity
 import com.chrisuthe.carsurvey.Session
 import com.chrisuthe.carsurvey.core.SectionId
@@ -23,7 +24,7 @@ internal abstract class Screen(val host: MainActivity) {
 internal abstract class PageScreen(host: MainActivity) : Screen(host) {
     protected val flow: Flow = Session.flow
     private val view by lazy {
-        PageView(host, flow.drafts) { flow.tapped(it) }
+        PageView(host, flow.drafts, { DebugMenu.open(host) }.takeIf { DebugMenu.ENABLED }) { flow.tapped(it) }
     }
 
     protected abstract fun page(): Page

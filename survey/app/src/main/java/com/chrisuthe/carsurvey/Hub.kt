@@ -74,8 +74,7 @@ internal object Hub : EngineObserver {
         update()
     }
 
-    /** Also while nothing comes: a countdown may run. On the main thread. */
-    fun update() {
+    private fun update() {
         val all = ArrayList<News>()
         while (true) all.add(news.poll() ?: break)
         Session.flow.update(all)

@@ -136,7 +136,7 @@ internal class Flow(
         }
         if (place == Place.Loading) enter()
         val s = state
-        if (s != null && s.fullRaw && s.id != tickedFor) car.fullRaw(false) // Given for another id than it fell on.
+        if (s != null && s.fullRaw && s.id != null && s.id != tickedFor) car.fullRaw(false) // Given for another id than it fell on.
         run?.let { if (recording) keepStep() }
         logPrompt()
         if (Restore.matches(original, live)) {
@@ -222,6 +222,7 @@ internal class Flow(
 
     fun addRun() {
         message = null
+        drafts.remove("run")
         place = Place.AddRun
     }
 

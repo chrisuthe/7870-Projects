@@ -43,7 +43,7 @@ internal object Words {
         StartView.INTRO, StartView.INTRO_OR_READY -> listOf(
             "First write down or photograph the CAN setting you have now $WHERE. You will put it back afterwards.",
             "Then tap I'M CHANGING IT NOW, and choose \"$title\" $WHERE.",
-            if (view == StartView.INTRO) "The app sees by itself when you have chosen it."
+            if (kind != RunStart.Kind.ADDED) "The app sees by itself when you have chosen it."
             else "The app cannot tell which one you typed. Come back here and tap CONTINUE once it is chosen.",
         )
         StartView.CHANGING, StartView.OTHER -> listOf(

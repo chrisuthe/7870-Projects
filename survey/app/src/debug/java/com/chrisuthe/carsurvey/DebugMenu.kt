@@ -11,7 +11,7 @@ import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.ui.Btn
 
-/** A long press on Home's title. All of it needs the fake car. */
+/** A long press on a title. All of it needs the fake car. */
 internal object DebugMenu {
     const val ENABLED = true
 
@@ -26,6 +26,9 @@ internal object DebugMenu {
             "Disconnect for 3 s" to { fake.blink() },
             "Move code..." to { ask(activity) { fake.move(it) } },
             "One press, in a section" to { press() },
+            "The next engine takes ${if (FakeBus.slowMs == 0L) 20 else 0} s" to {
+                FakeBus.slowMs = if (FakeBus.slowMs == 0L) 20_000 else 0
+            },
         )
         choose(activity, items.map { it.first }) { items[it].second() }
     }

@@ -196,6 +196,9 @@ class FakeBus(private val connectAfterMs: Long = 500) : Bus {
         /** The one that was made last, for the debug menu; null on a real head unit. */
         @Volatile var latest: FakeBus? = null
 
+        /** How long the next one takes to be made. */
+        @Volatile var slowMs = 0L
+
         private const val MAIN = 0
         private const val MCU_VERSION = 34
         private const val ACC = 50

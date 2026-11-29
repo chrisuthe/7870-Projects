@@ -26,5 +26,4 @@ internal class Page(
     val buttons: List<Btn> = emptyList(),
     val primary: List<Btn> = emptyList(),
     val status: String? = null,
-    val onTitleHeld: (() -> Unit)? = null,
 )

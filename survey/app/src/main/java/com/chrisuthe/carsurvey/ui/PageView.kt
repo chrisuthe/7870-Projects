@@ -27,6 +27,7 @@ import android.widget.TextView
 internal class PageView(
     context: Context,
     private val drafts: MutableMap<String, String>,
+    private val onTitleHeld: (() -> Unit)?,
     private val onTap: (label: String) -> Unit,
 ) : LinearLayout(context) {
     private data class Shape(
@@ -101,9 +102,11 @@ internal class PageView(
         title = text(26f, Color.WHITE).apply {
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(16), dp(12), dp(16), dp(4))
-            setOnLongClickListener {
-                page?.onTitleHeld?.invoke()
-                page?.onTitleHeld != null
+            onTitleHeld?.let { held ->
+                setOnLongClickListener {
+                    held()
+                    true
+                }
             }
         }
         addView(title, wide())
@@ -141,12 +144,14 @@ internal class PageView(
 
         val foot = LinearLayout(context).apply {
             orientation = VERTICAL
-            setPadding(dp(16), 0, dp(16), dp(4))
+            setPadding(dp(16), dp(8), dp(16), dp(4))
         }
+        // A button that is half scrolled away must not be close to one of these.
+        if (p.primary.isNotEmpty()) addView(line(), LayoutParams(MATCH_PARENT, dp(1)))
         addButtons(foot, p.primary) { page?.primary.orEmpty() }
         addView(foot, wide())
         if (p.status != null) {
-            addView(View(context).apply { setBackgroundColor(LINE) }, LayoutParams(MATCH_PARENT, dp(1)))
+            addView(line(), LayoutParams(MATCH_PARENT, dp(1)))
             status = text(18f, SOFT).apply { setPadding(dp(16), dp(4), dp(16), dp(4)) }
             addView(status, wide())
         }
@@ -163,8 +168,8 @@ internal class PageView(
         val edit = EditText(context).apply {
             textSize = 20f
             setTextColor(Color.WHITE)
-            minHeight = dp(BUTTON)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minimumHeight = dp(BUTTON) // Being one line takes its own minimum height away.
             filters = arrayOf(InputFilter.LengthFilter(TYPED_MAX))
             background = box(FIELD)
             setPadding(dp(16), 0, dp(16), 0)
@@ -230,6 +235,7 @@ internal class PageView(
         cornerRadius = dp(10).toFloat()
     }
 
+    private fun line() = View(context).apply { setBackgroundColor(LINE) }
     private fun wide() = LayoutParams(MATCH_PARENT, WRAP_CONTENT)
     private fun dp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
 

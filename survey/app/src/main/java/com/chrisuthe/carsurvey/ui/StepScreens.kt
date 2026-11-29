@@ -71,7 +71,8 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
         Phase.ASKING -> (run.stage as Stage.Ask).options.map { o -> primary(o.label) { flow.answer(o.value) } }
         Phase.WRITING -> listOf(primary("NEXT") { flow.write() })
         Phase.RESULT -> listOf(primary("NEXT") { flow.nextPage() })
-        Phase.WATCHING, Phase.DONE -> emptyList()
+        // It holds the place, so that no other button moves to where a finger is.
+        Phase.WATCHING, Phase.DONE -> listOf(btn("WATCHING", Look.GREY) {})
     }
 }
 
