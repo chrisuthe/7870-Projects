@@ -56,6 +56,18 @@ class ProgressTest {
         assertEquals(emptyList<String>(), q.problems)
     }
 
+    @Test fun `clearRestored forgets one section, also on disk`() {
+        val p = Progress(file)
+        p.setRestored(run, Restored.VERIFIED); p.setRestored(SectionId.run("xp"), Restored.SAID_SO)
+        p.clearRestored(run)
+        for (q in listOf(p, loaded())) {
+            assertNull(q.restored(run)); assertEquals(Restored.SAID_SO, q.restored(SectionId.run("xp")))
+        }
+        p.clearRestored(run)
+        p.setRestored(run, Restored.SAID_SO)
+        assertEquals(Restored.SAID_SO, loaded().restored(run))
+    }
+
     @Test fun `a fresh start has nothing and no problem`() {
         val p = Progress(file)
         assertNull(p.outcome(run, "snapshot")); assertEquals(emptyMap<String, String>(), p.answers(run, "snapshot"))

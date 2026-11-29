@@ -25,6 +25,8 @@ data class EngineState(
     val undoAllowed: TouchTest?,
     val touching: Boolean,
     val values: Map<Int, Int>,
+    /** Whether the full raw tick is in force now. */
+    val fullRaw: Boolean,
 )
 
 /**

@@ -319,6 +319,7 @@ class Engine internal constructor(
             undoAllowed = touches.undoAllowed,
             touching = touches.touching,
             values = valuesNow(),
+            fullRaw = filter.fullRaw,
         )
     }
 

@@ -115,6 +115,9 @@ class Progress(private val file: File) {
 
     fun setRestored(section: SectionId, how: Restored) = changed { restoredBy[section.value] = how }
 
+    /** The section's run is done again: what was said about it before does not count any more. */
+    fun clearRestored(section: SectionId) = changed { restoredBy.remove(section.value) }
+
     fun restored(section: SectionId): Restored? = synchronized(lock) { restoredBy[section.value] }
 
     private fun changed(change: () -> Unit) {

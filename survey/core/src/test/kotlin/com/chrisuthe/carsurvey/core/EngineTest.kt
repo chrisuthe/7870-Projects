@@ -615,6 +615,39 @@ class EngineTest {
         assertEquals(emptySet<SectionId>(), r.progress.rawIncluded)
     }
 
+    @Test fun `the state says whether the full raw tick is in force`() {
+        val r = Rig()
+        r.connect(OTHER)
+        r.engine.setFullRaw(true) // no section
+        r.settled()
+        assertFalse(r.state.fullRaw)
+        r.section()
+        assertFalse(r.state.fullRaw)
+        r.fullRaw(true)
+        assertTrue(r.state.fullRaw)
+        r.fullRaw(false)
+        assertFalse("taken back, though it stays saved that there is raw data", r.state.fullRaw)
+        assertEquals(setOf(SectionId.CURRENT), r.progress.rawIncluded)
+        r.fullRaw(true)
+        r.bus.id(OTHER + 1)
+        r.sync()
+        assertFalse("another id", r.state.fullRaw)
+        r.bus.id(OTHER)
+        r.sync()
+        assertFalse("and back", r.state.fullRaw)
+        r.fullRaw(true)
+        assertTrue(r.state.fullRaw)
+        r.engine.endSection()
+        r.sync()
+        assertFalse("the section ended", r.state.fullRaw)
+        r.section()
+        assertFalse("the next one", r.state.fullRaw)
+        r.fullRaw(true)
+        assertTrue(r.state.fullRaw)
+        r.tick(30 * 60_000L)
+        assertFalse("ended by itself", r.state.fullRaw)
+    }
+
     @Test fun `unticking works without a connection`() {
         val r = Rig()
         r.connect(OTHER)
