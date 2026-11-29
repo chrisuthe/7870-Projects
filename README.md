@@ -77,6 +77,7 @@ It's written to be read in order, but each page stands alone:
 
 ```
 probe/      HU Probe - an Android app that reads and writes the climate bus
+survey/     Car Survey - a guided capture app for other cars (not tried on a car yet)
 scripts/    shell helpers for driving a unit over ADB
 data/       extracted constant tables
 docs/       pointer to the wiki, which holds the write-up
