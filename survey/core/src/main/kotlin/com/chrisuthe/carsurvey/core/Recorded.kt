@@ -73,9 +73,9 @@ class RecordedFile private constructor(val part: Part, private val channel: File
         private const val BLOCK = 64 * 1024L
         private const val LAST_MAX = 4_096L
 
-        /** As [UsageLines] ends. */
+        /** As [UsageLines] ends. Android takes no closing brace that is not escaped, though the JVM does. */
         private val USAGE_LAST = Regex(
-            """\{"boot":-?\d+,"uptime":-?\d+,"read":-?\d+,"access":(?:true|false),"events":\d+,"cut":(?:true|false),"allNames":(true|false)}""",
+            """\{"boot":-?[0-9]+,"uptime":-?[0-9]+,"read":-?[0-9]+,"access":(?:true|false),"events":[0-9]+,"cut":(?:true|false),"allNames":(true|false)\}""",
         )
 
         fun open(dir: File, part: Part): RecordedFile {

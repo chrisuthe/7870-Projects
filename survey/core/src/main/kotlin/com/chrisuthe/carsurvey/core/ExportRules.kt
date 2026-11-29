@@ -8,7 +8,7 @@ import java.util.Locale
 /** What the files are called that the tester gets. */
 object ExportNames {
     private val STAMP = DateTimeFormatter.ofPattern("uuuuMMdd-HHmm", Locale.ROOT)
-    private val OURS = Regex("""carsurvey-(vendor-)?\d{8}-\d{4}( \(\d+\))?\.zip""")
+    private val OURS = Regex("""carsurvey-(vendor-)?[0-9]{8}-[0-9]{4}( \([0-9]+\))?\.zip""")
 
     fun main(wallMs: Long, zone: ZoneId): String = "carsurvey-${stamp(wallMs, zone)}.zip"
 

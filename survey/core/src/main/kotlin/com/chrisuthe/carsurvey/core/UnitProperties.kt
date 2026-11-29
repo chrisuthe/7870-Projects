@@ -7,7 +7,7 @@ internal const val MASKED = "<masked>"
 class UnitProperties private constructor(val values: Map<String, String>, val masked: Int, val leftOut: Int) {
     companion object {
         private val filter = PrivacyFilter()
-        private val LINE = Regex("""\[([^]]+)]: \[(.*)]""")
+        private val LINE = Regex("""\[([^\]]+)\]: \[(.*)\]""")
         private val BUILDER = setOf("ro.build.host", "ro.build.user")
 
         /** Anywhere in a name: run together with others the filter does not see them. */
@@ -16,7 +16,7 @@ class UnitProperties private constructor(val values: Map<String, String>, val ma
         /** Where the unit keeps what was set on it. */
         private val SET = listOf("persist.", "sys.")
         private val SET_WORDS = listOf("bt", "name", "user", "mail", "addr", "plate", "owner", "loc", "gps")
-        private val PLAIN = Regex("""[A-Za-z0-9._:,/+-]{0,64}""")
+        private val PLAIN = Regex("""[A-Za-z0-9._:,/+\-]{0,64}""")
 
         /** [lines] are as getprop prints them. One of several lines is left out. */
         fun read(lines: Sequence<String>): UnitProperties {

@@ -180,7 +180,7 @@ class PrivacyFilter {
     }
 
     private companion object {
-        val ADDRESS = Regex("([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
+        val ADDRESS = Regex("([0-9A-Fa-f]{2}(:|-)){5}[0-9A-Fa-f]{2}")
         val MANY_DIGITS = Regex("[0-9]{15}")
 
         /** What a car's number (VIN) is written with, at least as many as it has. */

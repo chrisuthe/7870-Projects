@@ -16,7 +16,7 @@ class RecordedVersions(val mcu: String?, val box: String?) {
         private val BOX = "\"m\":7,\"c\":1005,".toByteArray()
 
         /** As [EventLog] begins the line of a value that has strings. */
-        private val BEGIN = Regex("""^\{"t":-?\d+,"w":-?\d+,"m":(\d+),"c":(\d+)(?:,"i":\[[^]]*])?(?:,"f":\[[^]]*])?,"s":\[""")
+        private val BEGIN = Regex("""^\{"t":-?[0-9]+,"w":-?[0-9]+,"m":([0-9]+),"c":([0-9]+)(?:,"i":\[[^\]]*\])?(?:,"f":\[[^\]]*\])?,"s":\[""")
 
         /** Reads [events] to its end, without holding it. Asks [stopped] from time to time, and then throws [Stopped]. */
         fun read(events: InputStream, stopped: () -> Boolean): RecordedVersions {
