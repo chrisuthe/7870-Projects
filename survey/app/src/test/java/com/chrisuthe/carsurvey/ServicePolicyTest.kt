@@ -300,7 +300,7 @@ class ServicePolicyTest {
 
     @Test fun `a section that runs is never ended by the 10 s, even if nobody said that it had begun`() {
         opened()
-        policy.startService()
+        start()
         arrives()
         answer()
         did.clear()
@@ -328,7 +328,7 @@ class ServicePolicyTest {
 
     @Test fun `a section that never came stops the service, after 10 s`() {
         opened()
-        policy.startService()
+        start()
         arrives()
         answer()
         did.clear()
@@ -463,6 +463,54 @@ class ServicePolicyTest {
         policy.startSection(a) { outcomes += it; policy.endSection() }
         assertEquals(listOf(STARTED), outcomes)
         assertEquals("end", did.filter { it != "stop" }.last())
+    }
+
+    // Told when it is begun: what the service is then
+
+    @Test fun `stopped from outside while the engine is made, the tester is told that there is no service`() {
+        start()
+        arrives()
+        destroyed()
+        answer(EngineView(Stage.LIVE))
+        answer()
+        assertEquals(listOf(STARTED_WITHOUT_SERVICE), outcomes)
+        assertEquals(1, count("begin run:a"))
+    }
+
+    @Test fun `a start on its way counts as a service`() {
+        start()
+        answer(EngineView(Stage.LIVE))
+        assertEquals(listOf(STARTED), outcomes)
+    }
+
+    @Test fun `one that came although the start was refused counts too`() {
+        refuse = true
+        start()
+        arrives() // Asked for by somebody else before.
+        answer(EngineView(Stage.LIVE))
+        assertEquals(listOf(STARTED), outcomes)
+    }
+
+    @Test fun `a start that got lost on its way does not`() {
+        start()
+        later(ServicePolicy.COMING_MS)
+        answer(EngineView(Stage.LIVE))
+        assertEquals(listOf(STARTED_WITHOUT_SERVICE), outcomes)
+    }
+
+    @Test fun `waiting, destroyed while building, built - one begin, then one service start once the state shows it`() {
+        start()
+        arrives()
+        view = EngineView(Stage.BUILDING)
+        destroyed()
+        answer(EngineView(Stage.LIVE))
+        answer()
+        did("start", "ask", "foreground", "ask", "begin run:a")
+        state(a)
+        did("start")
+        state(a)
+        policy.onChange()
+        did()
     }
 
     // M4: a start that waits can be withdrawn

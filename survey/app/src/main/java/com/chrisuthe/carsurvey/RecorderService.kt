@@ -85,11 +85,6 @@ class RecorderService : Service() {
         /** Only used on the main thread. */
         private var instance: RecorderService? = null
 
-        /** For a section that the caller starts itself, within 10 s. Call it while the app is on the screen. */
-        fun start(context: Context) {
-            Recorder.onMain { Recorder.policy.startService() }
-        }
-
         /** Ends the section. The service stops once no press is open and no touch is watched. */
         fun stop(context: Context) {
             Recorder.endSection()

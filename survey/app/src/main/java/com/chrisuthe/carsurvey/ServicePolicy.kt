@@ -50,7 +50,7 @@ internal class ServicePolicy(private val out: Actions, private val nowMs: () -> 
         fun wakeIn(ms: Long?)
     }
 
-    private class Waiting(val section: SectionId, val withService: Boolean, val onOutcome: (StartOutcome) -> Unit)
+    private class Waiting(val section: SectionId, val onOutcome: (StartOutcome) -> Unit)
 
     private var waiting: Waiting? = null
 
@@ -77,8 +77,8 @@ internal class ServicePolicy(private val out: Actions, private val nowMs: () -> 
     fun startSection(section: SectionId, onOutcome: (StartOutcome) -> Unit) = event {
         withdraw()
         releaseWanted = false
-        val accepted = start()
-        waiting = Waiting(section, accepted || service != null, onOutcome)
+        start()
+        waiting = Waiting(section, onOutcome)
         if (out.engine().stage != Keeper.Stage.LIVE) ask()
     }
 
@@ -90,13 +90,6 @@ internal class ServicePolicy(private val out: Actions, private val nowMs: () -> 
         withdraw()
         expectUntilMs = Long.MIN_VALUE
         out.end()
-    }
-
-    /** The service alone: whoever asks starts the section. */
-    fun startService() = event {
-        releaseWanted = false
-        start()
-        expect()
     }
 
     fun onStartCommand(startId: Int) = event {
@@ -163,7 +156,8 @@ internal class ServicePolicy(private val out: Actions, private val nowMs: () -> 
         if (e.stage == Keeper.Stage.LIVE && out.begin(w.section)) {
             expect()
             waiting = null
-            report(w, if (w.withService) StartOutcome.STARTED else StartOutcome.STARTED_WITHOUT_SERVICE)
+            val withService = service != null || coming > 0 // Now: it may be gone since it was asked for.
+            report(w, if (withService) StartOutcome.STARTED else StartOutcome.STARTED_WITHOUT_SERVICE)
         } else if (asks == 0) {
             waiting = null
             report(w, StartOutcome.NO_ENGINE)
