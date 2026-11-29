@@ -731,7 +731,7 @@ class PressSequencerTest {
         val releases = AtomicInteger()
         r.sink.onRelease = { if (releases.getAndIncrement() == 0) throw OutOfMemoryError("dog bite") }
         val b = r.stuckPress()
-        eventually("logged") { r.logs.any { "watchdog" in it && "dog bite" in it } }
+        eventually("logged") { r.logs.any { "watchdog" in it && "OutOfMemoryError" in it } }
         assertTrue(r.seq.open); assertFalse(r.seq.lockedOut)
         b.open(); r.awaitClosed()
         assertEquals(listOf(press, release, release), r.allSent())
@@ -1725,6 +1725,71 @@ class PressSequencerTest {
             signal(r.seq)
             assertTrue(r.seq.lockedOut); assertTrue(r.seq.open); assertEquals(3, r.journal()?.n)
         }
+    }
+
+    /** Of which nothing can be said but its class: whoever asks it for more gets another one. */
+    private class Poison : RuntimeException() {
+        override val message: String get() = throw Poison()
+        override fun toString(): String = throw Poison()
+        override fun getLocalizedMessage(): String = throw Poison()
+    }
+
+    @Test fun `what the press throws cannot keep its release back, whatever it does when it is asked what it is`() {
+        val r = Rig()
+        r.sink.onPress = { throw Poison() }
+        assertTrue(r.submit())
+        r.awaitClosed()
+        assertEquals(listOf(press, release), r.allSent())
+        assertNull(r.journal())
+        assertEquals(listOf("press failed: ${Poison::class.java.name}"), r.logs.toList())
+    }
+
+    @Test fun `neither can what a release throws`() {
+        val r = Rig()
+        val thrown = AtomicInteger()
+        r.sink.onRelease = { if (thrown.incrementAndGet() <= 2) throw Poison() }
+        assertTrue(r.submit())
+        r.awaitClosed()
+        assertEquals(listOf(press, release, release, release), r.allSent())
+        assertNull(r.journal())
+    }
+
+    @Test fun `a press and every release that throw so leave a press that can still be let go`() {
+        val r = Rig()
+        r.sink.onPress = { throw Poison() }
+        r.sink.onRelease = { throw Poison() }
+        assertTrue(r.submit())
+        r.awaitStillOpen()
+        r.sink.onRelease = {}
+        r.seq.onId(L)
+        r.awaitClosed()
+        assertEquals(release, r.allSent().last())
+        assertNull(r.journal())
+    }
+
+    @Test fun `the watchdog's release may throw so too, and the sender's goes out after it`() {
+        val r = Rig(timings = QUICK_DOG)
+        val thrown = AtomicInteger()
+        r.sink.onRelease = { if (thrown.incrementAndGet() == 1) throw Poison() }
+        val b = r.stuckPress()
+        r.awaitSent(2)
+        b.open()
+        r.awaitClosed()
+        assertEquals(listOf(press, release, release), r.allSent())
+        assertTrue(r.seq.shutdown())
+    }
+
+    @Test fun `what is asked before the press may throw so, and nothing is pressed`() {
+        val recheck = Rig().apply { this.recheck = { throw Poison() } }
+        assertTrue(recheck.submit())
+        recheck.awaitClosed()
+        assertEquals(none, recheck.allSent())
+
+        val journal = Rig(path = File(tmp.root, "q")).apply { file.onWrite = { throw Poison() } }
+        assertTrue(journal.submit())
+        journal.awaitClosed()
+        assertEquals(none, journal.allSent())
+        journal.file.onWrite = {}
     }
 
     private companion object {

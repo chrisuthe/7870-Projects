@@ -326,11 +326,15 @@ class PressSequencer(
     private fun start(p: Press, after: MutableList<() -> Unit>, job: () -> Boolean): Boolean {
         try {
             sender.execute {
-                val done = attempt("job", job) ?: false
-                step { later -> endJob(p, done, later) }
+                var done = false
+                try {
+                    done = attempt("job", job) ?: false
+                } finally {
+                    step { later -> endJob(p, done, later) }
+                }
             }
         } catch (t: Throwable) {
-            after += { say("the sender thread refused: $t") }
+            after += { say("the sender thread refused", t) }
             return false
         }
         jobRunning = true
@@ -408,13 +412,14 @@ class PressSequencer(
     private fun <T : Any> attempt(what: String, block: () -> T): T? = try {
         block()
     } catch (t: Throwable) {
-        say("$what failed: $t")
+        say("$what failed", t)
         null
     }
 
-    private fun say(text: String) {
+    /** Of what was [thrown] only the class: what it says of itself is code of somebody else, and can throw too. */
+    private fun say(text: String, thrown: Throwable? = null) {
         try {
-            log(text)
+            log(if (thrown == null) text else "$text: ${thrown.javaClass.name}")
         } catch (_: Throwable) {
         }
     }
