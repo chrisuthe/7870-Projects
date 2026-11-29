@@ -11,6 +11,7 @@ import com.chrisuthe.carsurvey.core.LogThread
 import com.chrisuthe.carsurvey.core.PressJournal
 import com.chrisuthe.carsurvey.core.Progress
 import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.flow.ProgressStore
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -18,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The only owner of the process' [Engine]. It is kept until its shutdown has returned true; only then is
- * another one made, with a bus, a log, a progress and a journal of its own. While the app is on the screen it is
+ * another one made, with a bus, a log and a journal of its own; the progress is the one of [store]. While the app is on the screen it is
  * kept from section to section, but do not hold on to it: ask for it again for every section. When it is
  * released, and all about the service, is decided by [policy], on the main thread.
  */
@@ -34,6 +35,10 @@ object Recorder {
     /** The application, from its first moment. */
     @Volatile
     lateinit var app: Context
+        private set
+
+    /** Has the one progress of the process, which outlives the engines. */
+    internal lateinit var store: ProgressStore
         private set
 
     /** A copy: asking the progress itself would wait for its disk. */
@@ -107,6 +112,7 @@ object Recorder {
     /** Called once, first of all, on the main thread. */
     internal fun attach(application: Context) {
         app = application
+        store = ProgressStore(filesDir(application), onChange = Hub::wake).also { it.load() }
     }
 
     fun filesDir(context: Context): File = File(context.filesDir, "survey")
@@ -168,9 +174,10 @@ object Recorder {
         val clock = AndroidClock(context)
         val log = LogThread(EventLog(dir, { dir.usableSpace }), clock)
         try {
-            val progress = Progress(File(dir, "progress"))
+            val progress = store.await()
             val engine = Engine(bus, PressJournal(File(dir, "press")), log, progress, clock)
             engine.addObserver(RecorderService.Watcher())
+            engine.addObserver(Hub)
             engine.start()
             return Held(engine, log, progress)
         } catch (t: Throwable) {

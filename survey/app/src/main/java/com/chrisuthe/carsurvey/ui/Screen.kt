@@ -1,0 +1,63 @@
+package com.chrisuthe.carsurvey.ui
+
+import android.view.View
+import com.chrisuthe.carsurvey.MainActivity
+import com.chrisuthe.carsurvey.Session
+import com.chrisuthe.carsurvey.core.SectionId
+import com.chrisuthe.carsurvey.flow.Flow
+import com.chrisuthe.carsurvey.flow.Words
+
+/** One thing that the activity shows. */
+internal abstract class Screen(val host: MainActivity) {
+    /** Called once. */
+    abstract fun view(): View
+
+    /** Something may have changed. */
+    abstract fun refresh()
+
+    /** False if the app is to be left. */
+    abstract fun onBack(): Boolean
+}
+
+/** A screen that is a [Page]. It only says what there is; what a tap does is decided by the [flow]. */
+internal abstract class PageScreen(host: MainActivity) : Screen(host) {
+    protected val flow: Flow = Session.flow
+    private val view by lazy {
+        PageView(host, flow.drafts) { flow.tapped(it) }
+    }
+
+    protected abstract fun page(): Page
+
+    override fun view(): View {
+        refresh()
+        view.fresh()
+        return view
+    }
+
+    override fun refresh() = view.show(page(), notice())
+
+    override fun onBack(): Boolean = flow.back()
+
+    /** What to draw again after a tap. */
+    protected fun act(what: () -> Unit): () -> Unit = {
+        what()
+        host.redraw()
+    }
+
+    protected fun btn(label: String, look: Look = Look.PLAIN, what: () -> Unit) = Btn(label, look, act(what))
+
+    protected fun primary(label: String, what: () -> Unit) = btn(label, Look.PRIMARY, what)
+
+    protected fun status(section: SectionId): String =
+        Words.status(flow.state, flow.title(section).takeIf { flow.recording && flow.run?.section == section })
+
+    /** What is said on every screen of a run that is recorded. */
+    protected fun warnings(): List<Para> =
+        listOfNotNull(Para(Words.KEEP_OPEN, Style.WARN).takeIf { flow.recording && flow.run?.noService == true })
+
+    private fun notice(): PageView.Notice? {
+        if (!flow.held) return null
+        val done = btn("I SWITCHED THE CAR OFF AND ON") { flow.powerCycled() }
+        return PageView.Notice(Words.HELD, done.takeIf { flow.state?.lockedOut == true })
+    }
+}

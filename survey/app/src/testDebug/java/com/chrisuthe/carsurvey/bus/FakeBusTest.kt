@@ -188,6 +188,34 @@ class FakeBusTest {
         assertEquals(1573243, values(1000).last())
     }
 
+    @Test fun `the car's own controls move what they should`() {
+        connected()
+        bus.physical("button:fan_up")
+        eventually("fan") { values(21).last() == 4 }
+        bus.physical("button:driver_temp_down")
+        eventually("colder") { values(27).last() == 215 }
+        bus.physical("body:tailgate")
+        eventually("opened and closed") { values(164) == listOf(1, 0) }
+        bus.physical("no such step")
+        bus.move(150); bus.move(150)
+        eventually("moved") { values(150) == listOf(1, 2) }
+    }
+
+    @Test fun `gone, it stays away until it is told otherwise, and after a blink it comes back`() {
+        connected()
+        bus.gone = true
+        eventually("gone") { "disconnected" in said }
+        val n = said.size
+        bus.reconnect()
+        Thread.sleep(150)
+        assertEquals(n, said.size)
+        bus.gone = false
+        eventually("back") { said.count { it == "connected" } == 2 }
+        bus.blink()
+        eventually("away") { said.count { it == "disconnected" } == 2 }
+        eventually("back by itself") { said.count { it == "connected" } == 3 }
+    }
+
     @Test fun `known ids have frames at 20 Hz, and others none`() {
         connected()
         val before = values(1019).size

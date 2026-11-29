@@ -21,6 +21,13 @@ class FakeBus(private val connectAfterMs: Long = 500) : Bus {
     @Volatile var press = Press.MOVES
     @Volatile var sendMs = 20L
 
+    /** Whether the vendor service is gone, until it is told otherwise. */
+    @Volatile var gone = false
+        set(value) {
+            field = value
+            if (value) disconnect() else reconnect()
+        }
+
     private val executor = ScheduledThreadPoolExecutor(1) { Thread(it, "fake-bus").apply { isDaemon = true } }
     private val lock = Any()
 
@@ -87,11 +94,39 @@ class FakeBus(private val connectAfterMs: Long = 500) : Bus {
 
     fun reconnect() = post { connect() }
 
+    /** Away, and back by itself. */
+    fun blink() {
+        disconnect()
+        post(BLINK_MS) { connect() }
+    }
+
+    /** Moves one code by one. */
+    fun move(code: Int) = post { change(code, (values[code] ?: 0) + 1) }
+
+    /** Does in the car what the step [stepId] asks for, if it is something that the car reports. */
+    fun physical(stepId: String) = post {
+        val (code, act) = PHYSICAL[stepId] ?: return@post
+        val v = values[code] ?: 0
+        when (act) {
+            Act.TOGGLE -> change(code, 1 - v)
+            Act.UP -> change(code, v + 1)
+            Act.DOWN -> change(code, v - 1)
+            Act.WARMER -> change(code, v + 5)
+            Act.COLDER -> change(code, v - 5)
+            Act.ON -> change(code, 1)
+            Act.OFF -> change(code, 0)
+            Act.PULSE -> {
+                change(code, 1)
+                post(PULSE_MS) { change(code, 0) }
+            }
+        }
+    }
+
     // On the thread.
 
     private fun connect() {
         synchronized(lock) {
-            if (connected || stopped) return
+            if (connected || stopped || gone) return
             connected = true
             listener?.onConnected()
         }
@@ -173,6 +208,28 @@ class FakeBus(private val connectAfterMs: Long = 500) : Bus {
         private const val RPM = 1032
         private const val FRAME_MS = 50L
         private const val SLOW_MS = 1_000L
+
+        private const val BLINK_MS = 3_000L
+        private const val PULSE_MS = 400L
+
+        private enum class Act { TOGGLE, UP, DOWN, WARMER, COLDER, ON, OFF, PULSE }
+
+        /** Which code the car's own controls move. Those from 150 on are made up. */
+        private val PHYSICAL = mapOf(
+            "button:ac" to (11 to Act.TOGGLE), "button:recirc" to (12 to Act.TOGGLE), "button:auto" to (49 to Act.TOGGLE),
+            "button:fan_up" to (21 to Act.UP), "button:fan_down" to (21 to Act.DOWN),
+            "button:driver_temp_up" to (LEFT_TEMP to Act.WARMER), "button:driver_temp_down" to (LEFT_TEMP to Act.COLDER),
+            "button:passenger_temp_up" to (28 to Act.WARMER), "button:passenger_temp_down" to (28 to Act.COLDER),
+            "button:air_face" to (150 to Act.TOGGLE), "button:air_face_feet" to (151 to Act.TOGGLE),
+            "button:air_feet" to (152 to Act.TOGGLE), "button:air_feet_glass" to (153 to Act.TOGGLE),
+            "button:front_defrost" to (65 to Act.TOGGLE), "button:rear_defrost" to (16 to Act.TOGGLE),
+            "button:sync" to (154 to Act.TOGGLE), "button:seat_heat_left" to (155 to Act.UP),
+            "button:seat_heat_right" to (156 to Act.UP), "units" to (157 to Act.TOGGLE), "climate_off_on" to (POWER to Act.TOGGLE),
+            "body:door_front_left" to (160 to Act.PULSE), "body:door_front_right" to (161 to Act.PULSE),
+            "body:door_rear_left" to (162 to Act.PULSE), "body:door_rear_right" to (163 to Act.PULSE),
+            "body:tailgate" to (164 to Act.PULSE), "body:headlights_on" to (165 to Act.ON),
+            "body:headlights_off" to (165 to Act.OFF), "body:reverse" to (166 to Act.PULSE),
+        )
 
         /** A 0x21 frame as seen on a WK2. */
         private val FRAME = intArrayOf(0x2E, 0x21, 0x08, 0xCC, 0x0F, 0x45, 0x44, 0x01, 0x00, 0x00, 0x00, 0x71)

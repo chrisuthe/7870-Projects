@@ -1,0 +1,251 @@
+package com.chrisuthe.carsurvey.ui
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.SystemClock
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Space
+import android.widget.TextView
+
+/** Draws a [Page]. As long as only its texts change, the views stay, and with them what is typed and scrolled. */
+internal class PageView(
+    context: Context,
+    private val drafts: MutableMap<String, String>,
+    private val onTap: (label: String) -> Unit,
+) : LinearLayout(context) {
+    private data class Shape(
+        val paras: List<Style>, val fields: List<Field>, val tick: Boolean, val buttons: List<Pair<String, Look>>,
+        val primary: List<Pair<String, Look>>, val notice: Pair<String, String?>?, val status: Boolean,
+    )
+
+    private var shape: Shape? = null
+    private var page: Page? = null
+    private var notice: Notice? = null
+    private var builtMs = 0L
+    private var built = false
+    private lateinit var title: TextView
+    private val paras = ArrayList<TextView>()
+    private var tick: CheckBox? = null
+    private var status: TextView? = null
+
+    /** Said on every screen, with at most one button. */
+    class Notice(val text: String, val button: Btn?)
+
+    init {
+        orientation = VERTICAL
+        fitsSystemWindows = true
+        setBackgroundColor(BACK)
+    }
+
+    fun show(p: Page, n: Notice?) {
+        page = p
+        notice = n
+        fun looks(b: List<Btn>) = b.map { it.label to it.look }
+        val now = Shape(
+            p.body.map { it.style }, p.fields, p.tick != null, looks(p.buttons), looks(p.primary),
+            n?.let { it.text to it.button?.label }, p.status != null,
+        )
+        if (now != shape) {
+            shape = now
+            build(p, n)
+        }
+        set(title, p.title)
+        p.body.forEachIndexed { i, para -> set(paras[i], para.text) }
+        tick?.let {
+            val t = checkNotNull(p.tick)
+            set(it, t.label)
+            it.isChecked = t.on
+            it.isEnabled = t.enabled
+        }
+        status?.let { set(it, p.status.orEmpty()) }
+    }
+
+    private fun set(v: TextView, text: String) {
+        if (v.text.toString() != text) v.text = text
+    }
+
+    private fun build(p: Page, n: Notice?) {
+        removeAllViews()
+        paras.clear()
+        tick = null
+        status = null
+        if (built) builtMs = SystemClock.elapsedRealtime()
+        built = true
+
+        if (n != null) {
+            val box = LinearLayout(context).apply {
+                orientation = VERTICAL
+                setBackgroundColor(WARN_BACK)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            box.addView(text(20f, Color.WHITE).apply { text = n.text })
+            n.button?.let { b -> box.addView(button(b) { notice?.button }, wide()) }
+            addView(box, wide())
+        }
+        title = text(26f, Color.WHITE).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(16), dp(12), dp(16), dp(4))
+            setOnLongClickListener {
+                page?.onTitleHeld?.invoke()
+                page?.onTitleHeld != null
+            }
+        }
+        addView(title, wide())
+
+        val inner = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(4))
+        }
+        for (para in p.body) inner.addView(para(para.style).also(paras::add), wide())
+        for (f in p.fields) addField(inner, f)
+        if (p.tick != null) {
+            tick = CheckBox(context).apply {
+                textSize = 20f
+                setTextColor(Color.WHITE)
+                buttonTintList = ColorStateList.valueOf(ACCENT)
+                minHeight = dp(BUTTON)
+                setPadding(dp(8), dp(8), 0, dp(8))
+                // Only what is in force is shown: the tap changes nothing by itself.
+                setOnClickListener {
+                    val t = page?.tick ?: return@setOnClickListener
+                    isChecked = t.on
+                    if (ready()) t.onTap()
+                }
+            }
+            inner.addView(tick, wide())
+        }
+        inner.addView(Space(context), LayoutParams(MATCH_PARENT, 0, 1f))
+        addButtons(inner, p.buttons) { page?.buttons.orEmpty() }
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            isScrollbarFadingEnabled = false
+            addView(inner, wide())
+        }
+        addView(scroll, LayoutParams(MATCH_PARENT, 0, 1f))
+
+        val foot = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(4))
+        }
+        addButtons(foot, p.primary) { page?.primary.orEmpty() }
+        addView(foot, wide())
+        if (p.status != null) {
+            addView(View(context).apply { setBackgroundColor(LINE) }, LayoutParams(MATCH_PARENT, dp(1)))
+            status = text(18f, SOFT).apply { setPadding(dp(16), dp(4), dp(16), dp(4)) }
+            addView(status, wide())
+        }
+    }
+
+    private fun para(style: Style) = when (style) {
+        Style.BODY -> text(20f, SOFT)
+        Style.STRONG -> text(24f, Color.WHITE).apply { typeface = Typeface.DEFAULT_BOLD }
+        Style.WARN -> text(20f, WARN).apply { typeface = Typeface.DEFAULT_BOLD }
+    }.apply { setPadding(0, dp(6), 0, dp(6)) }
+
+    private fun addField(to: LinearLayout, f: Field) {
+        to.addView(text(18f, SOFT).apply { text = f.label }, wide())
+        val edit = EditText(context).apply {
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            minHeight = dp(BUTTON)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(InputFilter.LengthFilter(TYPED_MAX))
+            background = box(FIELD)
+            setPadding(dp(16), 0, dp(16), 0)
+            contentDescription = f.label
+            setText(drafts[f.key].orEmpty())
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable) { drafts[f.key] = s.toString() }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            })
+        }
+        to.addView(edit, wide().apply { setMargins(0, dp(4), 0, dp(8)) })
+    }
+
+    /** Two in a row; the one that is left over has a row of its own. */
+    private fun addButtons(to: LinearLayout, buttons: List<Btn>, now: () -> List<Btn>) {
+        buttons.indices.chunked(2).forEach { pair ->
+            val row = LinearLayout(context)
+            for (i in pair) row.addView(button(buttons[i]) { now().getOrNull(i) }, LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            to.addView(row, wide())
+        }
+    }
+
+    private fun button(b: Btn, now: () -> Btn?) = Button(context).apply {
+        text = b.label
+        textSize = 20f
+        isAllCaps = false
+        minHeight = dp(BUTTON)
+        minimumHeight = dp(BUTTON)
+        gravity = Gravity.CENTER
+        stateListAnimator = null
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        val (back, fore) = when (b.look) {
+            Look.PRIMARY -> ACCENT to Color.BLACK
+            Look.PLAIN -> PLAIN to Color.WHITE
+            Look.GREY -> GREY to GREY_TEXT
+        }
+        if (b.look == Look.PRIMARY) typeface = Typeface.DEFAULT_BOLD
+        setTextColor(fore)
+        background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), box(back), null)
+        setOnClickListener {
+            if (!ready()) return@setOnClickListener
+            onTap(b.label)
+            now()?.action?.invoke()
+        }
+    }
+
+    /** A second tap on what was there before must not land on what is there now. */
+    private fun ready() = SystemClock.elapsedRealtime() - builtMs >= SETTLE_MS
+
+    /** The screen is a new one. */
+    fun fresh() {
+        builtMs = SystemClock.elapsedRealtime()
+    }
+
+    private fun text(sp: Float, color: Int) = TextView(context).apply {
+        textSize = sp
+        setTextColor(color)
+    }
+
+    private fun box(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(10).toFloat()
+    }
+
+    private fun wide() = LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+    private fun dp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
+
+    private companion object {
+        const val BUTTON = 72
+        const val SETTLE_MS = 400L
+        const val TYPED_MAX = 200
+        val BACK = Color.rgb(8, 12, 16)
+        val SOFT = Color.rgb(222, 230, 238)
+        val ACCENT = Color.rgb(255, 196, 0)
+        val PLAIN = Color.rgb(48, 62, 78)
+        val GREY = Color.rgb(24, 31, 39)
+        val GREY_TEXT = Color.rgb(150, 164, 178)
+        val FIELD = Color.rgb(34, 44, 56)
+        val LINE = Color.rgb(90, 104, 120)
+        val WARN = Color.rgb(255, 213, 79)
+        val WARN_BACK = Color.rgb(140, 40, 0)
+    }
+}

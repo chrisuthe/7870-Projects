@@ -1,47 +1,82 @@
 package com.chrisuthe.carsurvey
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.widget.ScrollView
-import android.widget.TextView
+import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import com.chrisuthe.carsurvey.flow.Place
+import com.chrisuthe.carsurvey.ui.AddRunScreen
+import com.chrisuthe.carsurvey.ui.CarScreen
+import com.chrisuthe.carsurvey.ui.DetailsScreen
+import com.chrisuthe.carsurvey.ui.FinishedScreen
+import com.chrisuthe.carsurvey.ui.HomeScreen
+import com.chrisuthe.carsurvey.ui.LoadingScreen
+import com.chrisuthe.carsurvey.ui.LocationScreen
+import com.chrisuthe.carsurvey.ui.NotYetScreen
+import com.chrisuthe.carsurvey.ui.NotificationsScreen
+import com.chrisuthe.carsurvey.ui.RawScreen
+import com.chrisuthe.carsurvey.ui.RestoreScreen
+import com.chrisuthe.carsurvey.ui.RunStartScreen
+import com.chrisuthe.carsurvey.ui.Screen
+import com.chrisuthe.carsurvey.ui.StartingScreen
+import com.chrisuthe.carsurvey.ui.StepScreen
+import com.chrisuthe.carsurvey.ui.UnsupportedScreen
+import com.chrisuthe.carsurvey.ui.WelcomeScreen
 
-/** Shows what the engine is at. Opening it makes the engine, so that a press left open is released. */
+/** Shows the screen of where the tester is. Opening it makes the engine, so that a press left open is released. */
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var text: TextView
+    private val flow get() = Session.flow
     private var asked = false
-    private val refresh = object : Runnable {
+    private var shownFor: Any? = null
+    private var screen: Screen? = null
+    private val ticker = object : Runnable {
         override fun run() {
             if (Recorder.current == null && !Recorder.unsupported) ask()
-            show()
-            main.postDelayed(this, REFRESH_MS)
+            Hub.update()
+            main.postDelayed(this, TICK_MS)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        text = TextView(this).apply { textSize = 18f; setPadding(32, 32, 32, 32) }
-        setContentView(ScrollView(this).apply { addView(text) })
-        if (savedInstanceState == null) DebugExtras.handle(this, intent)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        DebugExtras.handle(this, intent)
+        redraw()
     }
 
     override fun onStart() {
         super.onStart()
+        Hub.onNews = { redraw() }
         ask()
-        main.post(refresh)
+        main.post(ticker)
     }
 
     override fun onStop() {
         super.onStop()
-        main.removeCallbacks(refresh)
+        main.removeCallbacks(ticker)
+        Hub.onNews = null
+    }
+
+    @Deprecated("The way back on Android 12 and before, and with this target still after it")
+    override fun onBackPressed() {
+        if (screen?.onBack() == true) redraw() else finish()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) flow.touched()
+        return super.dispatchTouchEvent(event)
+    }
+
+    /** Asks Android for what the screen gave the reason for. Whatever the answer is, it goes on. */
+    internal fun ask(permissions: Array<String>) = requestPermissions(permissions, PERMISSIONS)
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        val here = flow.place == Place.Notifications || flow.place == Place.Location
+        if (code == PERMISSIONS && here && results.isNotEmpty()) flow.permissionAnswered()
+        redraw()
     }
 
     private fun ask() {
@@ -49,29 +84,54 @@ class MainActivity : Activity() {
         asked = true
         Recorder.getAsync(this) {
             asked = false
-            show()
+            flow.isHeadUnit = !Recorder.unsupported
+            Hub.update()
         }
     }
 
-    private fun show() {
-        if (Recorder.unsupported) {
-            text.text = "This is not an FYT/SYU head unit."
-            return
-        }
-        val s = Recorder.current?.state
-        text.text = buildString {
-            append("engine: ").append(if (s == null) "no" else "yes").append('\n')
-            append("connected: ").append(s?.connected ?: false).append('\n')
-            append("id: ").append(s?.id ?: "none").append('\n')
-            append("section: ").append(s?.section?.value ?: "none").append('\n')
-            append("press open: ").append(s?.open ?: false).append('\n')
-            append("locked out: ").append(s?.lockedOut ?: false).append('\n')
-            append("values: ").append(s?.values?.size ?: 0).append('\n')
-            Recorder.problems.forEach { append(it).append('\n') }
-        }
+    /** The screen of where the tester is now, kept if it is the one that is shown. */
+    internal fun redraw() {
+        val place: Any = if (flow.startingLong) STARTING else flow.place
+        // A step that was left and entered again is another one.
+        val now = place to flow.step
+        val s = screen
+        if (s != null && now == shownFor) return s.refresh()
+        shownFor = now
+        show(screenOf(place))
+    }
+
+    internal fun show(s: Screen) {
+        currentFocus?.let { hideKeyboard(it) }
+        screen = s
+        setContentView(s.view())
+    }
+
+    private fun hideKeyboard(v: View) {
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
+    }
+
+    private fun screenOf(place: Any): Screen = when (place) {
+        STARTING -> StartingScreen(this)
+        Place.Unsupported -> UnsupportedScreen(this)
+        Place.Welcome -> WelcomeScreen(this)
+        Place.Notifications -> NotificationsScreen(this)
+        Place.Location -> LocationScreen(this)
+        Place.WhichCar -> CarScreen(this)
+        Place.Details -> DetailsScreen(this)
+        Place.Home -> HomeScreen(this)
+        Place.AddRun -> AddRunScreen(this)
+        is Place.NotYet -> NotYetScreen(this, place.title)
+        is Place.Start -> RunStartScreen(this, place)
+        is Place.Raw -> RawScreen(this, place)
+        is Place.AtStep -> StepScreen(this, place)
+        is Place.Finished -> FinishedScreen(this, place.section)
+        Place.PutBack -> RestoreScreen(this)
+        else -> LoadingScreen(this)
     }
 
     private companion object {
-        const val REFRESH_MS = 500L
+        const val TICK_MS = 200L
+        const val PERMISSIONS = 1
+        val STARTING = Any()
     }
 }
