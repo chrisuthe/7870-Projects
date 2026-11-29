@@ -118,14 +118,13 @@ class LogThreadTest {
         l.event(value(code = 8))
         l.event(value(code = 9)) // full
         l.event(value(code = 11))
-        l.event(summary())
         l.event(raw())
-        assertEquals(setOf(tooSlow(2, "raw frames"), tooSlow(2, "values")), l.problems.toSet())
+        assertEquals(setOf(tooSlow(2, "raw frames"), tooSlow(1, "values")), l.problems.toSet())
         repeat(2_000) { l.step("s$it", StepKind.TAP, "") }
         assertEquals(2, l.problems.size)
         l.step("too many", StepKind.TAP, "")
         assertEquals(
-            setOf(tooSlow(2, "raw frames"), tooSlow(2, "values"), tooSlow(1, "steps")),
+            setOf(tooSlow(2, "raw frames"), tooSlow(1, "values"), tooSlow(1, "steps")),
             l.problems.toSet(),
         )
         disk.open()
@@ -134,6 +133,18 @@ class LogThreadTest {
         assertEquals(1, lines("events.jsonl").count { "\"raw\"" in it })
         assertEquals(2_001, lines("steps.jsonl").size)
         assertFalse(lines("steps.jsonl").any { "too many" in it })
+    }
+
+    @Test fun `a summary is never dropped`() {
+        val l = stuck(2)
+        repeat(2) { l.event(value(code = it)) }
+        l.event(summary())
+        repeat(2_010) { l.step("s", StepKind.TAP, "") }
+        l.event(summary())
+        assertEquals(setOf(tooSlow(11, "steps")), l.problems.toSet())
+        disk.open()
+        assertTrue(l.close(5_000))
+        assertEquals(2, lines("events.jsonl").count { "\"sum\"" in it })
     }
 
     @Test fun `a new section is never dropped`() {

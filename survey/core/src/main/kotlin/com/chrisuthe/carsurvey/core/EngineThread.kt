@@ -30,10 +30,13 @@ internal class EngineThread(name: String, private val clock: Clock, private val 
     }
 
     /** Posts [task] and waits until it has run. False if it has not in time; it may still run. */
-    fun postAndWait(timeoutMs: Long, task: (Long) -> Unit): Boolean {
+    fun postAndWait(timeoutMs: Long, task: (Long) -> Unit): Boolean =
+        postFor(task)?.within(timeoutMs) ?: false
+
+    /** Posts [task]. What is returned opens when it has run; null if the thread has ended. */
+    fun postFor(task: (Long) -> Unit): CountDownLatch? {
         val done = CountDownLatch(1)
-        if (!post { now -> try { task(now) } finally { done.countDown() } }) return false
-        return waitFully(timeoutMs) { done.await(it, TimeUnit.MILLISECONDS) }
+        return done.takeIf { post { now -> try { task(now) } finally { done.countDown() } } }
     }
 
     fun every(ms: Long, task: () -> Unit) {
@@ -61,3 +64,6 @@ internal class EngineThread(name: String, private val clock: Clock, private val 
         }
     }
 }
+
+internal fun CountDownLatch.within(timeoutMs: Long): Boolean =
+    waitFully(timeoutMs) { await(it, TimeUnit.MILLISECONDS) }

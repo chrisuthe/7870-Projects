@@ -34,10 +34,11 @@ internal class HandClock(start: Long = 1_000_000) : Clock {
     private val now = AtomicLong(start)
     @Volatile var wall = 1_790_000_000_000
     @Volatile var boot = 41
+    @Volatile var onWall: () -> Unit = {}
 
     fun advance(ms: Long) { now.addAndGet(ms) }
     override fun elapsedMs() = now.get()
-    override fun wallMs() = wall
+    override fun wallMs(): Long { onWall(); return wall }
     override fun bootCount() = boot
 }
 
@@ -53,6 +54,7 @@ internal class FakeBus : Bus {
     @Volatile var onRegister: () -> Unit = {}
     @Volatile var onRegisterAll: () -> Unit = {}
     @Volatile var onStop: () -> Unit = {}
+    @Volatile var onStart: () -> Unit = {}
     @Volatile private var listener: BusListener? = null
     private val threads: ExecutorService =
         Executors.newSingleThreadExecutor { r -> Thread(r, "fake-bus").apply { isDaemon = true } }
@@ -61,7 +63,7 @@ internal class FakeBus : Bus {
     fun count(what: String) = calls.count { it.what == what }
     fun sent() = sends.map { it.n to it.value }
 
-    override fun start(listener: BusListener) { this.listener = listener; note("start") }
+    override fun start(listener: BusListener) { note("start"); onStart(); this.listener = listener }
     override fun register(module7Codes: List<Int>) { registered += module7Codes; note("register"); onRegister() }
     override fun registerAll() { note("registerAll"); onRegisterAll() }
     override fun stop() { note("stop"); onStop() }
@@ -80,6 +82,7 @@ internal class FakeBus : Bus {
         threads.submit { l.block() }.get(WAIT_S, TimeUnit.SECONDS)
     }
 
+    fun listener(): BusListener = checkNotNull(listener)
     fun connect() = on { onConnected() }
     fun disconnect() = on { onDisconnected() }
     fun event(module: Int, code: Int, vararg ints: Int) = on { onEvent(module, code, ints, null, null) }

@@ -6,7 +6,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * The one thread that touches [log], behind a bounded queue. No call but [close] waits for anything: the
+ * The one thread that touches [log], behind a bounded queue. Only [close] and [drained] wait for anything: the
  * lock is only ever held for moving something in or out of the queue, never across the disk. Lines carry
  * the time at which they were given.
  */
@@ -43,8 +43,14 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
             own + dropped.map { (kind, n) -> "dropped $n ${kind.label}: storage too slow" } + logProblems
         }.toList()
 
-    fun event(r: Record) =
-        give(if (r is Record.RawFrame) Kind.RAW else Kind.VALUE) { event(r, it.elapsedMs, it.wallMs) }
+    fun event(r: Record) {
+        val kind = when (r) {
+            is Record.RawFrame -> Kind.RAW
+            is Record.Value -> Kind.VALUE
+            is Record.RawSummary -> Kind.ORDER
+        }
+        give(kind) { event(r, it.elapsedMs, it.wallMs) }
+    }
 
     fun step(stepId: String, kind: StepKind, text: String) =
         give(Kind.STEP) { step(stepId, kind, text, it.elapsedMs, it.wallMs) }
@@ -53,6 +59,13 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
 
     /** Asks for a flush now; without it there is one every 2 s while there is something new. */
     internal fun flush() = give(Kind.ORDER) { sync(this) }
+
+    /** Whether everything given so far has been written and flushed in time. */
+    internal fun drained(timeoutMs: Long): Boolean {
+        val done = CountDownLatch(1)
+        give(Kind.ORDER) { sync(this); done.countDown() }
+        return waitFully(timeoutMs) { done.await(it, TimeUnit.MILLISECONDS) }
+    }
 
     fun problem(text: String) {
         lock.withLock { own.add(text) }

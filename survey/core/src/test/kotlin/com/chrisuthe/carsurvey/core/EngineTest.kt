@@ -40,7 +40,15 @@ class EngineTest {
 
     @After fun tearDown() {
         blocks.forEach { it.open() }
-        rigs.forEach { it.bus.onSend = {}; it.engine.shutdown(); it.engine.sequencer.dropOwnership() }
+        clock.onWall = {}
+        rigs.forEach { it.bus.onSend = {}; it.bus.onStop = {} }
+        rigs.forEach { r ->
+            r.engine.tick()
+            clock.advance(6_000)
+            repeat(2) { r.engine.tick(); r.engine.sync() }
+            r.engine.shutdown()
+            r.engine.sequencer.dropOwnership()
+        }
     }
 
     private fun block() = Block().also { blocks += it }
@@ -55,6 +63,7 @@ class EngineTest {
     private inner class Rig(
         timings: Timings = CALM,
         name: String = "a",
+        tickEveryMs: Long? = null,
         onDisk: () -> Unit = {},
         private val journalFile: File = File(tmp.root, "press"),
     ) : EngineObserver {
@@ -66,7 +75,9 @@ class EngineTest {
         val log = LogThread(
             EventLog(dir, { Long.MAX_VALUE }, 1L shl 40, 0L) { onDisk(); FileOutputStream(it, true) }, clock,
         )
-        val engine = Engine(bus, PressJournal(journal), log, progress, clock, timings)
+
+        /** Without ticks of its own: they come from [tick] only. */
+        val engine = Engine(bus, PressJournal(journal), log, progress, clock, timings, tickEveryMs)
         val touches = LinkedBlockingQueue<TouchEvent>()
         val states = CopyOnWriteArrayList<EngineState>()
         val values = CopyOnWriteArrayList<Triple<Int, Int?, Int>>()
@@ -135,7 +146,18 @@ class EngineTest {
         }
 
         fun events() = file("events.jsonl").lines().filter { it.isNotEmpty() }
-        fun down(): Rig { assertTrue(engine.shutdown()); return this }
+
+        /** Shut down; a touch that is still watched is finished first. */
+        fun down(): Rig {
+            if (state.touching) { closed(); tick(); tick(5_000) }
+            assertTrue(engine.shutdown())
+            return this
+        }
+
+        /** The raw tick, until it has taken effect. */
+        fun fullRaw(on: Boolean) { engine.setFullRaw(on); settled() }
+        fun settled() { sync(); assertTrue(engine.syncSaver()); sync() }
+        fun pending() = checkNotNull(engine.touches.pending)
 
         /** Keeps the engine thread busy until the block is opened. */
         fun busy(): Block {
@@ -301,17 +323,21 @@ class EngineTest {
         assertEquals(3, r.bus.registered.size)
     }
 
-    @Test fun `by the time of the register the id is in the state and the sequencer`() {
-        PressJournal(File(tmp.root, "press")).open(OpenPress(3, L, clock.boot, 0))
+    @Test fun `the register comes after the id is in the state and in the sequencer`() {
         val r = Rig()
         var id: Int? = null
+        var inSequencer: Any? = null
         r.bus.onRegister = {
             id = r.engine.vehicle.id
-            eventually("the release went out") { r.bus.sent() == listOf(release) }
+            inSequencer = r.inSequencer("currentId")
         }
         r.connect()
         assertEquals(L, id)
+        assertEquals(L, inSequencer)
     }
+
+    private fun Rig.inSequencer(field: String): Any? =
+        PressSequencer::class.java.getDeclaredField(field).apply { isAccessible = true }.get(engine.sequencer)
 
     @Test fun `ids of 0 or less change nothing`() {
         val r = Rig()
@@ -441,11 +467,17 @@ class EngineTest {
         r.pressed()
         assertEquals(listOf(press, release), r.bus.sent())
         assertEquals(L, r.state.id)
-        r.progressFile.hook = { throw IllegalStateException() }
         b.open()
+        r.settled()
+        assertEquals(emptyList<String>(), r.progress.problems)
+        assertTrue(File(tmp.root, "progress.tmp").mkdir()) // where the next save has to write
         r.bus.id(H)
-        r.sync()
+        r.settled()
+        assertEquals(listOf("progress: FileNotFoundException"), r.progress.problems)
         assertEquals(H, r.state.id)
+        r.value(27, 230)
+        assertEquals(230, r.state.values[27])
+        assertTrue(File(tmp.root, "progress.tmp").delete())
     }
 
     @Test fun `what is queued for the progress is saved before shutdown returns`() {
@@ -532,8 +564,7 @@ class EngineTest {
         val r = Rig()
         r.connect(OTHER)
         r.section(SectionId.AUDIO)
-        r.engine.setFullRaw(true)
-        r.sync()
+        r.fullRaw(true)
         repeat(3) { r.frame(0x21, 1) }
         r.section(SectionId.RADIO)
         repeat(3) { r.frame(0x21, 2) }
@@ -555,15 +586,13 @@ class EngineTest {
         r.bus.id(OTHER)
         repeat(3) { r.frame(0x21, 2) }
         r.sync()
+        r.settled()
         assertEquals(emptySet<SectionId>(), r.progress.rawIncluded)
-        r.engine.setFullRaw(true)
-        r.sync()
+        r.fullRaw(true)
         r.frame(0x21, 3)
-        r.engine.setFullRaw(false)
-        r.sync()
+        r.fullRaw(false)
         r.frame(0x21, 4)
-        r.engine.setFullRaw(true)
-        r.sync()
+        r.fullRaw(true)
         r.bus.id(OTHER + 1)
         repeat(3) { r.frame(0x21, 5) }
         r.down()
@@ -589,7 +618,7 @@ class EngineTest {
         val r = Rig()
         r.connect(OTHER)
         r.section()
-        r.engine.setFullRaw(true)
+        r.fullRaw(true)
         r.bus.disconnect()
         r.engine.setFullRaw(false)
         r.connect(OTHER)
@@ -907,7 +936,7 @@ class EngineTest {
     @Test fun `the 5 s count from the moment the press was handed over`() {
         val r = Rig().ready()
         val b = r.heldAtTheJournal()
-        r.tick(3_000)
+        r.tick(1_500)
         b.open()
         r.closed()
         r.tick(4_999)
@@ -932,7 +961,7 @@ class EngineTest {
     }
 
     @Test fun `a press that blocks is finished like any other, and is still open`() {
-        val r = Rig(QUICK_DOG).ready()
+        val r = Rig(QUICK_DOG.copy(recoverWithinMs = 60_000)).ready()
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() }
         assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
@@ -1013,18 +1042,18 @@ class EngineTest {
         assertTrue(r.state.stopped)
     }
 
-    @Test fun `stopped and the spacing outlive the engine`() {
+    @Test fun `stopped and the last press outlive the engine`() {
         val r = Rig().ready()
         r.value(15, 0)
         r.pressed()
+        val at = clock.elapsedMs()
         r.value(15, 1)
         r.down()
         val again = Rig(name = "b").ready()
         assertTrue(again.state.stopped)
         assertEquals(again.refused(Refusal.STOPPED), again.touch())
+        assertEquals(at, again.engine.memory.lastPressAtMs)
         again.section(SectionId.added(1))
-        assertEquals(again.refused(Refusal.TOO_SOON), again.touch())
-        clock.advance(2_000)
         again.pressed()
         assertEquals(listOf(press, release), again.bus.sent())
     }
@@ -1075,24 +1104,83 @@ class EngineTest {
         }
     }
 
-    @Test fun `an id change during the watch is not a stop, and leaves no undo`() {
+    @Test fun `a watch that an id change or a connection cut is written as such, and is not a stop`() {
         for ((name, change) in listOf<Pair<String, Rig.() -> Unit>>(
             "id" to { bus.id(H) },
             "reconnect" to { bus.disconnect(); bus.connect(); bus.id(L) },
+            "connect" to { bus.connect(); bus.id(L) },
+            "disconnect" to { bus.disconnect() },
         )) {
             val r = Rig(name = name, journalFile = File(tmp.root, "press-$name")).ready()
             r.value(10, 1)
-            r.pressed()
+            r.pressed() // it has been sent and released: the sequencer has nothing more to say about it
+            r.value(27, 225)
             r.change()
+            r.value(27, 0)
             r.value(10, 0)
             r.value(10, 1)
+            r.value(10, 0)
             assertFalse(name, r.state.stopped)
             assertTrue(name, r.state.touching)
-            assertNull(name, r.finish().stop)
+            assertEquals(name, TouchWatch.Result(220, 225, true, null, false), r.finish())
             assertNull(name, r.state.undoAllowed)
             assertFalse(name, r.state.stopped)
             r.down()
+            assertTrue(name, "touch:temp_up SIGNAL 220 > 225, stop none, cut short" in r.steps())
         }
+    }
+
+    @Test fun `a press on its way when the id changes is cut too`() {
+        val r = Rig().ready()
+        val b = block()
+        r.bus.onSend = { if (it.value == 1) b() }
+        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        b.awaitEntered()
+        r.bus.id(H)
+        r.bus.id(L)
+        r.sync()
+        b.open()
+        r.closed()
+        assertFalse(r.finish().undoAllowed)
+        r.down()
+        assertTrue(r.steps().any { it.endsWith("stop none, cut short") })
+    }
+
+    @Test fun `a stop before the cut stays, without the undo`() {
+        val r = Rig().ready()
+        r.value(15, 0)
+        r.pressed()
+        r.value(15, 1)
+        assertEquals(tempUp, r.state.undoAllowed)
+        r.bus.id(H)
+        r.sync()
+        assertNull(r.state.undoAllowed)
+        val result = r.finish()
+        assertEquals(StopReason.DEFROST, result.stop)
+        assertFalse(result.undoAllowed)
+        assertTrue(r.state.stopped)
+        assertNull(r.state.undoAllowed)
+    }
+
+    @Test fun `the second question is no on another id, even when that one was confirmed`() {
+        val r = Rig().ready()
+        val b = r.heldAtTheJournal()
+        val allowed = r.pending().allowed
+        assertTrue(r.engine.touches.recheck(allowed))
+        r.bus.id(H)
+        r.confirm()
+        assertFalse(r.engine.touches.recheck(allowed)) // asked here, so that only the gate's answer counts
+        b.open()
+    }
+
+    @Test fun `the second question is no on another connection with the same id`() {
+        val r = Rig().ready()
+        val b = r.heldAtTheJournal()
+        val allowed = r.pending().allowed
+        r.bus.disconnect()
+        r.connect()
+        assertFalse(r.engine.touches.recheck(allowed))
+        b.open()
     }
 
     // Rules 5 and 6: idle and ticks
@@ -1149,7 +1237,7 @@ class EngineTest {
     }
 
     @Test fun `the engine ticks by itself`() {
-        val r = Rig()
+        val r = Rig(tickEveryMs = 1_000)
         r.section()
         clock.advance(THIRTY_MIN)
         eventually("idle") { r.idles == 1 }
@@ -1170,29 +1258,29 @@ class EngineTest {
     // Rule 11: shutdown
 
     @Test fun `a send that blocks holds up nothing else, and shutdown is true once the release went out`() {
-        val r = Rig(QUICK_DOG).ready()
+        val r = Rig(QUICK_DOG.copy(recoverWithinMs = 10_000)).ready()
         val b = block()
         r.bus.onSend = { if (it.value == 1) b() }
         assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
         b.awaitEntered()
         r.value(28, 230)
         assertEquals(230, r.state.values[28])
-        r.tick()
+        r.finish(6_000)
         assertFalse(r.engine.shutdown())
         assertEquals(0, r.bus.count("stop"))
         assertTrue(r.state.connected)
         assertNull(r.state.section)
         r.value(28, 235)
         assertEquals(235, r.state.values[28])
-        r.tick()
-        r.tick(QUICK_DOG.recoverWithinMs)
+        r.tick(10_000)
         assertTrue(r.state.lockedOut) // ticks go on
         assertEquals(r.refused(Refusal.LOCKED_OUT), r.touch())
+        assertEquals(listOf("press SENT shutdown did not wait any longer"), r.steps().filter { "wait any" in it })
         b.open()
+        eventually("released") { !r.engine.sequencer.open }
         r.down()
         assertEquals(release, r.bus.sent().last())
         assertEquals(1, r.bus.count("stop"))
-        assertTrue("n=3 value=0" in r.steps().last { it.startsWith("press ") })
     }
 
     @Test fun `after a shutdown that gave up, a reconnect with the same id still releases`() {
@@ -1201,6 +1289,7 @@ class EngineTest {
         r.bus.onSend = { if (it.value == 1) b() else throw IOException() }
         assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
         b.awaitEntered()
+        r.finish()
         assertFalse(r.engine.shutdown())
         r.bus.disconnect()
         r.sync()
@@ -1223,24 +1312,128 @@ class EngineTest {
         r.bus.onSend = { if (it.value == 1) b() }
         r.touch()
         b.awaitEntered()
+        r.finish()
         assertFalse(r.engine.shutdown())
         r.section()
         assertNull(r.state.section)
         assertEquals(r.refused(Refusal.LOCKED_OUT), r.touch())
         b.open()
+        r.closed()
+        eventually("idle") { r.inSequencer("jobRunning") == false && r.inSequencer("watchdogSending") == false }
+        val before = r.bus.sends.size
+        assertFalse("the sequencer took a press", r.engine.sequencer.submit(GateResult.Allowed(cts, tempUp, false, L)))
         r.down()
-        assertEquals(listOf(press), r.bus.sent().filter { it.second == 1 })
+        assertEquals(before, r.bus.sends.size)
     }
 
-    @Test fun `an accepted press that was not sent before shutdown never is`() {
+    @Test fun `shutdown takes back a press that was accepted and not sent`() {
         val r = Rig().ready()
         val b = r.heldAtTheJournal()
+        val engine = r.busy()
         val t = thread(isDaemon = true) { r.engine.shutdown() }
-        eventually("ended") { r.state.section == null }
-        eventually("waiting in the sequencer") { t.stackTrace.any { it.methodName == "awaitStop" } }
+        eventually("cancelled, though the engine thread is busy") { r.pending().cancelled }
         b.open()
-        t.join(WAIT_S * 1000)
+        eventually("closed") { !r.engine.sequencer.open }
         assertEquals(0, r.bus.sends.size)
+        engine.open()
+        t.join(WAIT_S * 1000)
+        r.sync()
+        assertFalse(r.engine.shutdown()) // what became of it is not known yet
+        r.tick(6_000)
+        assertEquals(TouchEvent.NotSent(tempUp, false), r.next())
+        assertTrue(r.engine.shutdown())
+        assertTrue("touch:temp_up SIGNAL not sent" in r.steps())
+        assertEquals(0, r.bus.sends.size)
+    }
+
+    @Test fun `a section change takes back a press that was accepted and not sent`() {
+        for ((name, change) in listOf<Pair<String, Rig.() -> Unit>>(
+            "end" to { engine.endSection() },
+            "other" to { engine.startSection(SectionId.added(1)) },
+            "again" to { engine.startSection(SectionId.CURRENT) },
+        )) {
+            val r = Rig(name = name, journalFile = File(tmp.root, "press-$name")).ready()
+            val b = r.heldAtTheJournal()
+            r.change()
+            r.sync()
+            b.open()
+            r.closed()
+            r.tick(6_000)
+            assertEquals(name, TouchEvent.NotSent(tempUp, false), r.next())
+            assertEquals(name, 0, r.bus.sends.size)
+            r.down()
+        }
+    }
+
+    @Test fun `a press that could not go out within 2 s of the tap does not`() {
+        val r = Rig().ready()
+        var b = r.heldAtTheJournal()
+        r.tick(2_001)
+        b.open()
+        r.closed()
+        r.tick(6_000)
+        assertEquals(TouchEvent.NotSent(tempUp, false), r.next())
+        assertEquals(0, r.bus.sends.size)
+        b = r.heldAtTheJournal()
+        r.tick(2_000)
+        b.open()
+        r.closed()
+        assertEquals(listOf(press, release), r.bus.sent())
+    }
+
+    @Test fun `the 2 s count from the tap, not from when its turn came`() {
+        val r = Rig().ready()
+        val busy = r.busy()
+        val b = block()
+        r.journal.hook = { if (Thread.currentThread().name == "press-sender") b() }
+        r.engine.touch(tempUp)
+        clock.advance(1_500)
+        busy.open()
+        assertEquals(TouchEvent.Accepted(tempUp, false), r.next())
+        b.awaitEntered()
+        clock.advance(501)
+        b.open()
+        r.closed()
+        assertEquals(0, r.bus.sends.size)
+    }
+
+    @Test fun `a press that is on its way when the section ends or shutdown is called is released`() {
+        for ((name, change) in listOf<Pair<String, Rig.() -> Unit>>(
+            "end" to { engine.endSection() },
+            "shutdown" to { assertFalse(engine.shutdown()) },
+            "late" to { clock.advance(2_500) },
+        )) {
+            val r = Rig(name = name, journalFile = File(tmp.root, "press-$name")).ready()
+            val b = block()
+            r.bus.onSend = { if (it.value == 1) b() }
+            assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+            b.awaitEntered()
+            r.change()
+            r.sync()
+            b.open()
+            r.closed()
+            assertEquals(name, listOf(press, release), r.bus.sent())
+            r.tick(6_000)
+            assertTrue(name, r.next() is TouchEvent.Finished)
+            r.down()
+        }
+    }
+
+    @Test fun `shutdown waits for what a press did, and the stop is remembered`() {
+        val r = Rig().ready()
+        r.value(15, 0)
+        r.pressed()
+        assertFalse(r.engine.shutdown())
+        assertNull(r.state.section)
+        assertTrue(r.state.connected)
+        assertEquals(0, r.bus.count("stop"))
+        assertEquals(r.refused(Refusal.LOCKED_OUT), r.touch())
+        r.value(15, 1)
+        assertFalse(r.engine.shutdown())
+        assertEquals(StopReason.DEFROST, r.finish(6_000).stop)
+        assertTrue(r.engine.shutdown())
+        assertTrue("touch:temp_up SIGNAL 220 > ?, stop DEFROST" in r.steps())
+        assertTrue(Rig(name = "b").ready().state.stopped)
     }
 
     @Test fun `a second engine on the journal throws until shutdown returned true`() {
@@ -1254,8 +1447,25 @@ class EngineTest {
         assertFalse(r.engine.shutdown())
         assertThrows(IllegalStateException::class.java) { another() }
         b.open()
-        r.down()
+        r.closed()
+        r.finish()
+        val stop = block()
+        r.bus.onStop = { stop() }
+        assertFalse(r.engine.shutdown()) // by now the sequencer has given the journal up
+        assertThrows(IllegalStateException::class.java) { another() }
+        stop.open()
+        eventually("shut down") { r.engine.shutdown() }
         Rig(name = "b")
+    }
+
+    @Test fun `an engine that could not be built leaves the journal free`() {
+        val journal = PressJournal(File(tmp.root, "press"))
+        val seq = PressSequencer(FakeBus(), journal, { 1 }, { true }, CALM, { 0 }, {})
+        val log = LogThread(EventLog(File(tmp.root, "log"), { Long.MAX_VALUE }), clock)
+        val progress = Progress(File(tmp.root, "progress"))
+        assertThrows(IllegalStateException::class.java) { Engine(FakeBus(), journal, log, progress, clock) }
+        assertTrue(seq.shutdown())
+        assertTrue(Engine(FakeBus(), journal, log, progress, clock).shutdown())
     }
 
     @Test fun `shutdown ends everything, in order`() {
@@ -1263,11 +1473,18 @@ class EngineTest {
         val engineThread = r.threads.first()
         var atStop: EngineState? = null
         var stopOn: Thread? = null
-        r.bus.onStop = { atStop = r.state; stopOn = Thread.currentThread() }
+        var sequencerConnected: Any? = null
+        r.bus.onStop = {
+            atStop = r.state
+            stopOn = Thread.currentThread()
+            sequencerConnected = r.inSequencer("connected")
+        }
+        assertEquals(true, r.inSequencer("connected"))
         r.down()
         val s = checkNotNull(atStop)
         assertNull(s.section)
         assertTrue(s.connected) // the state hears of it after the bus has stopped
+        assertEquals(false, sequencerConnected)
         assertFalse(r.state.connected)
         assertTrue(stopOn === engineThread)
         eventually("the thread ended") { !engineThread.isAlive }
@@ -1277,6 +1494,63 @@ class EngineTest {
         r.engine.touch(tempUp) // nothing to run it on
         r.engine.touched()
         assertEquals(0, r.bus.sends.size)
+    }
+
+    @Test fun `a bus that does not stop makes shutdown false, and it goes on from there`() {
+        val r = Rig().ready()
+        val stop = block()
+        r.bus.onStop = { stop() }
+        assertFalse(r.engine.shutdown())
+        assertFalse(r.engine.shutdown())
+        assertTrue(r.state.connected)
+        stop.open()
+        eventually("shut down") { r.engine.shutdown() }
+        assertEquals(1, r.bus.count("stop"))
+        assertFalse(r.state.connected)
+    }
+
+    @Test fun `a bus whose stop throws is stopped once, and shutdown goes on`() {
+        val r = Rig().ready()
+        r.bus.onStop = { throw IllegalStateException() }
+        r.down()
+        assertEquals(1, r.bus.count("stop"))
+        assertEquals(listOf("engine: IllegalStateException"), r.log.problems)
+    }
+
+    @Test fun `a progress that does not save makes shutdown false, with the car still connected`() {
+        val r = Rig()
+        val b = block()
+        r.progressFile.hook = { b() }
+        r.connect()
+        b.awaitEntered()
+        assertFalse(r.engine.shutdown())
+        assertEquals(0, r.bus.count("stop"))
+        assertTrue(r.state.connected)
+        b.open()
+        assertTrue(r.engine.shutdown())
+        assertEquals(L, Progress(File(tmp.root, "progress")).originalId)
+    }
+
+    @Test fun `a disk that is stuck at shutdown does not keep an open press from its release`() {
+        val disk = block()
+        val r = Rig(onDisk = { disk() }).ready()
+        disk.awaitEntered()
+        val held = block()
+        r.bus.onSend = { if (it.value == 1) held() else throw IOException() }
+        assertEquals(TouchEvent.Accepted(tempUp, false), r.touch())
+        held.awaitEntered()
+        held.open()
+        eventually("gave up") { r.bus.sends.size > 5 && r.inSequencer("jobRunning") == false }
+        r.finish()
+        assertFalse(r.engine.shutdown())
+        r.bus.disconnect()
+        r.bus.onSend = {}
+        r.connect()
+        r.closed()
+        assertEquals(release, r.bus.sent().last())
+        disk.open()
+        assertTrue(r.engine.shutdown())
+        assertTrue(r.steps().any { "stays open" in it })
     }
 
     @Test fun `shutdown on the engine thread is refused`() {
@@ -1291,14 +1565,22 @@ class EngineTest {
         assertEquals(225, r.state.values[27])
     }
 
-    @Test fun `shutdown is bounded when the engine thread is stuck`() {
+    @Test fun `shutdown is bounded and false when the engine thread is stuck, and nothing queued is lost`() {
         val r = Rig().ready()
         val b = r.busy()
-        val t = thread(isDaemon = true) { r.engine.shutdown() }
+        r.bus.value(28, 230)
+        r.engine.step("s", StepKind.TAP, "queued")
+        var result: Boolean? = null
+        val t = thread(isDaemon = true) { result = r.engine.shutdown() }
         t.join(20_000)
         assertFalse("shutdown waited for the engine thread", t.isAlive)
+        assertEquals(false, result)
+        assertEquals(0, r.bus.count("stop"))
         b.open()
-        eventually("stopped once it is free") { r.bus.count("stop") == 1 }
+        assertTrue(r.engine.shutdown())
+        assertEquals(1, r.bus.count("stop"))
+        assertTrue("s TAP queued" in r.steps())
+        assertEquals(1, r.events().count { "\"c\":28" in it })
     }
 
     @Test fun `an engine that was never started shuts down`() {
@@ -1309,7 +1591,7 @@ class EngineTest {
 
     // Rule 12: the disk
 
-    @Test fun `a log whose disk blocks delays no release and no state change`() {
+    @Test fun `a log whose disk blocks delays no release and no state change, and shutdown until it is back`() {
         val disk = block()
         val r = Rig(onDisk = { disk() })
         r.connect()
@@ -1322,10 +1604,216 @@ class EngineTest {
         r.value(27, 225)
         assertEquals(225, r.state.values[27])
         assertEquals(225, r.finish().after)
-        r.down() // the press is done: it does not wait for the disk for long
-        assertTrue(r.log.problems.any { "log" in it })
+        assertFalse(r.engine.shutdown())
+        assertEquals(0, r.bus.count("stop"))
         disk.open()
-        eventually("written after all") { r.steps().any { it == "touch:temp_up SIGNAL 220 > 225, stop none" } }
+        assertTrue(r.engine.shutdown())
+        assertTrue("touch:temp_up SIGNAL 220 > 225, stop none" in r.steps())
+        assertTrue("run:current END run:current" in r.steps())
+    }
+
+    // Found in review
+
+    @Test fun `codes that may carry text or bytes never reach an observer`() {
+        val r = Rig()
+        r.connect()
+        r.section()
+        r.values.clear()
+        for (code in listOf(115, 202, 1019, 1052, 207, 999, 1061, -1)) r.bus.event(7, code, 1, 2, 3)
+        r.bus.on { onEvent(7, 1005, intArrayOf(1), null, arrayOf("text")) }
+        r.value(206, 5)
+        assertEquals(listOf(Triple(1005, null, 1), Triple(206, null, 5)), r.values.toList())
+        assertEquals(mapOf(1000 to L, 1005 to 1, 206 to 5), r.state.values)
+    }
+
+    @Test fun `a connection and an id change write the snapshot again`() {
+        val r = Rig()
+        r.connect()
+        r.section()
+        r.value(27, 220)
+        r.value(27, 220)
+        r.bus.connect()
+        r.value(27, 220)
+        r.bus.id(H)
+        r.value(27, 220)
+        r.down()
+        assertEquals(3, r.events().count { "\"c\":27" in it })
+    }
+
+    @Test fun `the raw tick takes effect only when its section has been saved`() {
+        val r = Rig()
+        r.connect(OTHER)
+        r.section()
+        r.settled()
+        val b = block()
+        r.progressFile.hook = { b() }
+        r.engine.setFullRaw(true)
+        b.awaitEntered()
+        r.sync()
+        repeat(3) { r.frame(0x21, 1) }
+        r.sync()
+        assertFalse(r.engine.filter.fullRaw)
+        b.open()
+        r.settled()
+        assertTrue(r.engine.filter.fullRaw)
+        r.frame(0x21, 2)
+        r.down()
+        val written = r.events().filter { "\"p\"" in it }.map { it.substringAfter("\"p\":\"").substringBefore('"') }
+        assertEquals(listOf("02"), written)
+    }
+
+    @Test fun `a raw tick is forgotten if anything changed while it was saved`() {
+        for ((name, change) in listOf<Pair<String, Rig.() -> Unit>>(
+            "untick" to { engine.setFullRaw(false) },
+            "end" to { engine.endSection() },
+            "same section again" to { engine.endSection(); engine.startSection(SectionId.CURRENT) },
+            "other section" to { engine.startSection(SectionId.AUDIO) },
+            "id" to { bus.id(OTHER + 1) },
+            "reconnect" to { bus.disconnect(); bus.connect(); bus.id(OTHER) },
+        )) {
+            val r = Rig(name = name, journalFile = File(tmp.root, "press-$name"))
+            r.connect(OTHER)
+            r.section()
+            r.settled()
+            val b = block()
+            r.progressFile.hook = { b() }
+            r.engine.setFullRaw(true)
+            b.awaitEntered()
+            r.change()
+            r.sync()
+            b.open()
+            r.settled()
+            assertFalse(name, r.engine.filter.fullRaw)
+            r.down()
+        }
+    }
+
+    @Test fun `ticked, unticked and ticked again is ticked, and a second untick works at once`() {
+        val r = Rig()
+        r.connect(OTHER)
+        r.section()
+        r.engine.setFullRaw(true)
+        r.engine.setFullRaw(false)
+        r.fullRaw(true)
+        assertTrue(r.engine.filter.fullRaw)
+        r.engine.setFullRaw(false)
+        r.sync()
+        assertFalse(r.engine.filter.fullRaw)
+    }
+
+    @Test fun `start can be called again if the bus threw`() {
+        val bus = FakeBus()
+        bus.onStart = { throw IllegalStateException() }
+        val log = LogThread(EventLog(File(tmp.root, "log"), { Long.MAX_VALUE }), clock)
+        val e = Engine(bus, PressJournal(File(tmp.root, "press")), log, Progress(File(tmp.root, "progress")), clock, CALM)
+        e.start()
+        assertTrue(e.sync())
+        assertEquals(listOf("engine: IllegalStateException"), log.problems)
+        bus.onStart = {}
+        e.start()
+        e.start()
+        assertTrue(e.sync())
+        assertEquals(2, bus.count("start"))
+        bus.connect()
+        assertTrue(e.sync())
+        assertTrue(e.state.connected)
+        assertTrue(e.shutdown())
+    }
+
+    /** From now on the filter throws on everything that looks at its raw codes. */
+    private fun Rig.poisonFilter() {
+        sync()
+        val bad = object : AbstractMap<Int, Any>() {
+            override val entries: Set<Map.Entry<Int, Any>> get() = throw IllegalStateException("filter")
+        }
+        PrivacyFilter::class.java.getDeclaredField("sources").apply { isAccessible = true }.set(engine.filter, bad)
+    }
+
+    @Test fun `a filter that throws skips neither the gate, the sequencer, the watch nor the observers`() {
+        val r = Rig().ready()
+        r.value(15, 0)
+        r.pressed()
+        r.poisonFilter()
+        r.value(15, 1)
+        assertTrue(r.state.stopped)
+        assertEquals(Triple(15, 0, 1), r.values.last())
+        r.bus.id(H)
+        r.sync()
+        assertEquals(H, r.state.id)
+        assertEquals(H, r.inSequencer("currentId"))
+        assertEquals(H, r.state.values[1000])
+        assertEquals(2, r.bus.registered.size)
+        r.settled()
+        assertEquals(listOf(L, H), r.progress.idsSeen(SectionId.CURRENT))
+        r.bus.connect()
+        r.sync()
+        assertNull(r.state.id)
+        assertNull(r.inSequencer("currentId"))
+        assertTrue("engine: IllegalStateException" in r.log.problems)
+    }
+
+    @Test fun `a filter that throws keeps no section open`() {
+        val r = Rig().ready()
+        r.poisonFilter()
+        r.engine.endSection()
+        r.sync()
+        assertNull(r.state.section)
+        r.down()
+        assertTrue(r.steps().any { it.startsWith("run:current END") })
+    }
+
+    @Test fun `a filter that could not be reset starts no section`() {
+        val r = Rig()
+        r.connect()
+        r.poisonFilter()
+        r.section()
+        assertNull(r.state.section)
+    }
+
+    @Test fun `a log that throws skips neither the press events, the stop nor the register`() {
+        val r = Rig()
+        r.connect()
+        r.section()
+        r.value(27, 220)
+        r.value(15, 0)
+        r.confirm()
+        clock.onWall = { if (Thread.currentThread().name == "survey-engine") throw IllegalStateException("log") }
+        r.pressed()
+        r.value(15, 1)
+        assertTrue(r.state.stopped)
+        r.bus.id(H)
+        r.sync()
+        assertEquals(2, r.bus.registered.size)
+        assertEquals(StopReason.DEFROST, r.finish().stop)
+        r.section(SectionId.added(1))
+        assertEquals(SectionId.added(1), r.state.section)
+        assertEquals(2, r.bus.count("registerAll"))
+        r.settled()
+        assertEquals(listOf(H), r.progress.idsSeen(SectionId.added(1)))
+        r.engine.endSection()
+        r.sync()
+        assertNull(r.state.section)
+    }
+
+    @Test fun `events from several bus threads each keep their order, on the one engine thread`() {
+        val r = Rig()
+        r.connect()
+        r.values.clear()
+        val listener = r.bus.listener()
+        val barrier = CyclicBarrier(4)
+        val senders = (20..23).map { code ->
+            thread(isDaemon = true) {
+                barrier.await()
+                for (v in 1..200) listener.onEvent(7, code, intArrayOf(v), null, null)
+            }
+        }
+        senders.forEach { it.join(10_000) }
+        r.sync()
+        for (code in 20..23) {
+            assertEquals((1..200).toList(), r.values.filter { it.first == code }.map { it.third })
+            assertEquals(200, r.state.values[code])
+        }
+        assertEquals(1, r.threads.distinct().size)
     }
 
     private companion object {
