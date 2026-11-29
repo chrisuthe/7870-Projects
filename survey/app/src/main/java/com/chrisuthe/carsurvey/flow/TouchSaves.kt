@@ -165,6 +165,7 @@ internal class TouchSaves(private val flow: Flow) {
 
     /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */
     fun testsOf(s: SectionId): List<Step.Touch> {
+        if (!s.isRun) return emptyList()
         val info = flow.startOf(s)
         val profile = info.id?.takeIf { !info.withoutTests }?.let(Profiles::forId)
         return profile?.touches.orEmpty().map { Step.Touch(it) }

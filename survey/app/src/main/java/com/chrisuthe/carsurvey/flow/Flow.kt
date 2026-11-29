@@ -81,6 +81,11 @@ internal sealed interface Place {
     data object Details : Place
     data object Home : Place
     data object More : Place
+
+    /** Before a section that is not a run. [resume], [redo] and [again] are as in [Start]. */
+    data class Begin(
+        val section: SectionId, val resume: String? = null, val again: Boolean = false, val redo: Boolean = false,
+    ) : Place
     data object AddRun : Place
     data class Rename(val section: SectionId) : Place
     data class NotYet(val title: String) : Place
@@ -129,7 +134,7 @@ internal class Flow(
     private val car: Car,
     private val store: ProgressStore,
     private val permissions: Permissions,
-    speed: SpeedSource,
+    device: Device,
     private val nowMs: () -> Long,
 ) {
     /** A section that was asked for. */
@@ -182,7 +187,9 @@ internal class Flow(
     /** The touch tests, which follow the run's steps. */
     val tests = TouchFlow(this, car, nowMs)
 
-    val gps = GpsSwitch(speed, nowMs, car::speed)
+    val gps = GpsSwitch(device.speed, nowMs, car::speed)
+
+    val audio = AudioFlow(device.speaker)
 
     /** What the tester is typing, by field. */
     val drafts = HashMap<String, String>()
@@ -253,6 +260,7 @@ internal class Flow(
             if (shownMs != null && step?.step == Step.Snapshot) step?.onLeft()
             shownMs = null
             tests.onLeft()
+            audio.stop()
         } else if (shownMs == null) {
             shownMs = nowMs()
         }
@@ -282,7 +290,7 @@ internal class Flow(
 
     val onRunScreen: Boolean
         get() = when (place) {
-            is Place.Start, is Place.Sure, is Place.Again, is Place.NoId, is Place.Resume, is Place.Raw, is Place.AtStep,
+            is Place.Start, is Place.Begin, is Place.Sure, is Place.Again, is Place.NoId, is Place.Resume, is Place.Raw, is Place.AtStep,
             is Place.Finished, Place.PutBack -> true
             else -> false
         }
@@ -304,6 +312,7 @@ internal class Flow(
         val id = s?.takeIf { it.connected }?.id
         noticeId(id)
         updateGps()
+        if (!recording) audio.stop()
         // What a process before this one left, before any page can show or count it. It is asked of the store whether
         // this process did it already: what is watched in this one was not killed.
         if (snap.read && SETTLED.add(store)) tests.settleKills()
@@ -503,9 +512,12 @@ internal class Flow(
         place = when {
             steps.isEmpty() -> Place.NotYet(title(s))
             firstLeft(s) == null -> Place.FinishedRun(s)
-            else -> Place.Start(s)
+            else -> startOfSection(s)
         }
     }
+
+    private fun startOfSection(s: SectionId, resume: String? = null, again: Boolean = false, redo: Boolean = false): Place =
+        if (s.isRun) Place.Start(s, resume, again = again, redo = redo) else Place.Begin(s, resume, again, redo)
 
     fun notYet(title: String) {
         message = null
@@ -578,7 +590,7 @@ internal class Flow(
 
     fun allAgain() {
         val s = (place as? Place.FinishedRun)?.section ?: return
-        place = Place.Start(s, again = true)
+        place = startOfSection(s, again = true)
     }
 
     private fun look(p: Place.Look, by: Int) {
@@ -606,6 +618,12 @@ internal class Flow(
     }
 
     private fun resumeAt(s: SectionId, stepId: String?) {
+        if (!s.isRun) {
+            return begin(s) {
+                logStart(s, "Resumed")
+                enterSection(Place.Begin(s, resume = stepId))
+            }
+        }
         val info = StartInfo.of(saved(s, START)?.answers)
         val id = live
         val viaStart = Place.Start(s, stepId, stayWithoutTests = info?.withoutTests ?: false)
@@ -750,6 +768,23 @@ internal class Flow(
         }
     }
 
+    /** CONTINUE, before a section that is not a run. It has no CAN setting of its own: whichever is chosen is fine. */
+    fun beginSection() {
+        val p = place as? Place.Begin ?: return
+        begin(p.section) {
+            logStart(p.section, (listOf(Words.BLUETOOTH) + Words.begin(p.section).map { it.text }).joinToString(" "))
+            enterSection(p)
+        }
+    }
+
+    private fun enterSection(p: Place.Begin) {
+        val s = p.section
+        if (p.again) mark(s, START, Outcome.DONE, mapOf(StartInfo.AGAIN to (startOf(s).again + 1).toString()))
+        car.step(START, StepKind.END, "done")
+        val first = stepsOf(s).firstOrNull { it.id == p.resume && !p.again } ?: firstLeft(s) ?: return endOfRun(s)
+        enterStep(s, first, p.redo, live)
+    }
+
     private fun begin(s: SectionId, then: () -> Unit) {
         if (starting != null) return
         val mine = Starting(s, nowMs())
@@ -773,7 +808,8 @@ internal class Flow(
                     later = null
                     lastStarted = s
                     tests.begun(s)
-                    if (s != SectionId.CURRENT) store.clearRestored(s)
+                    audio.begun()
+                    if (s.isRun && s != SectionId.CURRENT) store.clearRestored(s)
                     store.setLast(s)
                     then()
                 }
@@ -899,6 +935,7 @@ internal class Flow(
     /** A step that is done in this round is only shown, unless it is to be done afresh. */
     private fun goTo(s: SectionId, next: Step, fresh: Boolean = false) {
         drafts.remove("step")
+        audio.newPage()
         place = Place.AtStep(s, next)
         tests.leave()
         if (next is Step.Touch) {
@@ -942,7 +979,7 @@ internal class Flow(
         val id = when (val p = drawn.place) {
             is Place.AtStep -> if (drawn.moved) START else p.step.id
             is Place.Raw -> RAW
-            is Place.Start, is Place.Sure, is Place.Again, is Place.NoId -> START
+            is Place.Start, is Place.Begin, is Place.Sure, is Place.Again, is Place.NoId -> START
             else -> return
         }
         car.step(id, StepKind.TAP, text)
@@ -956,7 +993,30 @@ internal class Flow(
     fun go() = act { s, id -> if (id != null && steady(id)) s.go(nowMs(), id) }
     fun done() = act { s, id -> s.done(nowMs(), steady(id)) }
     fun again() = act { s, _ -> s.again(nowMs()) }
-    fun answer(value: String) = act { s, _ -> s.answer(value, nowMs()) }
+    fun answer(value: String) = act { s, _ -> s.answer(value, nowMs(), drafts["step"].orEmpty()) }
+    fun notSure() = act { s, _ -> s.notSure() }
+    fun told() = act { s, _ -> s.told() }
+    fun pick(value: String) = act { s, _ -> s.pick(value) }
+
+    /** Whether what is ticked may be said: something is, and what was to be listened to was played, or tried. */
+    val mayChoose: Boolean get() = step?.run { picked.isNotEmpty() && (tone == null || audio.tried) } ?: false
+
+    /** NEXT, below the ticks. */
+    fun choose() = act { s, _ ->
+        if (mayChoose) s.choose(drafts["step"].orEmpty(), if (s.tone != null) audio.answers() else emptyMap())
+    }
+
+    /** PLAY. Nothing else plays anything. */
+    fun play() = act { s, _ ->
+        val tone = s.tone
+        if (tone != null && onScreen && !audio.playing) {
+            audio.play(tone)
+            car.step(s.step.id, StepKind.SIGNAL, "tone: level ${audio.gain}" + (audio.problem?.let { " ${it.name}" } ?: ""))
+        }
+    }
+
+    fun louder() = act { s, _ -> if (s.tone != null) audio.louder() }
+    fun quieter() = act { s, _ -> if (s.tone != null) audio.quieter() }
     fun nextPage() = act { s, _ -> s.next() }
     fun write() = act { s, _ -> s.write(drafts.remove("step").orEmpty(), nowMs()) }
     fun skip() = act { _, _ -> if (canSkip) finish(Outcome.SKIPPED) }
@@ -991,7 +1051,7 @@ internal class Flow(
     /** DO IT AGAIN, on what was done before. The old answers stay until there are new ones. */
     fun redo() {
         when (val p = place) {
-            is Place.Look -> place = Place.Start(p.section, resume = p.step.id, redo = true)
+            is Place.Look -> place = startOfSection(p.section, resume = p.step.id, redo = true)
             is Place.AtStep -> if (p.step is Step.Touch) tests.again() else if (step == null && mayAct()) goTo(p.section, p.step, fresh = true)
             else -> Unit
         }
@@ -1020,7 +1080,7 @@ internal class Flow(
 
     fun endOfRun(s: SectionId) {
         endRun()
-        place = if (s == SectionId.CURRENT) Place.Finished(s) else Place.PutBack
+        place = if (s == SectionId.CURRENT || !s.isRun) Place.Finished(s) else Place.PutBack
     }
 
     // ---- leaving ----
@@ -1040,6 +1100,7 @@ internal class Flow(
                 editing = false
                 place = Place.Home
             }
+            is Place.Begin -> home()
             Place.AddRun, is Place.NotYet, is Place.Finished, is Place.FinishedRun, is Place.Resume -> place = Place.Home
             is Place.Rename -> place = Place.Start(p.section)
             is Place.Sure -> place = p.start
@@ -1071,6 +1132,7 @@ internal class Flow(
 
     private fun endRun() {
         tests.end()
+        audio.stop()
         car.end()
         run = null
         step = null

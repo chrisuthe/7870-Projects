@@ -6,6 +6,7 @@ import com.chrisuthe.carsurvey.MainActivity
 import com.chrisuthe.carsurvey.core.Outcome
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
+import com.chrisuthe.carsurvey.flow.AudioFlow
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.flow.RunStart
 import com.chrisuthe.carsurvey.flow.Saved
@@ -71,8 +72,8 @@ internal abstract class RunScreen(host: MainActivity, protected val section: Sec
 }
 
 /** One step of a run, whatever it asks for. */
-internal class StepScreen(host: MainActivity, private val place: Place.AtStep) : RunScreen(host, place.section) {
-    private val step = place.step
+internal open class StepScreen(host: MainActivity, place: Place.AtStep) : RunScreen(host, place.section) {
+    protected val step = place.step
 
     override fun running(): Page {
         val run = flow.step ?: return doneBefore()
@@ -91,9 +92,11 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
                     addAll(changes(run))
                 }
             },
-            fields = if (run.phase == Phase.WRITING) listOf(Field("step", "Type it here")) else emptyList(),
+            fields = if (writes(run)) listOf(Field("step", "Type it here")) else emptyList(),
+            ticks = ticks(run),
+            shortTicks = true,
             primary = if (waiting) emptyList() else primaries(run),
-            others = others(waiting),
+            others = mine(run) + others(waiting),
             status = status(section),
         )
     }
@@ -116,7 +119,7 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
         if (!waiting) add(btn("BACK") { flow.back() })
         add(btn("HOME") { flow.home() })
         addAll(raw())
-        if (step !is Step.Snapshot && !waiting) DebugMenu.stepButton(step.id)?.let { add(it) }
+        if (section.isRun && step !is Step.Snapshot && !waiting) DebugMenu.stepButton(step.id)?.let { add(it) }
     }
 
     private fun raw(): List<Btn> = when {
@@ -131,7 +134,21 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
         return listOf(Para(if (lines.isEmpty()) Words.NOTHING_CHANGED else "What changed:\n" + lines.joinToString("\n")))
     }
 
-    private fun asked(run: StepRun): List<Para> = when (run.phase) {
+    private fun writes(run: StepRun): Boolean = when (val s = run.stage) {
+        is Stage.Write -> run.phase == Phase.WRITING
+        is Stage.Ask -> run.phase == Phase.ASKING && s.note
+        is Stage.Pick -> run.phase == Phase.PICKING && s.note
+        else -> false
+    }
+
+    private fun ticks(run: StepRun): List<Tick> = (run.stage as? Stage.Pick)?.takeIf { run.phase == Phase.PICKING }?.options.orEmpty()
+        .map { o -> Tick(o.label, o.value in run.picked, true) { flow.pick(o.value) } }
+
+    /** The buttons of this step alone, beside those that every step has. */
+    private fun mine(run: StepRun): List<Btn> =
+        listOfNotNull(btn("NOT SURE") { flow.notSure() }.takeIf { run.phase == Phase.WRITING && (run.stage as? Stage.Write)?.notSure == true })
+
+    protected open fun asked(run: StepRun): List<Para> = when (run.phase) {
         Phase.WATCHING -> listOf(
             Para(run.stage.text),
             Para("Watching... ${secondsLeft(run.endsAtMs, SystemClock.elapsedRealtime())}", Style.STRONG),
@@ -139,10 +156,10 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
         Phase.INTERRUPTED -> listOf(Para(run.interruption, Style.WARN))
         Phase.WRITING -> listOf(Para(run.stage.text, Style.STRONG), Para(Words.NO_NAMES))
         Phase.RESULT, Phase.DONE -> emptyList()
-        else -> listOf(Para(run.stage.text, Style.STRONG))
+        else -> listOf(Para(run.stage.text, Style.STRONG)) + listOfNotNull(Para(Words.NO_NAMES).takeIf { writes(run) })
     }
 
-    private fun primaries(run: StepRun): List<Btn> = when (run.phase) {
+    protected open fun primaries(run: StepRun): List<Btn> = when (run.phase) {
         Phase.READY -> if (run.stage is Stage.Wait) listOf(watching()) else listOf(primary("I'M DOING IT NOW") { flow.go() })
         Phase.INTERRUPTED -> listOf(primary("DO IT AGAIN") { flow.again() })
         Phase.ASKING -> (run.stage as Stage.Ask).options.map { o -> primary(o.label) { flow.answer(o.value) } }
@@ -153,11 +170,39 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
             flow.mayBeDone -> listOf(primary("DONE") { flow.done() })
             else -> listOf(btn("DONE", Look.GREY) {})
         }
+        Phase.TELLING -> listOf(primary("IT IS SET") { flow.told() })
+        Phase.PICKING -> listOf(choose())
         Phase.DONE -> listOf(watching())
     }
 
+    protected fun choose() = if (flow.mayChoose) primary("NEXT") { flow.choose() } else btn("NEXT", Look.GREY) {}
+
     /** It holds the place, so that no other button moves to where a finger is. */
     private fun watching() = btn("WATCHING", Look.GREY) {}
+}
+
+/** One tone: PLAY, the level, and where it is heard. */
+internal class SoundScreen(host: MainActivity, place: Place.AtStep) : StepScreen(host, place) {
+    override fun asked(run: StepRun): List<Para> {
+        val audio = flow.audio
+        if (run.tone == null) return super.asked(run)
+        return super.asked(run) + listOfNotNull(
+            audio.problem?.let { Para(Words.noSound(it), Style.WARN) },
+            Para(Words.level(audio.level)),
+        )
+    }
+
+    override fun primaries(run: StepRun): List<Btn> {
+        val audio = flow.audio
+        if (run.tone == null) return super.primaries(run)
+        fun look(on: Boolean) = if (on) Look.PLAIN else Look.GREY
+        return listOf(
+            btn("QUIETER", look(audio.level > 1)) { flow.quieter() },
+            btn("LOUDER", look(audio.level < AudioFlow.MAX_LEVEL)) { flow.louder() },
+            btn("PLAY", if (audio.playing) Look.GREY else Look.PRIMARY) { flow.play() },
+            choose(),
+        )
+    }
 }
 
 /** What was saved of one step, without recording anything. */

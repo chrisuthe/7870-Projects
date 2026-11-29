@@ -7,6 +7,7 @@ import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.StepKind
 import com.chrisuthe.carsurvey.core.Tap
+import com.chrisuthe.carsurvey.core.Tone
 import com.chrisuthe.carsurvey.core.TouchTest
 import com.chrisuthe.carsurvey.core.Trouble
 import org.junit.Assert.assertEquals
@@ -105,7 +106,30 @@ abstract class FlowRig {
         override fun stop() { did += "stop"; on = false }
     }
 
+    /** Plays nothing, and ends when it is told to. */
+    internal class FakeSpeaker : Speaker {
+        var answer: NoSound? = null
+        var end: ((NoSound?) -> Unit)? = null
+        val did = ArrayList<String>()
+
+        /** What is heard now. */
+        var sounds: Tone? = null
+
+        override fun play(tone: Tone, gain: Float, onEnd: (NoSound?) -> Unit): NoSound? {
+            check(sounds == null) { "two at once" }
+            did += "play ${tone.key} $gain"
+            answer?.let { return it }
+            sounds = tone
+            end = { sounds = null; onEnd(it) }
+            return null
+        }
+
+        override fun stop() { did += "stop"; sounds = null }
+    }
+
     internal val gps = FakeGps()
+    internal val speaker = FakeSpeaker()
+    internal val device by lazy { Device(gps, speaker) }
     internal val car = FakeCar()
     internal var missing = emptySet<String>()
     internal val permissions = object : Permissions {
@@ -118,7 +142,7 @@ abstract class FlowRig {
     internal var slow = false
     internal val store by lazy { ProgressStore(tmp.root, Executor { if (slow) queue.add(it) else it.run() }) }
     internal val progress get() = store.await()
-    internal val flow by lazy { Flow(car, store, permissions, gps) { now } }
+    internal val flow by lazy { Flow(car, store, permissions, device) { now } }
 
     internal fun later(ms: Long) { now += ms; flow.update() }
 

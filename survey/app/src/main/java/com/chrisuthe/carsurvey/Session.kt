@@ -12,6 +12,7 @@ import com.chrisuthe.carsurvey.core.Tap
 import com.chrisuthe.carsurvey.core.TouchTest
 import com.chrisuthe.carsurvey.core.Trouble
 import com.chrisuthe.carsurvey.flow.Car
+import com.chrisuthe.carsurvey.flow.Device
 import com.chrisuthe.carsurvey.flow.Flow
 import com.chrisuthe.carsurvey.flow.Permissions
 
@@ -67,7 +68,9 @@ internal object Session {
         override val location: Boolean get() = missing(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
-    val flow: Flow by lazy { Flow(car, Recorder.store, permissions, Gps(Recorder.app, Recorder::problem), SystemClock::elapsedRealtime) }
+    private val device by lazy { Device(Gps(Recorder.app, Recorder::problem), Tones(Recorder.app, Recorder::problem)) }
+
+    val flow: Flow by lazy { Flow(car, Recorder.store, permissions, device, SystemClock::elapsedRealtime) }
 
     private fun missing(permission: String) =
         Recorder.app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED

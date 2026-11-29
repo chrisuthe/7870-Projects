@@ -194,7 +194,15 @@ internal class PageView(
                 }
             }
             ticks += box
-            inner.addView(box, wide())
+        }
+        if (p.shortTicks) {
+            ticks.chunked(inRow()).forEach { some ->
+                val row = LinearLayout(context)
+                for (box in some) row.addView(box, LayoutParams(0, MATCH_PARENT, 1f))
+                inner.addView(row, wide())
+            }
+        } else {
+            for (box in ticks) inner.addView(box, wide())
         }
         inner.addView(Space(context), LayoutParams(MATCH_PARENT, 0, 1f))
         addButtons(inner, p.list) { page?.list.orEmpty() }
@@ -257,15 +265,15 @@ internal class PageView(
      * there would be no room for what is asked.
      */
     private fun addButtons(to: LinearLayout, buttons: List<Btn>, now: () -> List<Btn>) {
-        val c = resources.configuration
-        val inRow = if (c.screenHeightDp < LOW && c.screenWidthDp >= WIDE) 4 else 2
-        buttons.indices.chunked(inRow).forEach { some ->
+        buttons.indices.chunked(inRow()).forEach { some ->
             val row = LinearLayout(context)
             for (i in some) row.addView(button(buttons[i]) { now().getOrNull(i) }, LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             to.addView(row, wide())
             rows += row
         }
     }
+
+    private fun inRow() = resources.configuration.let { if (it.screenHeightDp < LOW && it.screenWidthDp >= WIDE) 4 else 2 }
 
     private fun button(b: Btn, now: () -> Btn?): TextView {
         fun still() = now()?.let { it.label == b.label && it.look == b.look && it.finger == b.finger } == true

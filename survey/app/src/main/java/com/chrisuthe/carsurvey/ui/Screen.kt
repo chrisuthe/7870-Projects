@@ -9,6 +9,7 @@ import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.flow.Finger
 import com.chrisuthe.carsurvey.flow.Flow
 import com.chrisuthe.carsurvey.flow.Line
+import com.chrisuthe.carsurvey.flow.Said
 import com.chrisuthe.carsurvey.flow.Words
 
 /** One thing that the activity shows. */
@@ -103,6 +104,8 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
         Words.status(flow.state, flow.title(section).takeIf { flow.recording && flow.run?.section == section })
 
     protected fun lines(all: List<Line>) = all.map { Para(it.text, if (it.red) Style.RED else Style.WARN) }
+
+    protected fun said(all: List<Said>) = all.map { Para(it.text, if (it.warn) Style.WARN else if (it.strong) Style.STRONG else Style.BODY) }
 
     /** What is said on every screen of a run. */
     protected fun warnings(): List<Para> =

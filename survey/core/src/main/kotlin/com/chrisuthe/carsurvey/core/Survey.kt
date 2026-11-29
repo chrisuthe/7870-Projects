@@ -2,6 +2,9 @@ package com.chrisuthe.carsurvey.core
 
 /** One part of the survey: a run, or one of the fixed sections. */
 data class SectionId(val value: String) {
+    /** Whether it is recorded with one CAN setting, and may have touch tests. */
+    val isRun: Boolean get() = value.startsWith("run:")
+
     companion object {
         val CURRENT = SectionId("run:current")
         val AUDIO = SectionId("audio")
@@ -46,11 +49,52 @@ sealed interface Step {
         override val label get() = BODY_LABELS[action] ?: action
     }
 
+    /** One question about how the sound is wired. */
+    data class Wiring(val name: String) : Step {
+        override val id get() = "wiring:$name"
+        override val label get() = WIRING_LABELS[name] ?: name
+    }
+
+    /** Where one tone is heard, with one setting of the head unit. */
+    data class Sound(val balance: Balance, val tone: Tone) : Step {
+        override val id get() = "tone:${balance.key}:${tone.key}"
+        override val label get() = "${balance.label}: ${tone.label}"
+    }
+
+    data class Radio(val band: String) : Step {
+        override val id get() = "radio:$band"
+        override val label get() = "${band.uppercase()} radio"
+    }
+
     data class Touch(val test: TouchTest) : Step {
         override val id get() = "touch:${test.key}"
         override val label get() = test.label
     }
 }
+
+/** A test tone. */
+enum class Tone(val key: String, val label: String, val hz: Int, val left: Boolean, val right: Boolean) {
+    LEFT("left", "left only", 400, true, false),
+    RIGHT("right", "right only", 400, false, true),
+    BOTH("both", "left and right", 400, true, true),
+    LOW("low", "low tone, left and right", 40, true, true),
+}
+
+/** Fade and balance, as they are set on the head unit's own sound screen. */
+enum class Balance(val key: String, val label: String) {
+    CENTER("center", "Center"),
+    FRONT("front", "Full front"),
+    REAR("rear", "Full rear"),
+    LEFT("left", "Full left"),
+    RIGHT("right", "Full right"),
+}
+
+private val WIRING_LABELS = linkedMapOf(
+    "amp" to "Amplifier",
+    "rca" to "RCA outputs",
+    "sub_lead" to "Subwoofer lead",
+    "sub_source" to "Subwoofer with another source",
+)
 
 private const val LEFT = " (left as the driver sits)"
 private const val RIGHT = " (right as the driver sits)"
@@ -115,8 +159,11 @@ class Survey(private val profile: CarProfile?, private val added: List<String>) 
 
     /** [live] is the profile of the id now reported; a run ends with its touch tests, none when it is null. */
     fun steps(s: SectionId, live: CarProfile?): List<Step> {
+        if (s == SectionId.AUDIO) return WIRING_LABELS.keys.map { Step.Wiring(it) } +
+            Balance.entries.flatMap { b -> Tone.entries.map { Step.Sound(b, it) } }
+        if (s == SectionId.RADIO) return listOf(Step.Radio("fm"), Step.Radio("am"))
         val isRun = s == SectionId.CURRENT || addedIndex(s) != null || suggested().any { SectionId.run(it.key) == s }
-        if (!isRun) return emptyList() // audio, radio, drive, apps and notes get their steps in a later task
+        if (!isRun) return emptyList() // drive, apps and notes get their steps later
         return listOf(Step.Snapshot) + BUTTON_LABELS.keys.map { Step.PhysicalButton(it) } +
             Step.Units + Step.ClimateOffOn + BODY_LABELS.keys.map { Step.Body(it) } +
             (live?.touches ?: emptyList()).map { Step.Touch(it) }

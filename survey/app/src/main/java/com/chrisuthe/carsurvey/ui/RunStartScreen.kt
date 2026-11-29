@@ -104,6 +104,22 @@ internal class NoIdScreen(host: MainActivity, private val place: Place.NoId) : P
     }
 }
 
+/** Before a section that is not a run. */
+internal class BeginScreen(host: MainActivity, private val place: Place.Begin) : PageScreen(host) {
+    override fun page() = Page(
+        flow.title(place.section),
+        buildList {
+            addAll(warnings())
+            addAll(said(Words.begin(place.section)))
+            add(Para(Words.BLUETOOTH, Style.STRONG))
+        },
+        primary = listOf(primary("CONTINUE") { flow.beginSection() }),
+        others = listOf(btn("HOME") { flow.home() }),
+        status = status(place.section),
+        slow = true,
+    )
+}
+
 /** Before RESUME from Home. */
 internal class ResumeScreen(host: MainActivity, private val place: Place.Resume) : PageScreen(host) {
     override fun page() = Page(
@@ -111,7 +127,7 @@ internal class ResumeScreen(host: MainActivity, private val place: Place.Resume)
         buildList {
             addAll(warnings())
             add(Para(Words.BLUETOOTH, Style.STRONG))
-            add(Para(Words.setting(flow.live)))
+            if (place.section.isRun) add(Para(Words.setting(flow.live))) else addAll(said(Words.begin(place.section)))
         },
         primary = listOf(primary("RESUME") { flow.resumeNow() }),
         others = listOf(btn("HOME") { flow.home() }),

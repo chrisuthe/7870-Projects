@@ -1628,7 +1628,7 @@ class TouchFlowTest : TouchRig() {
         atTest()
         press()
         // Another Flow on the same store: that is what a new Session would be.
-        val second = Flow(car, store, permissions, gps) { now }
+        val second = Flow(car, store, permissions, device) { now }
         second.isHeadUnit = true
         second.shown(true)
         second.update()
@@ -1687,7 +1687,7 @@ class TouchFlowTest : TouchRig() {
         val dir = tmp.newFolder()
         File(tmp.root, "progress").copyTo(File(dir, "progress"))
         val store = ProgressStore(dir, { it.run() })
-        val second = Flow(car, store, permissions, gps) { now }
+        val second = Flow(car, store, permissions, device) { now }
         second.isHeadUnit = true
         second.shown(true)
         Thread.currentThread().interrupt()

@@ -4,6 +4,7 @@ import com.chrisuthe.carsurvey.core.Answer
 import com.chrisuthe.carsurvey.core.AnswerKeys
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StepKind
+import com.chrisuthe.carsurvey.core.Tone
 
 /** One thing after another that a step asks for. */
 internal sealed interface Stage {
@@ -15,8 +16,20 @@ internal sealed interface Stage {
     /** The tester says when it begins; what changes is listed. With [byHand] the tester also says when it ends. */
     data class Do(override val text: String, val seconds: Int, val byHand: Boolean = false) : Stage
 
-    data class Ask(override val text: String, val key: String, val options: List<Option>) : Stage
-    data class Write(override val text: String, val key: String) : Stage
+    /** With [note] there is a field too. */
+    data class Ask(override val text: String, val key: String, val options: List<Option>, val note: Boolean = false) : Stage
+
+    /** With [notSure] it can be left open without skipping it. */
+    data class Write(override val text: String, val key: String, val notSure: Boolean = false) : Stage
+
+    /** Something to do that nothing is watched of. */
+    data class Tell(override val text: String) : Stage
+
+    /** Several may be ticked, but with one of [alone] no other. With [tone] it is to be listened to first. */
+    data class Pick(
+        override val text: String, val key: String, val options: List<Option>, val alone: Set<String>,
+        val note: Boolean = false, val tone: Tone? = null,
+    ) : Stage
 }
 
 internal data class Option(val label: String, val value: String)
@@ -30,7 +43,7 @@ internal fun secondsLeft(endsAtMs: Long, nowMs: Long): Int = (((endsAtMs - nowMs
  * the caller says that the connection is steady.
  */
 internal class StepRun(val step: Step, private val busy: Set<Int>, private val log: (StepKind, String) -> Unit) {
-    enum class Phase { READY, WATCHING, INTERRUPTED, ASKING, WRITING, RESULT, DONE }
+    enum class Phase { READY, WATCHING, INTERRUPTED, ASKING, WRITING, TELLING, PICKING, RESULT, DONE }
 
     private val script = Words.script(step)
     private var at = 0
@@ -56,6 +69,13 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
     var seen: ChangeList? = null
         private set
     val answers = LinkedHashMap<String, String>()
+
+    /** What is ticked now. */
+    val picked: Set<String> get() = ticked
+    private val ticked = LinkedHashSet<String>()
+
+    /** What is to be listened to before this page is answered. */
+    val tone: Tone? get() = (stage as? Stage.Pick)?.tone.takeIf { phase == Phase.PICKING }
 
     val stage: Stage get() = script[at.coerceAtMost(script.size - 1)]
 
@@ -88,9 +108,39 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
         if (phase == Phase.INTERRUPTED) enter()
     }
 
-    fun answer(value: String, nowMs: Long) {
+    fun answer(value: String, nowMs: Long, note: String = "") {
         val s = stage as? Stage.Ask ?: return
-        if (phase == Phase.ASKING) give(s.key, value)
+        if (phase != Phase.ASKING) return
+        if (s.note) add(AnswerKeys.NOTE, note.trim())
+        give(s.key, value)
+    }
+
+    /** It is as it was asked to be. */
+    fun told() {
+        if (phase == Phase.TELLING) forward()
+    }
+
+    /** A tap on one of the ticks. */
+    fun pick(value: String) {
+        val s = stage as? Stage.Pick ?: return
+        if (phase != Phase.PICKING || ticked.remove(value)) return
+        if (value in s.alone) ticked.clear() else ticked.removeAll(s.alone)
+        ticked += value
+    }
+
+    /** NEXT, with [more] that is to be saved. */
+    fun choose(note: String, more: Map<String, String> = emptyMap()) {
+        val s = stage as? Stage.Pick ?: return
+        if (phase != Phase.PICKING || ticked.isEmpty()) return
+        for ((k, v) in more) add(k, v)
+        if (s.note) add(AnswerKeys.NOTE, note.trim())
+        give(s.key, s.options.map { it.value }.filter { it in ticked }.joinToString(" "))
+    }
+
+    /** NOT SURE, for what is to be written. */
+    fun notSure() {
+        val s = stage as? Stage.Write ?: return
+        if (phase == Phase.WRITING && s.notSure) give(s.key, Answer.NOT_SURE.name)
     }
 
     fun write(text: String, nowMs: Long) {
@@ -163,6 +213,12 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
         forward()
     }
 
+    private fun add(key: String, value: String) {
+        if (value.isEmpty()) return
+        answers[key] = value
+        log(StepKind.ANSWER, "$key=$value")
+    }
+
     private fun forward() {
         at++
         if (at < script.size) return enter()
@@ -175,6 +231,8 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val l
             is Stage.Wait, is Stage.Do -> Phase.READY
             is Stage.Ask -> Phase.ASKING
             is Stage.Write -> Phase.WRITING
+            is Stage.Tell -> Phase.TELLING
+            is Stage.Pick -> Phase.PICKING
         }
     }
 

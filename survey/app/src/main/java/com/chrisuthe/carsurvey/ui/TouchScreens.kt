@@ -69,8 +69,7 @@ internal class TouchScreen(host: MainActivity, private val place: Place.AtStep) 
     private val numbered: String
         get() = tests.testsOf(section).let { "Touch test ${it.indexOf(place.step) + 1} of ${it.size}" }
 
-    private fun said(): List<Para> =
-        tests.text().map { Para(it.text, if (it.warn) Style.WARN else if (it.strong) Style.STRONG else Style.BODY) }
+    private fun said(): List<Para> = said(tests.text())
 
     private fun page(title: String, primary: List<Btn>, others: List<Btn>, more: List<Para> = emptyList()) = Page(
         title, warnings() + said() + more, primary = primary, others = others, status = status(section), slow = true,

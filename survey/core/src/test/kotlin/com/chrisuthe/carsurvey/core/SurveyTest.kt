@@ -87,9 +87,30 @@ class SurveyTest {
         for (s in fixed + SectionId("run:nope") + SectionId.added(2)) assertFalse(survey.expects(s, 1507707))
     }
 
-    @Test fun `the fixed sections and unknown ones have no steps yet`() {
+    @Test fun `audio asks how it is wired, and then plays four tones with each of five settings`() {
+        val steps = Survey(cts, emptyList()).steps(SectionId.AUDIO, cts)
+        assertEquals(listOf("wiring:amp", "wiring:rca", "wiring:sub_lead", "wiring:sub_source"), steps.take(4).map { it.id })
+        assertEquals(
+            listOf("center", "front", "rear", "left", "right").flatMap { b -> listOf("left", "right", "both", "low").map { "tone:$b:$it" } },
+            steps.drop(4).map { it.id },
+        )
+        val tones = steps.drop(4).take(4).map { (it as Step.Sound).tone }
+        assertEquals(listOf(400 to (true to false), 400 to (false to true), 400 to (true to true), 40 to (true to true)), tones.map { it.hz to (it.left to it.right) })
+        assertEquals(steps.size, steps.map { it.label }.toSet().size)
+    }
+
+    @Test fun `radio has FM and AM`() =
+        assertEquals(listOf("radio:fm" to "FM radio", "radio:am" to "AM radio"), Survey(null, emptyList()).steps(SectionId.RADIO, null).map { it.id to it.label })
+
+    @Test fun `the fixed sections have no touch tests whatever the id, and unknown ones have no steps`() {
         val survey = Survey(cts, emptyList())
-        for (s in fixed + SectionId("run:nope")) assertEquals(emptyList<Step>(), survey.steps(s, cts))
+        for (s in fixed) {
+            assertFalse(s.isRun)
+            assertTrue(s.value, survey.steps(s, cts).none { it is Step.Touch })
+            assertEquals(survey.steps(s, null), survey.steps(s, cts))
+        }
+        assertTrue(survey.sections().filter { it !in fixed }.all { it.isRun })
+        assertEquals(emptyList<Step>(), survey.steps(SectionId("run:nope"), cts))
     }
 
     @Test fun `labels name no car and say which side is meant`() {

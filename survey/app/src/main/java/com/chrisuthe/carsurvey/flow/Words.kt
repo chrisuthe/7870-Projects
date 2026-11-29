@@ -2,11 +2,14 @@ package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.core.Answer
 import com.chrisuthe.carsurvey.core.AnswerKeys
+import com.chrisuthe.carsurvey.core.Balance
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.Refusal
+import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StopReason
+import com.chrisuthe.carsurvey.core.Tone
 import com.chrisuthe.carsurvey.core.TouchWatch
 import com.chrisuthe.carsurvey.core.Trouble
 import com.chrisuthe.carsurvey.core.Unseen
@@ -46,6 +49,9 @@ internal object Words {
     const val DETAILS_LOST = "Storage is low: some details are not being saved."
     const val SOME_LOST = "Some of the recording was not saved."
     private const val KEEP_NOTE = "This is not the one you had at first. Keep your first note or photo; do not replace it."
+    private val NOT_SURE = Option("NOT SURE", Answer.NOT_SURE.name)
+    private val ALONE = setOf("NONE", NOT_SURE.value)
+    private const val RECEPTION = "reception"
     private const val TAKE_TIME = "Take your time. Tap DONE when you are back."
 
     /** The line at the bottom of every screen of a run. */
@@ -155,6 +161,11 @@ internal object Words {
             AnswerKeys.FOLLOWED -> listOf("Display changed to match: " + plain(value))
             AnswerKeys.CAMERA -> listOf("Camera picture: " + plain(value))
             StepRun.SETTING -> listOf("Temperature setting: " + plain(value))
+            AnswerKeys.HEARD -> listOf("You heard it: " + several(value))
+            AudioFlow.LEVEL -> listOf("Level: ${value.substringAfter('.')} of ${AudioFlow.MAX_LEVEL}")
+            AudioFlow.SOUND -> listOf("It could not be played")
+            "amp", "rca", "sub_lead", "sub_source" -> listOf(Step.Wiring(key).label + ": " + if (key == "sub_lead") written(value) else several(value))
+            RECEPTION -> listOf("Reception: $value")
             AnswerKeys.NOTE -> listOf("Your note: $value")
             AnswerKeys.SENT -> listOf(arrived(answers).trimEnd('.'))
             AnswerKeys.BEFORE -> listOf("Signal before: $value")
@@ -177,6 +188,9 @@ internal object Words {
         return all.take(ChangeList.SHOWN) +
             listOfNotNull((all.size - ChangeList.SHOWN).takeIf { it > 0 }?.let { "and $it more" })
     }
+
+    private fun several(value: String) = value.split(' ').joinToString(", ") { plain(it) }
+    private fun written(value: String) = if (value == NOT_SURE.value) NOT_SURE.label else value
 
     private fun plain(value: String) = value.replace('_', ' ')
 
@@ -201,8 +215,72 @@ internal object Words {
             Stage.Do("Switch the climate on again with the car's own button.", 10),
         )
         is Step.Body -> body(step)
+        is Step.Wiring -> listOf(wiring(step.name))
+        is Step.Sound -> sound(step.balance, step.tone)
+        is Step.Radio -> listOf(radio())
         is Step.Touch -> emptyList() // The touch tests have a screen of their own.
     }
+
+    /** What is said before a section that is not a run, also when it is gone on with. */
+    fun begin(s: SectionId): List<Said> = when (s) {
+        SectionId.AUDIO -> listOf(
+            Said("Park first. Turn the volume down low.", strong = true),
+            Said("First come a few questions about how the sound is wired. Then the app plays short, quiet tones, and you say where you hear them."),
+            Said("For that you change fade and balance on the head unit's own sound screen. You can leave this app and come back at any time."),
+        )
+        SectionId.RADIO -> listOf(
+            Said("Park first.", strong = true),
+            Said("You listen to one FM and one AM station on the unit's own radio, and say how well they come in. You can leave this app for that and come back."),
+        )
+        else -> emptyList()
+    }
+
+    fun level(level: Int): String = "Level $level of ${AudioFlow.MAX_LEVEL}"
+
+    /** Why no tone was heard, or not all of it. */
+    fun noSound(why: NoSound): String = when (why) {
+        NoSound.REFUSED -> "Another app has the sound now, so the tone was not played. Tap PLAY again, or tick NOT SURE."
+        NoSound.FAILED -> "The tone could not be played. Tap PLAY again, or tick NOT SURE."
+        NoSound.TAKEN -> "Another app took the sound, so the tone stopped. Tap PLAY again, or tick NOT SURE."
+    }
+
+    private fun wiring(name: String): Stage = when (name) {
+        "amp" -> Stage.Ask(
+            "Which amplifier does the car have?", name,
+            listOf(Option("FACTORY BOSE", "BOSE"), Option("OTHER", "OTHER"), NOT_SURE),
+        )
+        "rca" -> Stage.Pick(
+            "Which of the head unit's RCA outputs are connected, and to what? Tick them, and type what they go to.", name,
+            listOf("FRONT", "REAR", "SUB", "NONE").map { Option(it, it) } + NOT_SURE, ALONE, note = true,
+        )
+        "sub_lead" -> Stage.Write(
+            "Where does the subwoofer's lead go? For example: to the head unit's SUB output, or to the amplifier.", name, notSure = true,
+        )
+        else -> Stage.Ask("Does the subwoofer play with another source, for example the radio or Bluetooth?", name, StepRun.YES_NO)
+    }
+
+    private fun sound(b: Balance, t: Tone): List<Stage> {
+        val set = when (b) {
+            Balance.CENTER -> "fade and balance to the center."
+            Balance.FRONT -> "fade all the way to the front, and balance to the center."
+            Balance.REAR -> "fade all the way to the rear, and balance to the center."
+            Balance.LEFT -> "balance all the way to the left, and fade to the center."
+            Balance.RIGHT -> "balance all the way to the right, and fade to the center."
+        }
+        val heard = Stage.Pick(
+            "${b.label}: ${t.label}. Tap PLAY, then tick where you hear it.", AnswerKeys.HEARD,
+            listOf("FL" to "FL (front left)", "FR" to "FR (front right)", "RL" to "RL (rear left)", "RR" to "RR (rear right)", "SUB" to "SUB", "NONE" to "NONE")
+                .map { Option(it.second, it.first) } + NOT_SURE,
+            ALONE, tone = t,
+        )
+        val tell = Stage.Tell("On the head unit's own sound screen, set $set Then come back.")
+        return if (t == Tone.entries.first()) listOf(tell, heard) else listOf(heard)
+    }
+
+    private fun radio() = Stage.Ask(
+        "Open the unit's own radio, tune to a station you know, let it play for 30 seconds, then come back.", RECEPTION,
+        listOf("CLEAR", "WEAK", "NOTHING").map { Option(it, it) }, note = true,
+    )
 
     private fun byHand(text: String) = Stage.Do(text, 60, byHand = true)
 

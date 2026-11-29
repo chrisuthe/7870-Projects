@@ -482,8 +482,8 @@ class FlowTest : FlowRig() {
 
     @Test fun `sections of later versions, and runs that are added`() {
         atHome()
-        flow.open(SectionId.AUDIO)
-        assertEquals(Place.NotYet("Audio"), flow.place)
+        flow.notYet("Export")
+        assertEquals(Place.NotYet("Export"), flow.place)
         flow.back()
         flow.addRun()
         flow.drafts["run"] = "  "
@@ -542,7 +542,7 @@ class FlowTest : FlowRig() {
         flow.open(ctsH); flow.changing(); id(h); settle(); flow.proceed(); flow.skip()
         val store2 = ProgressStore(tmp.root, Executor { it.run() }).also { it.load() }
         val car2 = FakeCar().also { it.set(id = h, section = null) }
-        val again = Flow(car2, store2, permissions, gps) { now }
+        val again = Flow(car2, store2, permissions, device) { now }
         again.isHeadUnit = true
         again.shown(true)
         again.update()

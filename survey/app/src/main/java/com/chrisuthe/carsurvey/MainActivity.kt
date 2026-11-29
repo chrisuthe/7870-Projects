@@ -11,6 +11,7 @@ import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.flow.Contacts
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.ui.AgainScreen
+import com.chrisuthe.carsurvey.ui.BeginScreen
 import com.chrisuthe.carsurvey.ui.CarScreen
 import com.chrisuthe.carsurvey.ui.DetailsScreen
 import com.chrisuthe.carsurvey.ui.FinishedRunScreen
@@ -29,6 +30,7 @@ import com.chrisuthe.carsurvey.ui.RestoreScreen
 import com.chrisuthe.carsurvey.ui.ResumeScreen
 import com.chrisuthe.carsurvey.ui.RunStartScreen
 import com.chrisuthe.carsurvey.ui.Screen
+import com.chrisuthe.carsurvey.ui.SoundScreen
 import com.chrisuthe.carsurvey.ui.StartingScreen
 import com.chrisuthe.carsurvey.ui.StepScreen
 import com.chrisuthe.carsurvey.ui.SureScreen
@@ -153,7 +155,12 @@ class MainActivity : Activity() {
         is Place.FinishedRun -> FinishedRunScreen(this, place.section)
         is Place.Look -> LookScreen(this, place)
         is Place.Raw -> RawScreen(this, place)
-        is Place.AtStep -> if (place.step is Step.Touch) TouchScreen(this, place) else StepScreen(this, place)
+        is Place.Begin -> BeginScreen(this, place)
+        is Place.AtStep -> when (place.step) {
+            is Step.Touch -> TouchScreen(this, place)
+            is Step.Sound -> SoundScreen(this, place)
+            else -> StepScreen(this, place)
+        }
         is Place.Finished -> FinishedScreen(this, place.section)
         Place.PutBack -> RestoreScreen(this)
         else -> LoadingScreen(this)
