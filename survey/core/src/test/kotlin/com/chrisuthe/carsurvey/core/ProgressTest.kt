@@ -158,19 +158,6 @@ class ProgressTest {
         assertEquals(emptyList<String>(), p.problems)
     }
 
-    @Test fun `next skips done, skipped and not fitted`() {
-        val p = Progress(file)
-        val steps = step("a", "b", "c", "d")
-        assertEquals(steps[0], p.next(run, steps))
-        p.mark(run, "button:a", Outcome.DONE, emptyMap())
-        p.mark(run, "button:b", Outcome.SKIPPED, emptyMap())
-        p.mark(run, "button:c", Outcome.NOT_FITTED, emptyMap())
-        assertEquals(steps[3], p.next(run, steps))
-        p.mark(run, "button:d", Outcome.DONE, emptyMap())
-        assertNull(p.next(run, steps))
-        assertEquals(steps[0], p.next(SectionId.AUDIO, steps))
-    }
-
     @Test fun `marking a step again replaces its outcome and answers`() {
         val p = Progress(file)
         p.mark(run, "s", Outcome.DONE, mapOf("a" to "1", "b" to "2"))

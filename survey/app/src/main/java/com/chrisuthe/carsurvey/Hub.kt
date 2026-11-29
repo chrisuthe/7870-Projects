@@ -53,6 +53,11 @@ internal object Hub : EngineObserver {
         wake()
     }
 
+    override fun onUnmasked(code: Int, after: Int) {
+        news.add(News.Unmasked(code, after, SystemClock.elapsedRealtime()))
+        wake()
+    }
+
     override fun onMasked(code: Int) {
         news.add(News.Masked(code, SystemClock.elapsedRealtime()))
         wake()

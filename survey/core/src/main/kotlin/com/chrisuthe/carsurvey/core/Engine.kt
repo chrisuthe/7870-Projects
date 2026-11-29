@@ -306,12 +306,12 @@ class Engine internal constructor(
     }
 
     private fun value(code: Int, value: Int) {
-        maskedValues.remove(code)
+        val wasMasked = maskedValues.remove(code) != null
         val before = values.put(code, value)
         if (before == value) return
         valuesCopy = null
         publish()
-        tell { it.onValue(code, before, value) }
+        tell { if (wasMasked) it.onUnmasked(code, value) else it.onValue(code, before, value) }
     }
 
     private fun valuesNow(): Map<Int, Int> =

@@ -85,11 +85,6 @@ class RecorderService : Service() {
         /** Only used on the main thread. */
         private var instance: RecorderService? = null
 
-        /** Ends the section. The service stops once no press is open and no touch is watched. */
-        fun stop(context: Context) {
-            Recorder.endSection()
-        }
-
         /** False if Android refuses it. */
         internal fun startNow(app: Context): Boolean = try {
             app.startForegroundService(Intent(app, RecorderService::class.java))

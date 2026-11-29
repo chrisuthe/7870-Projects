@@ -66,15 +66,6 @@ internal class NameScreen(host: MainActivity, private val place: Place) : PageSc
     )
 }
 
-/** For what a later version will have. */
-internal class NotYetScreen(host: MainActivity, private val title: String) : PageScreen(host) {
-    override fun page() = Page(
-        title,
-        listOf(Para(Words.NOT_YET)),
-        primary = listOf(primary("HOME") { flow.back() }),
-    )
-}
-
 /** A run in which nothing is left to do. */
 internal class FinishedRunScreen(host: MainActivity, private val section: SectionId) : PageScreen(host) {
     override fun page() = Page(

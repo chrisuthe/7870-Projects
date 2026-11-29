@@ -257,6 +257,29 @@ class EngineTest {
         assertEquals("short again", LiveSignal(1031, 7), r.refusedBy())
     }
 
+    // A value that was masked before
+
+    @Test fun `a code that was masked before and comes short is told as that, and not as one without a value before`() {
+        val unmasked = CopyOnWriteArrayList<Pair<Int, Int>>()
+        val r = Rig(chooses = true)
+        r.engine.addObserver(object : EngineObserver {
+            override fun onState(s: EngineState) = Unit
+            override fun onValue(code: Int, before: Int?, after: Int) = Unit
+            override fun onTouch(e: TouchEvent) = Unit
+            override fun onIdle() = Unit
+            override fun onUnmasked(code: Int, after: Int) { unmasked += code to after }
+        })
+        r.connect(2687350)
+        r.values.clear()
+        r.bus.event(7, 50, 1, 2, 3, 4, 5); r.bus.event(7, 50, 4); r.bus.event(7, 50, 6); r.bus.event(7, 51, 3)
+        r.sync()
+        assertEquals(listOf(50 to 4), unmasked.toList())
+        assertEquals("an observer that does not ask is told as before", listOf(Triple(50, null, 4), Triple(50, 4, 6), Triple(51, null, 3)), r.values.toList())
+        r.bus.event(7, 50, 1, 2, 3, 4, 5); r.bus.event(7, 50, 1); r.sync()
+        assertEquals("also if its first value is the same", 50 to 1, unmasked.last())
+        assertEquals(1, r.state.values[50])
+    }
+
     // Confirmations, and the accessory power
 
     @Test fun `confirmations end when the accessory power goes off on a connection that survives`() {

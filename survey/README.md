@@ -30,27 +30,30 @@ it and the code differ, this file goes by the code. What a tester is told is in 
   tester gives usage access. Nothing is read without a tap.
 - **Notes**, and questions about the car and the unit.
 - **EXPORT.** Makes the zip in Downloads (before Android 10: in the app's own folder). SHARE and SAVE A COPY give it
-  to another app, or to a place that the tester chooses.
+  to another app, or to a place that the tester chooses. If Downloads does not take the file (Android refuses to make,
+  open or publish it), it goes once into the app's own folder instead, and the page says so. EXPORT waits while a press
+  is sent, watched or being let go, but not while one stays open and nothing is done about it.
 
 Runs, Audio, Radio and Drive are recorded, each from its start until the tester leaves or finishes it, or until
 nothing was touched for 30 minutes. It goes on while another app is in front, because the CAN setting is changed
 there. It does not go on by itself after the app was killed: Home has RESUME. While none of them is recorded, nothing
 is written of what the car reports, except the first CAN id, whether it is back, and what becomes of a press. What the
 tester types or asks for is saved all the same: notes and details, names of runs, the chosen car, Apps and restarts,
-an export. So is where the app itself failed.
+an export. So is where the app itself failed, and what went wrong in it (step `problem`, see
+[Reading a zip](#reading-a-zip)).
 
 ## What it sends, and what it never does
 
 - It has no INTERNET permission. Nothing leaves the unit unless the tester shares or copies the file.
 - It binds to the vendor service, asks it for its modules, registers ("tell me when this code changes") and
-  unregisters. By what we read in the vendor's code, registering sends nothing to the car. One of the registrations
-  switches on that raw frames are passed on.
+  unregisters. By what we read in the vendor's code, registering sends nothing to the car. Two of the registrations
+  (module 7 codes 1019 and 1024) set flags in `com.syu.ms` that stay until it restarts: 1019 has raw frames passed on.
 - The one thing it can send to the car is a press and its release: module 7, the profile's command code, `{N, 1}` and
   then `{N, 0}`. Only a finger on SEND ONE PRESS or UNDO starts that. The one send without a tap is a release that is
   still owed.
 - It has no command that can be typed, no broadcast receiver, and one exported component, the launcher activity. It
-  changes no setting of the unit. The app asks for the CAN setting to be changed, and to be put back; the tester does
-  it.
+  changes no stored setting of the unit. The app asks for the CAN setting to be changed, and to be put back; the tester
+  does it.
 - It does not listen to a microphone, take pictures, or look for accounts, contacts, call lists, messages, or the
   names and addresses of Wi-Fi networks and Bluetooth devices.
 - It is not an accessibility service and draws over no other app.
@@ -61,7 +64,7 @@ an export. So is where the app itself failed.
 |---|---|---|
 | `FOREGROUND_SERVICE` | recording goes on while another app is in front | (Android gives it without asking) |
 | `POST_NOTIFICATIONS` | shows that it records | everything else works |
-| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | speed, and how accurate the fix is. COARSE is there because Android 12 and later ignore a request for FINE alone. GPS is on only while the app is on the screen and records | no GPS speed; the app says that it cannot check that the car stands still |
+| `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | speed, and how accurate the fix is. COARSE is there because Android 12 and later ignore a request for FINE alone. GPS is on only while the app is on the screen and records | no GPS speed; the app says that it cannot check that the car stands still, and offers ALLOW again before the touch tests and the drive |
 | `PACKAGE_USAGE_STATS` | Apps and restarts. Given by the tester in Android's settings | that part can be skipped. SKIP still writes when the unit started, and how this app's own process ended |
 | `QUERY_ALL_PACKAGES` | finds `com.syu.*` and `com.fyt.*` packages; no other package that it finds is written down | (Android gives it without asking) |
 
@@ -99,9 +102,11 @@ the box last said that they are (`mcu`, `box`); and how many values were `masked
 - **Codes that are not registered:** the navigation app, the MCU's serial and the song title on module 0 (28, 35, 49),
   code 37 there, and every module but 0, 1, 4, 7, 8 and 15. So nothing of the Bluetooth module.
 - **Long arrays on module 7.** More than 4 values are masked on codes of 1000 and up, and on every code if we have not
-  read that CAN setting's handler. The line then has a note such as `12 ints masked`. Such a code's values are not in
-  the steps and the report either: there it says `1234:masked`, which is only that it changed. The tick below does not
-  change any of that. (The CAN id itself is the first value of code 1000, whatever else comes with it.)
+  read that CAN setting's handler. The line then has a note such as `12 ints masked`. Those values are not in the steps
+  and the report either: there it says `1234:masked`, which is only that it changed. If the same code comes with 4
+  values or fewer at another time, the first of those is there as that of any other, with `masked` as what it was
+  before: `1234:masked>4`. But a code of which anything was masked during a step has no values in that step. The tick
+  below does not change any of that. (The CAN id itself is the first value of code 1000, whatever else comes with it.)
 - **Raw frames.** Bytes that are not a frame are not written, only counted: how many, how long the chunks were and,
   from 8 chunks on, which bytes they began with. Type `0x08` (a phone number) keeps type, length, time and whether it
   changed, so that a call can show as one. On handlers that we have read (`KnownHandlers.kt`) so does `0x64`, and the
@@ -152,6 +157,10 @@ HOME, MORE, CHANGE THE CAR. Then open the run on Home and go to its end (SKIP is
 and tap DO IT ALL AGAIN. What was saved of earlier tests stays, and a press that a kill left open is let go whatever
 car is chosen.
 
+If the saved answers were not read from their own file (it was damaged, and an older copy or a file of an unfinished
+save was there instead), the car in them may not be the last one that was chosen. Then no car counts as chosen, also
+after a restart, until the tester has said again which one it is. The app asks for that first.
+
 The one profile is *Cadillac CTS (BNR)*, ids 1507707 and 1573243, command code 10:
 
 | Test | N | Signal that should change | Undo |
@@ -170,8 +179,9 @@ returned after 1 s, a release is sent anyway under the same condition, and anoth
 **The gate** is asked at the tap and again right before sending. It refuses unless all of this is so:
 
 - connected, the id that this connection reported is one of the profile's, and the chosen car is that profile's;
-- confirmed in the last 10 minutes, and since the last connection or id change: in Park with the brake on, engine
-  running, climate on, AUTO off, fan and temperature in the middle;
+- confirmed in the last 10 minutes, since the last connection or id change, and since the accessory power (module 0
+  code 50) last went to 0: in Park with the brake on, engine running, climate on, AUTO off, fan and temperature in the
+  middle;
 - GPS below 3 mph, if there is a fix less than 5 s old, and signal 1031 below 5, if it is live (its unit is not
   known);
 - where live: AUTO (49) is 0, fan (21) is 2 to 5, temperature (27) is 180 to 280 (tenths of a degree C), power (10) is
@@ -182,7 +192,7 @@ returned after 1 s, a release is sent anyway under the same condition, and anoth
 
 A signal is *live* once it has changed, or came with something else than 0, since the connection or the last id
 change. One that is not live refuses nothing, and neither does GPS without a fix. So on a box that reports little, it
-is the tester's ticks that count.
+is the tester's ticks that count. If a live signal is what refuses a press, the page names it: "Signal 49 is 1."
 
 **The button** takes one finger on the screen, for at most 3 s, that stays on it. A key, an accessibility service, a
 second finger, or another app's window over that place does not count.
@@ -191,16 +201,19 @@ second finger, or another app's window over that place does not count.
 offered if the signal moved or they said yes. It is one press more, through the same gate. The tests of a run end for
 good if power, defrost or AUTO changed, if the temperature or the fan went the wrong way, or if nobody could watch
 what the car did: the app was closed in the watch, or the watch did not come about. If a watched press was what ended
-them, its UNDO is still offered, unless power changed. A press whose watch is only cut short, because the connection
-or the CAN id changed in it, does not end them, unless one of these changes was seen before that. The page says that
-it does not count, offers no UNDO, and CONTINUE goes back to the test.
+them, its UNDO is still offered, unless power changed, and until the connection or the CAN id changes. A press whose
+watch is only cut short, because the connection or the CAN id changed in it, does not end them, unless one of these
+changes was seen before that. The page says that it does not count, offers no UNDO, and CONTINUE goes back to the
+test.
 
 **The release** is sent by a thread that does not depend on the screen, and retried for 2 s. Before the press, the app
 writes to disk that a press is open. If the process dies, the release alone is sent as soon as the app runs again and
 is connected with the same id. If the id is another one, or the release did not go out within 10 s of a connection,
 nothing more is pressed and the screen asks to switch the car off and on. That ends when the release goes out, when
 the unit was restarted, when the ignition was seen to go off and on, or when the tester says that they switched the
-car off and on. Android may delay the restart of a killed app, so a button can stay held for a while.
+car off and on. The last two wait for a call to the vendor service that has not come back. If it never does, they
+change nothing, and the page says that the unit itself is to be restarted. Android may delay the restart of a killed
+app, so a button can stay held for a while.
 
 ## Adding a car profile
 
@@ -277,10 +290,8 @@ a release, and after changing a `Regex`, run them on Android too. The app does n
      app_process -Djava.io.tmpdir=/data/local/tmp/t / org.junit.runner.JUnitCore com.chrisuthe.carsurvey.core.PrivacyFilterTest'
    ```
 
-For 0.1.0 all 1326 that there were then were run like this on an Android 15 emulator, and all but one passed. The one
-is "30 MB of events are not held in memory" in `ExportJobTest`: it counts memory with `java.lang.management`, which
-Android does not have. After later changes (1368 tests now) only the classes that they touch were run on Android
-again, the last time 13 classes with 590 tests. They passed.
+For 0.1.0 all 1470 were run like this on an Android 15 emulator, and all but one passed. The one is "30 MB of events
+are not held in memory" in `ExportJobTest`: it counts memory with `java.lang.management`, which Android does not have.
 
 ## Reading a zip
 
@@ -308,12 +319,14 @@ which it arrived, so `t` can go back, and START can be a millisecond later than 
 - Module 7 code 1000 is the CAN id, 1005 the box's version. After an id change the vendor service sets every module 7
   value below 1000 to 0: a 0 right after one is not from the car.
 - A value that is the same as the one before is not written again in the section, until a new connection or id. So
-  where no line was lost, no line means no change. A standing car has few GPS lines for that reason. A masked value is
-  compared by its note: there no line says nothing.
+  where no line was lost, no line means no change. A standing car has few GPS lines for that reason. But what is
+  masked is compared as it is written: an array by its note, a string by its length. There no line says nothing.
 - Frames are written once the shape of the stream is known: `BOX_2E` after 3 frames with a good checksum, `TYPE_LEN`
   after 8 chunks of exactly `type len payload`. With `UNDECIDED` in the summary, none were.
 - Frames stop, and values do not, at 500 MB of events or below 500 MB of free space. Other lines can be missing if the
-  disk failed or was too slow. The report's *Problems* says so, but only of the time since the app was last started.
+  disk failed or was too slow. The report's *Problems* says so: first of the time since the app was last started, then
+  with `earlier:` in front what the app wrote into `steps.jsonl` (step `problem`) in the times before, the newest 50
+  that differ. What could not be written there is not among them.
 
 ### steps.jsonl
 
@@ -322,21 +335,37 @@ what was said. The START and END of a section itself have its key as the step, s
 page before a run and `raw` the page with the tick. A run's `start` in the report has `withoutTests` true if touch
 tests are left out, `otherCar` if that is because of the chosen car, and then `carriedOn` if the tester had carried on
 without them as well. `starts` is each start as `id:withoutTests`. In a button's step, `changed=21:3>4` is: code 21
-went from 3 to 4; `-` is "no value before"; `21:3>4>3` went and came back, and `21:masked` changed, but the values may
-not be written.
+went from 3 to 4; `-` is "no value before"; `21:3>4>3` went and came back. `21:masked` changed, but the values may not
+be written, and in `21:masked>4` that is so only of the value before.
+
+Three steps are the app's own, each with kind SIGNAL:
+
+- `bus`: `connected` or `disconnected`, when that happens in a section. A vendor service that works answers at the
+  start of every section. So a section without such a line and without any event of module 0 and up is not of a quiet
+  car: the service was not there, or did not answer.
+- `problem`: something went wrong in the app. It says where, and of what was thrown the class and no more. Each text is
+  written once in the life of a process, when it comes up, also outside sections. `dropped <n> ...` is written at most
+  once a minute for each kind of line, with how many there were until then. A problem that could not be written is
+  tried again with the next line.
+- `input`: the first touch of each section, in Android's numbers: `tool=1 source=4098 flags=0 pointers=1` is one
+  finger on a touch screen. SEND ONE PRESS and UNDO take only tool 1 from a source that has the bits 4098, without the
+  flags 1 and 2048. If a tester says that their taps do not count, look here.
 
 A press has two kinds of lines:
 
 - Step `touch:<test>`: `SENT accepted` is the gate's yes. `SIGNAL` is what became of it: `3 > 4, stop none` (the
   signal before and after, `?` if none came, and why the tests stopped if they did; with `, cut short` behind it if
   the connection or the id changed in the watch, and then it is only of what came before), `refused: <why>`, `not
-  sent` or `sent, not watched`. With `undo` in front it is the undo's.
+  sent` or `sent, not watched`. If a live signal refused it, that and its value stand behind it: `refused: VETO_AUTO,
+  signal 49 is 1` (`unknown` if the value may not be written). With `undo` in front it is the undo's.
 - Step `press`: `n=3 value=1` is written right before the press is handed to the vendor service, `n=3 value=0` before
   each release. There can be more than one release. With `threw` behind it, that call failed. The thread that sends
-  has lines of its own there: `not pressed: ...`, `press failed: <class>` (also of a release, the journal and others),
-  `watchdog: ...`, `the press on id <id> stays open`, `locked out: ...` and `the open press is cleared without a
-  release`. These lines can stand outside a section. `value=1` without `threw` says that the service took the call,
-  unless it never came back or the process died there. It does not say that the car did anything.
+  has lines of its own there: `not pressed: ...`, `<what> failed: <class>` (press, release, watchdog release, recheck,
+  journal open, journal close, boot count, wall clock, job), `the sender thread refused: <class>`, `watchdog: nothing
+  sent, ...`, `the press on id <id> stays open`, `locked out: ...`, `the open press is cleared without a release` and
+  `shutdown did not wait any longer`. These lines can stand outside a section. `value=1` without `threw` says that the
+  service took the call, unless it never came back or the process died there. It does not say that the car did
+  anything.
 
 ### The touch tests in the report
 

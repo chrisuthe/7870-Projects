@@ -273,7 +273,7 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         } catch (t: Throwable) {
             if (t is Stopped || usual?.refused == false) throw t
             if (work.stopped) throw Stopped()
-            val other = unit.second(name) ?: throw t
+            val other = runCatching { unit.second(name) }.getOrNull() ?: throw t
             failed(t)
             begin()
             val (file, early) = ExportFiles.write(other.target, parts, wallMs, compress, whole, work)

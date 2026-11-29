@@ -788,7 +788,7 @@ class ExportJobTest {
         assertEquals(emptyList<String>(), out.list()!!.toList())
         assertNull(last.read())
         unit.secondOf = { throw IOException("no storage") }
-        assertEquals(SaveResult.Failed("IOException"), save())
+        assertEquals("there is no other place, so what Downloads said counts", SaveResult.Failed("SecurityException"), save())
         assertEquals("the next save tries Downloads first, as ever", 2, unit.said.count { it == "target $main" })
     }
 

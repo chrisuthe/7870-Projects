@@ -63,6 +63,18 @@ class MaskedValuesTest {
         assertEquals(listOf("Signal 21: 3 -> 4", "Signal 50: changed", "Signal 1234: changed"), Words.saved(s.answers))
     }
 
+    @Test fun `one that was masked before the watch, and comes short in it, says so`() {
+        val s = watched { onUnmasked(50, 4, 100); onValue(21, null, 3, 100) }
+        assertEquals("21:->3 50:masked>4", s.answers[AnswerKeys.CHANGED])
+        assertEquals(listOf("changed=21:->3 50:masked>4"), said)
+        assertEquals(listOf("Signal 21: none -> 3", "Signal 50: masked -> 4"), s.seen!!.shown())
+        assertEquals(s.seen!!.shown(), Words.saved(s.answers))
+        assertEquals("50:masked>4>6", watched { onUnmasked(50, 4, 100); onValue(50, 4, 6, 200) }.answers[AnswerKeys.CHANGED])
+        assertEquals("50:masked", watched { onUnmasked(50, 4, 100); onMasked(50, 200) }.answers[AnswerKeys.CHANGED])
+        assertEquals("only in the watch", "none", watched { onUnmasked(50, 4, 5_001) }.answers[AnswerKeys.CHANGED])
+        assertEquals("a busy one stays one", "50:masked>4", watched(setOf(50)) { onUnmasked(50, 4, 100) }.answers[StepRun.BUSY])
+    }
+
     @Test fun `one that was masked once in a watch has no values in it`() {
         for (what in listOf<StepRun.() -> Unit>(
             { onValue(50, 1, 2, 100); onMasked(50, 200) }, { onMasked(50, 100); onValue(50, 1, 2, 200) },

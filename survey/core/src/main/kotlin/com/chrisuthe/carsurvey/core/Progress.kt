@@ -111,10 +111,6 @@ class Progress(private val file: File) {
     fun recordedSections(): List<SectionId> =
         synchronized(lock) { entries.keys.map { it.first }.distinct().map { SectionId(it) } }
 
-    /** The first of [steps] that has no outcome yet, or null when all have one. */
-    fun next(section: SectionId, steps: List<Step>): Step? =
-        synchronized(lock) { steps.firstOrNull { entries[section.value to it.id] == null } }
-
     /** There was an original id, and nobody knows it any more. Then no id ever becomes it. */
     val originalLost: Boolean get() = synchronized(lock) { lost }
 

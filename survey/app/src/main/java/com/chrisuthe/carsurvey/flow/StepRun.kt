@@ -113,11 +113,11 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val i
         phase == Phase.WATCHING && (stage as? Stage.Do)?.byHand == true && nowMs - startedMs >= BY_HAND_MS
 
     /** DO IT AGAIN, after an interruption. */
-    fun again(nowMs: Long) {
+    fun again() {
         if (phase == Phase.INTERRUPTED) enter()
     }
 
-    fun answer(value: String, nowMs: Long, note: String = "") {
+    fun answer(value: String, note: String = "") {
         val s = stage as? Stage.Ask ?: return
         if (phase != Phase.ASKING) return
         if (s.note) add(AnswerKeys.NOTE, note.trim())
@@ -152,7 +152,7 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val i
         if (phase == Phase.WRITING && s.notSure) give(s.key, Answer.NOT_SURE.name)
     }
 
-    fun write(text: String, nowMs: Long) {
+    fun write(text: String) {
         val s = stage as? Stage.Write ?: return
         if (phase == Phase.WRITING) give(s.key, text.trim())
     }
@@ -171,6 +171,12 @@ internal class StepRun(val step: Step, private val busy: Set<Int>, private val i
     fun onMasked(code: Int, atMs: Long) {
         if (phase != Phase.WATCHING || atMs < startedMs || atMs > endsAtMs) return
         if (stage is Stage.Wait) busyCodes.onValue(code, atMs) else changes.onMasked(code)
+    }
+
+    /** As [onValue], of a code whose value before might not be written. */
+    fun onUnmasked(code: Int, after: Int, atMs: Long) {
+        if (phase == Phase.WATCHING && atMs in startedMs..endsAtMs && stage !is Stage.Wait) changes.onUnmasked(code)
+        onValue(code, null, after, atMs)
     }
 
     /** The connection or the CAN id is not what it was: what was watched may be of another car. */

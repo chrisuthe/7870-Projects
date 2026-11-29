@@ -42,7 +42,6 @@ internal object Words {
     const val INTERRUPTED = "The car's data was interrupted, so this one does not count."
     const val LEFT = "You left the app, so this one does not count."
     const val NOTHING_CHANGED = "No signal changed. That is fine."
-    const val NOT_YET = "This part is not in this version yet."
     const val NO_NAMES = "Please don't include names or addresses."
     const val CAR_LOST = "The saved answers were damaged, so please say again which car this is."
     const val NAME_MISSING = "Type a name first, then tap again."

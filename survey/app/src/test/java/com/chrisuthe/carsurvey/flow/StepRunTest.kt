@@ -26,7 +26,7 @@ class StepRunTest {
         r.tick(60_000, true)
         assertEquals("nothing runs before the tap", Phase.READY, r.phase)
         r.onValue(21, 2, 3, 60_000)
-        r.answer("YES", 60_000)
+        r.answer("YES")
         r.go(100_000, 5)
         r.onValue(21, 3, 4, 102_000)
         r.onValue(21, 4, 5, 105_000)
@@ -35,9 +35,9 @@ class StepRunTest {
         assertEquals(Phase.WATCHING, r.phase)
         r.tick(105_000, true)
         assertEquals(Phase.ASKING, r.phase)
-        r.next(); r.go(105_000, 5); r.write("x", 105_000)
+        r.next(); r.go(105_000, 5); r.write("x")
         assertEquals(Phase.ASKING, r.phase)
-        r.answer("NOT_SURE", 106_000)
+        r.answer("NOT_SURE")
         assertEquals(Phase.DONE, r.phase)
         assertEquals(mapOf("changed" to "21:3>5", "followed" to "NOT_SURE"), r.answers)
         assertEquals(
@@ -58,7 +58,7 @@ class StepRunTest {
         assertEquals(Phase.READY, r.phase)
         assertEquals(listOf("Signal 37: 0 -> 1"), r.seen!!.shown())
         r.go(40_000, 5); r.onValue(37, 1, 0, 41_000); r.done(44_000, true)
-        r.answer("F", 45_000)
+        r.answer("F")
         assertEquals(mapOf("changed" to "37:0>1", "changed2" to "37:1>0", "setting" to "F"), r.answers)
     }
 
@@ -120,7 +120,7 @@ class StepRunTest {
         assertEquals(Phase.WATCHING, r.phase)
         r.tick(10_000, true)
         assertEquals(Phase.WRITING, r.phase)
-        r.write("  31 F \n", 10_000)
+        r.write("  31 F \n")
         assertEquals(Phase.READY, r.phase)
         r.go(20_000, 5); r.onValue(10, 0, 1, 21_000); r.tick(30_000, true)
         assertEquals("what changed is shown", Phase.RESULT, r.phase)
@@ -131,7 +131,7 @@ class StepRunTest {
 
     @Test fun `an empty note is none`() {
         val r = run(Step.ClimateOffOn)
-        r.go(0, 5); r.tick(10_000, true); r.write(" ", 10_000)
+        r.go(0, 5); r.tick(10_000, true); r.write(" ")
         assertNull(r.answers["note"])
         assertEquals(Phase.READY, r.phase)
     }
@@ -152,7 +152,7 @@ class StepRunTest {
         }
         val r = run(Step.Body("reverse"))
         r.go(0, 5); r.done(9_000, true)
-        r.answer("YES", 9_000)
+        r.answer("YES")
         assertEquals(mapOf("changed" to "none", "camera" to "YES"), r.answers)
     }
 
@@ -176,10 +176,10 @@ class StepRunTest {
             r.go(0, 5); r.tick(0, true)
             r.onBreak(1_000)
             assertEquals(Phase.INTERRUPTED, r.phase)
-            r.tick(60_000, true); r.go(60_000, 5); r.next(); r.answer("F", 60_000)
+            r.tick(60_000, true); r.go(60_000, 5); r.next(); r.answer("F")
             assertEquals(Phase.INTERRUPTED, r.phase)
             assertEquals(emptyMap<String, String>(), r.answers)
-            r.again(70_000)
+            r.again()
             assertEquals(Phase.READY, r.phase)
         }
         val r = run(Step.Units)
@@ -193,7 +193,7 @@ class StepRunTest {
 
     @Test fun `what came before an interruption does not count`() {
         val r = run(Step.Body("rev"))
-        r.go(0, 5); r.onValue(50, 1, 2, 10); r.onBreak(20); r.again(30)
+        r.go(0, 5); r.onValue(50, 1, 2, 10); r.onBreak(20); r.again()
         r.go(40, 5); r.done(10_040, true)
         assertEquals("none", r.answers["changed"])
     }

@@ -9,6 +9,10 @@ made to work in your car. You need no computer, no account and no knowledge of a
 **Nobody has tried this app on a car yet. Nobody has tried a touch command on a CTS yet.** It was only tried on an
 emulator. Expect that something does not work. You can leave out any step and stop at any time.
 
+What was not tried at all: **a press itself.** In this app it has never gone to a head unit's own software, only to a
+made-up one on the emulator. How the app talks to that software was copied from a tool of ours that did work on a head
+unit. Which command presses which button we only read.
+
 ## Before you start
 
 - **Time.** The app says about 45 minutes. Nobody has timed it in a car, and it can take longer, above all with more
@@ -38,7 +42,8 @@ The app needs no accessibility service, no login and no root. If anything asks y
 It asks for two permissions, or one on Android 12 and before, and says why. You can say no to both:
 
 - **Notifications:** so that you see that it records.
-- **Location:** only for your speed. Where you are is never recorded.
+- **Location:** only for your speed. Where you are is never recorded. If you said no, the app offers ALLOW once more
+  before the tests that press buttons, and before the drive.
 
 A third one, usage access, is asked for only in *Apps and restarts*. If you do not want it, or the unit does not let
 you switch it on, tap SKIP.
@@ -58,6 +63,8 @@ you switch it on, tap SKIP.
 5. *Audio*, *Radio*, *Apps and restarts* and *Notes* are in any order. In *Audio* turn the volume down first.
 6. *Drive* is for a passenger. The driver does not touch the unit.
 7. If the app was closed, open it again and tap RESUME. A recording ends by itself after 30 minutes without a touch.
+8. If the app says that the unit's own service does not answer, restart the unit, or tap HOME and export what there is.
+   If it asks again which car it is, its saved answers were damaged. Say it again; it goes on from there.
 
 On a CAN setting that the app does not know, it asks whether to include full raw data. That helps us a lot, but it
 could hold phone or media text. It is off unless you tick it.
@@ -84,18 +91,22 @@ recirculation. Then you say whether the car really changed. You can leave out al
   engine bay.
 - **Keep the app open during these tests.** If it is closed while a button is pressed, the button can stay held: the
   app is made to come back by itself and let it go, but Android may delay that. Open the app again. If a button seems
-  held, or the app says that one may be, **switch the car off and on**.
+  held, or the app says that one may be, **switch the car off and on**. If the app then says that the unit's own
+  service has not come back, restart the unit itself.
 - If the app says that the tests end, use the car's own controls. It is meant to stop early.
 
 ## Send the file back
 
 1. On Home tap **EXPORT**. The page lists what is inside. Tap SAVE. Nothing is sent by that.
-2. The file is `carsurvey-` with the date and time, in the unit's Downloads folder. On Android 8 and 9 it is in
-   `Android/data/com.chrisuthe.carsurvey/files/Download`.
+2. The file is `carsurvey-` with the date and time, in the unit's Downloads folder. On Android 8 and 9, and where the
+   page says that Downloads did not take it, it is in `Android/data/com.chrisuthe.carsurvey/files/Download`. A file app
+   may not get at that folder. SHARE and SAVE A COPY do.
 3. Upload it to a file-sharing service. SHARE gives it to an app on the unit that can do that. SAVE A COPY puts it on
    a USB stick, if the unit has Android's file picker. Otherwise use the unit's browser or a file app.
 4. Send the link **privately** to whoever asked you for it. Do not attach the file to a public GitHub issue and do not
    post the link.
+
+If the page says that it could not be saved, there is a word in brackets. Tell us that word.
 
 If the page offers files of the unit's maker: they help us to compare, but they are large. They go into a second file.
 It is off unless you tick it. Do not post that file publicly.
@@ -131,6 +142,6 @@ Nobody has tried this on a head unit. It is how Android does it elsewhere.
 1. Export first, if you still want to. Put your own CAN setting back.
 2. In Android's settings: Apps, Car Survey, Uninstall. That removes the app, what it recorded, and the access you gave
    it.
-3. The exported files in Downloads stay. Delete them yourself. On Android 8 and 9 they are removed with the app: copy
-   them first.
+3. The exported files in Downloads stay. Delete them yourself. On Android 8 and 9, and where the page named the app's
+   own folder, they are removed with the app: copy them first.
 4. If you allowed the browser or file app to install apps, take that back.

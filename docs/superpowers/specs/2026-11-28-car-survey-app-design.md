@@ -153,12 +153,13 @@ CTS_H and XP. A car with no profile gets every capture, with no touch tests.
   on disconnect.
 - **SendGate** (core): the only thing that can produce a command. Input: what the
   app knows (id, connection, motion, confirmations, last press). Output: an
-  allowed press or a reason. VendorBus accepts only the gate's own type, so there
-  is no raw `cmd` in the app.
+  allowed press or a reason. A refusal by a live signal names it. VendorBus accepts
+  only the gate's own type, so there is no raw `cmd` in the app.
 - **Recorder** (app, with core encoding): a foreground service that owns
   VendorBus and appends every event to disk, flushed at least every 2 s. It also
   records between steps, so it keeps going while the tester changes the CAN
-  setting in another app.
+  setting in another app. Connection changes and the app's own problems are recorded
+  into the files too.
 - **Steps** (core): the ordered steps of each run, and their results.
 - **Screens** (app): one activity, one view per step.
 - **Exporter** (app): builds the files to send back.

@@ -59,6 +59,9 @@ internal sealed interface News {
 
     data class Value(val code: Int, val before: Int?, val after: Int, override val atMs: Long) : News
 
+    /** It has changed, and what it was may not be written. */
+    data class Unmasked(val code: Int, val after: Int, override val atMs: Long) : News
+
     /** It has changed, and what it is may not be written. */
     data class Masked(val code: Int, override val atMs: Long) : News
 
@@ -94,7 +97,6 @@ internal sealed interface Place {
     data class Rename(val section: SectionId) : Place
     data object Apps : Place
     data object Notes : Place
-    data class NotYet(val title: String) : Place
 
     /**
      * [resume] is the step to go on with, [redo] if it is to be done again; a run that is gone on with stays without
@@ -347,6 +349,7 @@ internal class Flow(
     fun update(news: List<News> = emptyList()) {
         for (n in news) when (n) {
             is News.Value -> step?.onValue(n.code, n.before, n.after, n.atMs)
+            is News.Unmasked -> step?.onUnmasked(n.code, n.after, n.atMs)
             is News.Masked -> step?.onMasked(n.code, n.atMs)
             is News.Break -> {
                 breakMs = maxOf(breakMs, n.atMs)
@@ -566,9 +569,8 @@ internal class Flow(
     fun open(s: SectionId) {
         message = null
         changedFrom = null
-        val steps = stepsOf(s)
+        if (stepsOf(s).isEmpty()) return
         place = when {
-            steps.isEmpty() -> Place.NotYet(title(s))
             s == SectionId.APPS -> Place.Apps.also { apps.open() }
             s == SectionId.NOTES -> Place.Notes.also { notes.open() }
             firstLeft(s) == null -> Place.FinishedRun(s)
@@ -1097,8 +1099,8 @@ internal class Flow(
 
     fun go() = act { s, id -> if (id != null && steady(id)) s.go(nowMs(), id) }
     fun done() = act { s, id -> s.done(nowMs(), steady(id)) }
-    fun again() = act { s, _ -> s.again(nowMs()) }
-    fun answer(value: String) = act { s, _ -> s.answer(value, nowMs(), drafts["step"].orEmpty()) }
+    fun again() = act { s, _ -> s.again() }
+    fun answer(value: String) = act { s, _ -> s.answer(value, drafts["step"].orEmpty()) }
     fun notSure() = act { s, _ -> s.notSure() }
     fun told() = act { s, _ ->
         val asked = s.phase == StepRun.Phase.TELLING
@@ -1130,7 +1132,7 @@ internal class Flow(
     fun louder() = act { s, _ -> if (s.tone != null) audio.louder() }
     fun quieter() = act { s, _ -> if (s.tone != null) audio.quieter() }
     fun nextPage() = act { s, _ -> s.next() }
-    fun write() = act { s, _ -> if (mayWrite) s.write(drafts.remove("step").orEmpty(), nowMs()) }
+    fun write() = act { s, _ -> if (mayWrite) s.write(drafts.remove("step").orEmpty()) }
     fun skip() = act { _, _ -> if (canSkip) finish(Outcome.SKIPPED) }
     fun notFitted() = act { _, _ -> if (canSkip) finish(Outcome.NOT_FITTED) }
 
@@ -1234,7 +1236,7 @@ internal class Flow(
             is Place.Begin -> home()
             is Place.Drove -> Unit
             Place.Apps, Place.Notes -> home()
-            Place.AddRun, is Place.NotYet, is Place.Finished, is Place.FinishedRun, is Place.Resume -> place = Place.Home
+            Place.AddRun, is Place.Finished, is Place.FinishedRun, is Place.Resume -> place = Place.Home
             is Place.Rename -> place = Place.Start(p.section)
             is Place.Sure -> place = p.start
             is Place.Look -> look(p, -1)

@@ -33,7 +33,6 @@ import com.chrisuthe.carsurvey.ui.LookScreen
 import com.chrisuthe.carsurvey.ui.MoreScreen
 import com.chrisuthe.carsurvey.ui.NameScreen
 import com.chrisuthe.carsurvey.ui.NoIdScreen
-import com.chrisuthe.carsurvey.ui.NotYetScreen
 import com.chrisuthe.carsurvey.ui.NotesScreen
 import com.chrisuthe.carsurvey.ui.NotificationsScreen
 import com.chrisuthe.carsurvey.ui.RawScreen
@@ -204,7 +203,6 @@ class MainActivity : Activity() {
         is Place.Rename -> NameScreen(this, place)
         Place.Apps -> AppsScreen(this)
         Place.Notes -> NotesScreen(this)
-        is Place.NotYet -> NotYetScreen(this, place.title)
         is Place.Start -> RunStartScreen(this, place)
         is Place.Sure -> SureScreen(this, place)
         is Place.Again -> AgainScreen(this, place)

@@ -67,6 +67,9 @@ interface EngineObserver {
 
     /** The value of [code] has changed, and what it is may not be written ([PrivacyFilter.masks]): it is not given on. */
     fun onMasked(code: Int) = Unit
+
+    /** As [onValue], of a code whose value before might not be written. */
+    fun onUnmasked(code: Int, after: Int) = onValue(code, null, after)
     fun onTouch(e: TouchEvent)
     fun onIdle()
 }

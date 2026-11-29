@@ -125,7 +125,10 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     /** Whether an undo was killed after they had ended. */
     fun undoUnseen(s: SectionId): Boolean = saves.record(s).undoUnseen
 
-    /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */
+    /**
+     * The tests of a run, by the id that it was begun with. None if it was carried on without them, or if they are not
+     * for the car that was chosen ([TouchSaves.testsOf]).
+     */
     fun testsOf(s: SectionId): List<Step.Touch> = saves.testsOf(s)
 
     /** Whether the test that is shown has answers that nothing but new answers may erase. */
