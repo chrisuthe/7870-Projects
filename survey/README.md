@@ -253,8 +253,21 @@ That runs the unit tests and lint, builds both APKs, and runs three checks: `che
 components), `checkSendSite` (one function sends commands, a press and an undo are asked for in one place each, no
 fake car in the release) and `checkInternal` (only core can make a command).
 
-The APK is `app/build/outputs/apk/release/app-release.apk`. It is signed with the debug key of the machine that built
-it, so it installs only over one from the same machine. The debug build has a fake car (`FakeBus`) where `com.syu.ms`
+The APK is `app/build/outputs/apk/release/app-release.apk`. A build of your own is signed with the debug key of your
+machine, so it installs only over one from the same machine.
+
+The APKs to use come from GitHub Actions (`.github/workflows/survey.yml`). One job builds. Another one, which runs
+nothing of Gradle, signs with Car Survey's own key and checks the SHA-256 of the certificate,
+`d5cb4fb28a3ee08af17b0409eda93863743eadf8203802dde43453967871d22d`. So a later APK installs over an earlier one.
+
+- Every push to `main` that changes `survey/`: the run has the artifact `car-survey`. You have to be signed in to
+  GitHub to download it, and GitHub deletes it after a while.
+- A tag `survey-v...`: also a draft release with the APK. It is not public until it is published by hand.
+
+The first 0.1.0 was signed with a debug key: export and uninstall it before you install a later one. The version code
+is the number of commits. The version name comes from the last tag.
+
+The debug build has a fake car (`FakeBus`) where `com.syu.ms`
 is missing, so that every screen can be seen on an emulator.
 
 `core/` has the rules, without Android. In `app/`, `flow/` has plain classes with tests, `ui/` thin views, and the
