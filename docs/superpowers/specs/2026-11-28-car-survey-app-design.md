@@ -124,7 +124,8 @@ Read from code unless marked. Nothing here has been tried on a CTS.
   model, privacy filter, log encoding, report), JUnit 4; and `:app`.
 - applicationId `com.chrisuthe.carsurvey`, label "Car Survey". Not inside
   `com.android.*`: it does not need to outlive a head unit sleep.
-- Signed with the machine's debug keystore, like the climate app's test builds.
+- Signed by GitHub Actions with a key of its own (0.1.0 still had the machine's
+  debug key). A local build has the machine's debug key.
 - **Out:** a GitHub pre-release on 7870-Projects, tag `survey-v0.1.0`. Publishing
   waits for the owner's go-ahead.
 - **Back:** the tester puts the files on a file-sharing service and sends the

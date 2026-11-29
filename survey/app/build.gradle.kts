@@ -6,6 +6,16 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+fun git(vararg args: String): String? = runCatching {
+    providers.exec { commandLine("git", *args) }.standardOutput.asText.get().trim().ifEmpty { null }
+}.getOrNull()
+
+// The commit count, so that a later build installs over an earlier one. CI has to check out the whole history.
+val gitVersionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+
+// The tag survey-v0.1.1 gives 0.1.1, and a commit after it 0.1.1-3-g1a2b3c4.
+val gitVersionName = git("describe", "--tags", "--match", "survey-v*", "--always", "--dirty")?.removePrefix("survey-v") ?: "unknown"
+
 android {
     namespace = "com.chrisuthe.carsurvey"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -14,8 +24,8 @@ android {
         applicationId = "com.chrisuthe.carsurvey"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = gitVersionCode
+        versionName = gitVersionName
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

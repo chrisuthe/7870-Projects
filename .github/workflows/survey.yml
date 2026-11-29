@@ -2,6 +2,8 @@ name: survey
 
 on:
   push:
+    branches: ['**']
+    tags: ['survey-v*']
     paths: ['survey/**', '.github/workflows/survey.yml']
   pull_request:
     paths: ['survey/**', '.github/workflows/survey.yml']
@@ -22,6 +24,9 @@ jobs:
         working-directory: survey
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The version comes from git: the number of commits and the last tag.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v5
         with:
@@ -34,10 +39,18 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # No APK is uploaded: a runner signs with its own debug key, so its APK
-      # would not install over a release signed with the owner's.
       - name: Build, test and lint
         run: ./gradlew build --no-daemon
+
+      # Signed with this runner's own debug key. The job below signs it anew.
+      - name: Hand the APK to the signing job
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: to-be-signed
+          path: survey/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Upload test and lint reports
         if: failure()
@@ -48,3 +61,81 @@ jobs:
             survey/**/build/reports/
             survey/**/build/test-results/
           if-no-files-found: ignore
+
+  # The key is in the environment survey-signing, which only main and tags survey-v* can use. This job runs neither
+  # Gradle nor anything of the repository, and its actions are pinned, so that nothing but apksigner gets to the key.
+  sign:
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' ||
+      startsWith(github.ref, 'refs/tags/survey-v') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: survey-signing
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: to-be-signed
+
+      - name: Sign
+        env:
+          KEYSTORE_B64: ${{ secrets.SURVEY_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SURVEY_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          base64 -d <<< "$KEYSTORE_B64" > "$key"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias car-survey \
+            --ks-pass env:KEYSTORE_PASSWORD --out car-survey.apk app-release.apk
+
+      - name: Check the certificate and the version
+        env:
+          CERTIFICATE: d5cb4fb28a3ee08af17b0409eda93863743eadf8203802dde43453967871d22d
+        run: |
+          set -euo pipefail
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose --print-certs car-survey.apk | tee signature.txt
+          grep -Fqx 'Number of signers: 1' signature.txt
+          grep -Fq "certificate SHA-256 digest: $CERTIFICATE" signature.txt
+          "$tools/aapt2" dump badging car-survey.apk > badging.txt
+          grep '^package:' badging.txt
+          code=$(sed -n "s/^package:.* versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+          name=$(sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p" badging.txt)
+          # 112 is the number of commits at 0.1.0. Less than that is a checkout without its history.
+          test "$code" -gt 112
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$name" = "${GITHUB_REF_NAME#survey-v}"
+          fi
+          mkdir out
+          mv car-survey.apk "out/car-survey-$name.apk"
+          (cd out && sha256sum -- *.apk) | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: car-survey
+          path: out/*.apk
+          if-no-files-found: error
+
+  # A draft: it is published by hand.
+  draft:
+    needs: sign
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/survey-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: car-survey
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease \
+            --title "Car Survey ${GITHUB_REF_NAME#survey-v} (pre-release)" \
+            --notes "SHA-256: $(sha256sum -- *.apk)" -- *.apk
