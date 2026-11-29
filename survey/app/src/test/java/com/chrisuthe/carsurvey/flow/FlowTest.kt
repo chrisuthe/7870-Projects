@@ -542,7 +542,7 @@ class FlowTest : FlowRig() {
         flow.open(ctsH); flow.changing(); id(h); settle(); flow.proceed(); flow.skip()
         val store2 = ProgressStore(tmp.root, Executor { it.run() }).also { it.load() }
         val car2 = FakeCar().also { it.set(id = h, section = null) }
-        val again = Flow(car2, store2, permissions) { now }
+        val again = Flow(car2, store2, permissions, gps) { now }
         again.isHeadUnit = true
         again.shown(true)
         again.update()

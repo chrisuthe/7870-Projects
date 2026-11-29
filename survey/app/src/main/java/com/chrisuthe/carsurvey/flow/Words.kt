@@ -247,6 +247,7 @@ internal object Words {
     // ---- the touch tests ----
 
     const val WARNING = "This presses a real climate button in your car. Use the car's own controls if anything looks wrong."
+    private const val GPS_OFF = "GPS is off, so the app cannot check that the car is standing still. Make sure that it is."
     const val CYCLED = "Did you switch the ignition off, and on again?"
     const val TESTS_END = "Tests end for this run. Use the car's own controls."
     const val MAYBE = "The button may have been pressed once."
@@ -350,6 +351,7 @@ internal object Words {
             TestPage.INTRO -> {
                 add(Said("Next come the touch tests. The app can press a few climate buttons for you, one tap each, and you say what the car did."))
                 add(Said("This has never been tried on this car.", strong = true))
+                if (!tests.speedSeen) add(Said(GPS_OFF, warn = true))
                 add(Said("Keep this app open, and a hand near the car's own controls. Nobody's hands in the vents or in the engine bay. You can stop at any time."))
             }
             TestPage.WAITING -> add(Said(WAITING, strong = true))
@@ -421,7 +423,7 @@ internal object Words {
         Refusal.NOT_CONNECTED -> "The head unit is not answering right now. Wait a moment, then try again."
         Refusal.WRONG_ID -> "This test is not for the CAN setting that is chosen $WHERE."
         Refusal.NOT_CONFIRMED -> "Please go through the short checklist again first."
-        Refusal.MOVING -> "The car seems to be moving. This only works while it is parked."
+        Refusal.MOVING -> "The car seems to be moving. Park first. If it is parked, wait a moment and tap again."
         Refusal.TOO_SOON -> "That was a little quick. Wait two seconds, then tap again."
         Refusal.PRESS_OPEN -> "The last button press is still being finished. Wait a moment, then try again."
         Refusal.LOCKED_OUT -> "The last button press may not have been let go. Switch the car off and on before continuing."

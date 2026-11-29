@@ -674,6 +674,43 @@ class EngineTest {
         assertEquals(0, r.events().count { "\"p\"" in it })
     }
 
+    @Test fun `a fix above 3 mph refuses a press at the tap, a fix of 5 s ago or none refuses nothing`() {
+        val r = Rig().ready()
+        r.engine.onGps(1.35f, 3f)
+        assertEquals(r.refused(Refusal.MOVING), r.touch())
+        r.tick(4_999)
+        assertEquals("it still counts", r.refused(Refusal.MOVING), r.touch())
+        r.tick(1)
+        r.pressed()
+        assertEquals(listOf(press, release), r.bus.sent())
+        r.finish()
+
+        r.engine.onGps(30f, null)
+        assertEquals("nor is it undone", r.refused(Refusal.MOVING, undo = true), r.undo())
+        r.engine.onGps(1.33f, null)
+        assertEquals("the last one counts", TouchEvent.Accepted(tempUp, true, 0), r.undo())
+        r.closed()
+        assertEquals(listOf(press, release, 2 to 1, 2 to 0), r.bus.sent())
+    }
+
+    @Test fun `a fix above 3 mph between the tap and the sender means no press`() {
+        val r = Rig().ready()
+        val b = r.heldAtTheJournal()
+        val allowed = r.pending().allowed
+        assertTrue("none refuses nothing", r.engine.touches.recheck(allowed))
+        r.engine.onGps(1.33f, 3f)
+        r.sync()
+        assertTrue(r.engine.touches.recheck(allowed))
+        r.engine.onGps(1.35f, 3f)
+        r.sync()
+        assertFalse(r.engine.touches.recheck(allowed))
+        b.open()
+        r.closed()
+        assertEquals("nothing went to the car", 0, r.bus.sends.size)
+        r.tick(5_000)
+        assertEquals(TouchEvent.NotSent(tempUp, false, 0), r.next())
+    }
+
     @Test fun `gps is fed to the gate always and written in a section`() {
         val r = Rig()
         r.connect()

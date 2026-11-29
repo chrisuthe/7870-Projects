@@ -44,6 +44,10 @@ internal object Session {
             Recorder.current?.confirm(items, tap)
         }
 
+        override fun speed(mps: Float, accuracyM: Float?) {
+            Recorder.current?.onGps(mps, accuracyM)
+        }
+
         override fun sendPress(test: TouchTest, tap: Tap) {
             Recorder.current?.touch(test, tap)
         }
@@ -63,7 +67,7 @@ internal object Session {
         override val location: Boolean get() = missing(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
-    val flow: Flow by lazy { Flow(car, Recorder.store, permissions, SystemClock::elapsedRealtime) }
+    val flow: Flow by lazy { Flow(car, Recorder.store, permissions, Gps(Recorder.app, Recorder::problem), SystemClock::elapsedRealtime) }
 
     private fun missing(permission: String) =
         Recorder.app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED

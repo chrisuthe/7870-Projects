@@ -72,6 +72,9 @@ abstract class FlowRig {
         val confirmed = ArrayList<Pair<Set<Confirm>, Tap>>()
         val kept = ArrayList<SectionId>()
 
+        val speeds = ArrayList<Pair<Float, Float?>>()
+
+        override fun speed(mps: Float, accuracyM: Float?) { speeds += mps to accuracyM }
         override fun confirm(items: Set<Confirm>, tap: Tap) { confirmed += items to tap }
         override fun sendPress(test: TouchTest, tap: Tap) { sent += "press ${test.key}" to tap }
         override fun sendUndo(test: TouchTest, tap: Tap) { sent += "undo ${test.key}" to tap }
@@ -81,6 +84,28 @@ abstract class FlowRig {
         }
     }
 
+    /** A GPS that is not there until it is [ready]. */
+    internal class FakeGps : SpeedSource {
+        var fails = false
+        var asked = 0
+        var out: ((Float, Float?) -> Unit)? = null
+        var on = false
+        val did = ArrayList<String>()
+        override var ready = false
+            get() { asked++; return field }
+
+        override fun start(onSpeed: (Float, Float?) -> Unit): Boolean {
+            did += "start"
+            if (fails) return false
+            out = onSpeed
+            on = true
+            return true
+        }
+
+        override fun stop() { did += "stop"; on = false }
+    }
+
+    internal val gps = FakeGps()
     internal val car = FakeCar()
     internal var missing = emptySet<String>()
     internal val permissions = object : Permissions {
@@ -93,7 +118,7 @@ abstract class FlowRig {
     internal var slow = false
     internal val store by lazy { ProgressStore(tmp.root, Executor { if (slow) queue.add(it) else it.run() }) }
     internal val progress get() = store.await()
-    internal val flow by lazy { Flow(car, store, permissions) { now } }
+    internal val flow by lazy { Flow(car, store, permissions, gps) { now } }
 
     internal fun later(ms: Long) { now += ms; flow.update() }
 

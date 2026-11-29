@@ -141,6 +141,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     /** Whether there is a SEND or an UNDO on the page. */
     val hasButton: Boolean get() = page == TestPage.TEST || undoOffered
 
+    /** Whether the app knows how fast the car goes. */
+    val speedSeen: Boolean get() = flow.gps.gives
+
     /** What the undo of [test] presses. */
     fun undoLabel(test: TouchTest): String =
         Profiles.ALL.flatMap { it.touches }.firstOrNull { it.n == test.undoN && it.code == test.code }?.label ?: test.label

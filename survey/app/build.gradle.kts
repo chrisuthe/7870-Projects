@@ -211,6 +211,7 @@ val checkSendSite by tasks.registering {
         fun called(name: String) = """\b$name`?\s*\(|::\s*`?$name\b"""
         only("Engine.touch", called("touch"), "Session.kt")
         only("Engine.undo", called("undo"), "Registrar.kt", "Registrar.kt", "Session.kt", "SyuBus.kt")
+        only("Engine.onGps", called("onGps"), "Session.kt")
         // The one in Words is a step's, and nothing that runs.
         only("a button's action", """\.\s*action\b""", "PageView.kt", "PageView.kt", "Words.kt")
         for (name in listOf("sendPress", "sendUndo")) only(name, """\b$name\b""", "Flow.kt", "Session.kt", "TouchFlow.kt")

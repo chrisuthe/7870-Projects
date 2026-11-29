@@ -35,6 +35,9 @@ internal interface Car {
     fun powerCycled()
     fun confirm(items: Set<Confirm>, tap: Tap)
 
+    /** How fast it goes, for what decides about a press. */
+    fun speed(mps: Float, accuracyM: Float?)
+
     /** One press of one button in the car. */
     fun sendPress(test: TouchTest, tap: Tap)
 
@@ -126,6 +129,7 @@ internal class Flow(
     private val car: Car,
     private val store: ProgressStore,
     private val permissions: Permissions,
+    speed: SpeedSource,
     private val nowMs: () -> Long,
 ) {
     /** A section that was asked for. */
@@ -177,6 +181,8 @@ internal class Flow(
 
     /** The touch tests, which follow the run's steps. */
     val tests = TouchFlow(this, car, nowMs)
+
+    val gps = GpsSwitch(speed, nowMs, car::speed)
 
     /** What the tester is typing, by field. */
     val drafts = HashMap<String, String>()
@@ -250,7 +256,10 @@ internal class Flow(
         } else if (shownMs == null) {
             shownMs = nowMs()
         }
+        updateGps()
     }
+
+    private fun updateGps() = gps.update(onScreen, state?.section != null)
 
     private fun noticeId(id: Int?) {
         if (id != lastLive) breakMs = nowMs()
@@ -294,6 +303,7 @@ internal class Flow(
         val s = state
         val id = s?.takeIf { it.connected }?.id
         noticeId(id)
+        updateGps()
         // What a process before this one left, before any page can show or count it. It is asked of the store whether
         // this process did it already: what is watched in this one was not killed.
         if (snap.read && SETTLED.add(store)) tests.settleKills()
