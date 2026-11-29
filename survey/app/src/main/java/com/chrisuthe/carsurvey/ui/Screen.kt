@@ -26,8 +26,9 @@ internal abstract class Screen(val host: MainActivity) {
 internal abstract class PageScreen(host: MainActivity) : Screen(host) {
     protected val flow: Flow = Session.flow
     private val view by lazy {
-        PageView(host, flow.drafts, { DebugMenu.open(host) }.takeIf { DebugMenu.ENABLED }) { flow.tapped(it) }
+        PageView(host, flow.drafts, { DebugMenu.open(host) }.takeIf { DebugMenu.ENABLED }, ::tapped)
     }
+    private var drawn = flow.drawn()
 
     protected abstract fun page(): Page
 
@@ -37,18 +38,32 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
         return view
     }
 
-    override fun refresh() = view.show(page(), notice())
+    override fun refresh() {
+        drawn = flow.drawn()
+        view.show(page(), notice())
+    }
 
-    override fun onBack(): Boolean = flow.back()
+    /** The unit's own BACK. */
+    override fun onBack(): Boolean {
+        var stays = true
+        tapped("BACK", { true }) { stays = flow.back() }
+        return stays
+    }
 
-    /** Draws again after a tap. What came before the tap counts before it. */
-    protected fun act(what: () -> Unit): () -> Unit = {
+    /**
+     * What was said before the tap counts before it. After that it counts only if the screen is still the one that
+     * was drawn, and what was tapped is [still] what it was.
+     */
+    private fun tapped(label: String, still: () -> Boolean, what: () -> Unit) {
+        val before = drawn
         Hub.flush()
-        what()
+        val there = flow.drawn() == before
+        if (there) refresh() // Within a step the buttons may be others by now.
+        flow.tap(label, before, there && still(), what)
         host.redraw()
     }
 
-    protected fun btn(label: String, look: Look = Look.PLAIN, what: () -> Unit) = Btn(label, look, act(what))
+    protected fun btn(label: String, look: Look = Look.PLAIN, what: () -> Unit) = Btn(label, look, what)
 
     protected fun primary(label: String, what: () -> Unit) = btn(label, Look.PRIMARY, what)
 

@@ -107,11 +107,12 @@ class LogThreadTest {
         }
     }
 
+    private val freeThreads = CopyOnWriteArrayList<Thread>()
     @Volatile private var full = false
     @Volatile private var free = Long.MAX_VALUE
 
     private fun fullable(cap: Long = 1L shl 40, min: Long = 0L): LogThread {
-        val events = EventLog(dir, { free }, cap, min) { Full(it) { full } }
+        val events = EventLog(dir, { freeThreads += Thread.currentThread(); free }, cap, min) { Full(it) { full } }
         return LogThread(events, clock).also { made = it }
     }
 
@@ -195,6 +196,54 @@ class LogThreadTest {
         m.settle()
         clock.advance(60_000)
         assertEquals(setOf(Trouble.DETAILS_LOST), m.trouble)
+    }
+
+    @Test fun `low storage goes away without a new raw frame`() {
+        val l = fullable(min = 100)
+        free = 99
+        l.event(raw()); l.settle()
+        assertEquals(setOf(Trouble.DETAILS_LOST), l.trouble)
+        free = 100
+        clock.advance(1_000)
+        eventually("looked again, with nothing given") { l.trouble.isEmpty() }
+        assertEquals(setOf("survey-log"), freeThreads.map { it.name }.toSet())
+    }
+
+    @Test fun `low storage goes away with a flush`() {
+        val l = fullable(min = 100)
+        free = 99
+        l.event(raw()); l.settle()
+        free = 100
+        clock.advance(1_000)
+        l.step("s", StepKind.TAP, ""); l.settle()
+        assertEquals(emptySet<Trouble>(), l.trouble)
+    }
+
+    @Test fun `and not while it is still low, nor is it asked all the time`() {
+        val l = fullable(min = 100)
+        free = 99
+        l.event(raw()); l.settle()
+        val asked = freeThreads.size
+        repeat(5) { l.settle() }
+        assertEquals("within the same second", asked, freeThreads.size)
+        clock.advance(1_000)
+        l.settle()
+        assertEquals(setOf(Trouble.DETAILS_LOST), l.trouble)
+        assertEquals(asked + 1, freeThreads.size)
+    }
+
+    @Test fun `with a backlog the free space is not asked for every frame`() {
+        val gate = Block()
+        free = 99
+        val events = EventLog(dir, { gate(); freeThreads += Thread.currentThread(); free }, 1L shl 40, 100) { FileOutputStream(it, true) }
+        val l = LogThread(events, clock).also { made = it }
+        l.event(raw())
+        gate.awaitEntered()
+        repeat(200) { l.event(raw()) }
+        clock.advance(60_000) // they are from a minute ago when they are written
+        gate.open()
+        l.settle()
+        assertTrue("asked ${freeThreads.size} times", freeThreads.size <= 3)
     }
 
     @Test fun `trouble is told without waiting for a stuck disk`() {

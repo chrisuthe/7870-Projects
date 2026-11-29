@@ -28,7 +28,7 @@ internal class PageView(
     context: Context,
     private val drafts: MutableMap<String, String>,
     private val onTitleHeld: (() -> Unit)?,
-    private val onTap: (label: String) -> Unit,
+    private val onTap: (label: String, still: () -> Boolean, what: () -> Unit) -> Unit,
 ) : LinearLayout(context) {
     private data class Shape(
         val paras: List<Style>, val fields: List<Field>, val tick: Boolean, val list: List<Pair<String, Look>>,
@@ -155,7 +155,7 @@ internal class PageView(
                 setOnClickListener {
                     val t = page?.tick ?: return@setOnClickListener
                     isChecked = t.on
-                    if (ready()) t.onTap()
+                    if (ready()) onTap(t.label, { page?.tick?.enabled == true }) { t.onTap() }
                 }
             }
             inner.addView(tick, wide())
@@ -249,11 +249,8 @@ internal class PageView(
         setTextColor(fore)
         background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), box(back), null)
         setOnClickListener {
-            val btn = now()
-            // What was drawn is what was tapped, or it is nothing.
-            if (!ready() || btn == null || btn.label != b.label) return@setOnClickListener
-            onTap(b.label)
-            btn.action()
+            fun still() = now()?.let { it.label == b.label && it.look == b.look } == true
+            if (ready() && still()) onTap(b.label, ::still) { now()?.action?.invoke() }
         }
     }
 

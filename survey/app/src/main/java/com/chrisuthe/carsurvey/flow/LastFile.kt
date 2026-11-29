@@ -10,28 +10,27 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.zip.CRC32
 
 /** The small file beside the progress: a header line with a CRC-32 of the rest, then one line per fact. */
-internal class LastFile(dir: File) {
+internal class LastFile(dir: File, private val readText: (File) -> String = { it.readText() }) {
     data class Content(val section: SectionId?, val original: Int?)
 
-    /**
-     * [there] is whether there was anything at all, readable or not. Only if it is [complete] does a missing
-     * original id mean that none had been seen.
-     */
-    class Read(val content: Content?, val there: Boolean, val complete: Boolean)
+    /** [current] is whether it is as it is written now, and need not be written again. */
+    class Read(val content: Content?, val current: Boolean)
 
-    private val file = File(dir, "last")
-    private val part = File(dir, "last.tmp")
+    private val file = File(dir, NAME)
+    private val part = File(dir, "$NAME.tmp")
 
-    /** A complete file that was not moved into place any more is the newest there is. */
+    /** A complete file that was not moved into place any more is the newest there is. What cannot be read is not there. */
     fun read(): Read {
-        val texts = listOf(file, part).filter { it.isFile }.map { it.readText() }
+        val texts = listOf(file, part).mapNotNull { f ->
+            try {
+                if (f.isFile) readText(f) else null
+            } catch (_: Throwable) {
+                null
+            }
+        }
         val content = texts.firstNotNullOfOrNull(::parse)
         val old = texts.firstNotNullOfOrNull { t -> t.trim().takeIf { OLD.matches(it) } }
-        return Read(
-            content ?: old?.let { Content(SectionId(it), null) },
-            there = file.exists() || part.exists(),
-            complete = content != null,
-        )
+        return Read(content ?: old?.let { Content(SectionId(it), null) }, current = content != null)
     }
 
     fun write(c: Content) {
@@ -56,10 +55,11 @@ internal class LastFile(dir: File) {
 
     private fun crc(body: String) = CRC32().apply { update(body.toByteArray()) }.value.toString(16)
 
-    private companion object {
-        const val MAGIC = "carsurvey-last 1"
+    companion object {
+        const val NAME = "last"
+        private const val MAGIC = "carsurvey-last 1"
 
         /** As it was first: the section and nothing else. */
-        val OLD = Regex("""run:[a-z0-9_-]+|audio|radio|drive|apps|notes""")
+        private val OLD = Regex("""run:[a-z0-9_-]+|audio|radio|drive|apps|notes""")
     }
 }

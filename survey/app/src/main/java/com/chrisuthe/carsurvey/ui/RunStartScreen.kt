@@ -82,7 +82,29 @@ internal class AgainScreen(host: MainActivity, private val place: Place.Again) :
     }
 }
 
-/** Before RESUME from Home, and when a recording has stopped. */
+/** The run was begun with a setting, and the head unit does not say which one is chosen now. */
+internal class NoIdScreen(host: MainActivity, private val place: Place.NoId) : PageScreen(host) {
+    override fun page(): Page {
+        val s = place.start.section
+        val waiting = flow.waitingForId
+        return Page(
+            flow.title(s),
+            buildList {
+                addAll(warnings())
+                if (flow.run?.section == s && !flow.recording) add(Para(Words.STOPPED, Style.WARN))
+                flow.begunWith(s)?.let { add(Para(Words.noId(it), Style.STRONG)) }
+                if (!flow.recording) add(Para(Words.BLUETOOTH, Style.STRONG))
+                add(if (waiting) Para(Words.WAITING, Style.STRONG) else Para("WAIT records, and goes on by itself when it has said so."))
+            },
+            primary = if (waiting) emptyList() else listOf(primary("WAIT") { flow.waitForId() }),
+            others = listOf(btn("HOME") { flow.home() }),
+            status = status(s),
+            slow = true,
+        )
+    }
+}
+
+/** Before RESUME from Home. */
 internal class ResumeScreen(host: MainActivity, private val place: Place.Resume) : PageScreen(host) {
     override fun page() = Page(
         "Go on with ${flow.title(place.section)}",
@@ -124,7 +146,7 @@ internal class RawScreen(host: MainActivity, private val place: Place.Raw) : Run
             },
             tick = if (asks || id == null) {
                 val ready = asks && !flow.rawLeaving && flow.state?.section == place.section
-                Tick(Words.RAW_TICK, flow.state?.fullRaw == true, ready, act { flow.tapped(Words.RAW_TICK); flow.tickRaw(id) })
+                Tick(Words.RAW_TICK, flow.state?.fullRaw == true, ready) { flow.tickRaw(id) }
             } else null,
             primary = if (flow.rawLeaving) listOf(btn("CONTINUE", Look.GREY) {}) else listOf(primary("CONTINUE") { flow.rawDone() }),
             others = listOf(btn("HOME") { flow.home() }),

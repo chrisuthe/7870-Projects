@@ -147,6 +147,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
                     break
                 }
                 newSinceMs?.let { if (clock.elapsedMs() - it >= FLUSH_MS) sync(log) }
+                if (item == null && newSinceMs == null) log.lookAgain(clock.elapsedMs())
                 logProblems = log.problems
             } catch (t: Throwable) {
                 problem("log: ${t.javaClass.simpleName}")
@@ -160,7 +161,10 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
     /** Null when there is nothing for now: then it may be time for a flush, or to end. */
     private fun next(): Item? = lock.withLock {
         while (queue.isEmpty() && !closing) {
-            if (newSinceMs == null) {
+            if (newSinceMs == null && log.storageLow) {
+                changed.await(LOOK_MS, TimeUnit.MILLISECONDS)
+                break
+            } else if (newSinceMs == null) {
                 changed.await()
             } else {
                 changed.await(POLL_MS, TimeUnit.MILLISECONDS)
@@ -174,6 +178,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
     private fun sync(log: EventLog) {
         newSinceMs = null
         log.flush(lastMs)
+        log.lookAgain(lastMs)
     }
 
     private companion object {
@@ -182,6 +187,9 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         /** A kill may cost 2 s of what was recorded: this leaves time for the polling and for the disk. */
         const val FLUSH_MS = 1_500L
         const val POLL_MS = 50L
+
+        /** While storage is low and nothing is given, how often it is looked whether it still is. */
+        const val LOOK_MS = 1_000L
 
         /** How long something that was dropped is trouble. */
         const val RECENT_MS = 10_000L

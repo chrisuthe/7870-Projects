@@ -105,5 +105,5 @@ internal object RunStart {
         live != null && start != null && live == start.id && (start.withoutTests || expected)
 
     /** Whether a start at [live] would mix two settings in one run. A run that had no id yet takes the first that comes. */
-    fun isAnother(live: Int?, start: StartInfo?): Boolean = start?.id != null && start.id != live
+    fun isAnother(live: Int?, start: StartInfo?): Boolean = live != null && start?.id != null && start.id != live
 }

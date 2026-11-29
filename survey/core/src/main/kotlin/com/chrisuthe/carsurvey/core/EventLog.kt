@@ -56,6 +56,8 @@ class EventLog internal constructor(
     /** Whether the limits stop raw frames. Never waits for the disk. */
     internal val rawStopped: Boolean get() = rawCapped || lowStorage
 
+    internal val storageLow: Boolean get() = lowStorage
+
     fun event(record: Record, elapsedMs: Long, wallMs: Long) = guarded(events) {
         when (record) {
             is Record.Value -> {
@@ -114,6 +116,11 @@ class EventLog internal constructor(
     /** Forgets the last value of every module and code, so the next section starts with a full snapshot. */
     fun newSection() = guarded(events) { lastValues.clear() }
 
+    /** Asks for the free space again, if it was low: it may have been made. */
+    internal fun lookAgain(elapsedMs: Long) = guarded(events) {
+        if (lowStorage) look(elapsedMs)
+    }
+
     /** Flushes and syncs both files. */
     fun flush(elapsedMs: Long) = guarded(events) {
         events.flush(elapsedMs)
@@ -136,6 +143,19 @@ class EventLog internal constructor(
             problemLines.add("raw frames stopped: size limit")
             return false
         }
+        look(elapsedMs)
+        if (lowStorage) {
+            if (!lowStorageReported) {
+                lowStorageReported = true
+                problemLines.add("raw frames stopped: storage low")
+            }
+            return false
+        }
+        return true
+    }
+
+    /** Asks for the free space, at most once a second. */
+    private fun look(elapsedMs: Long) {
         val asked = lastFreeAskMs
         if (asked == null || elapsedMs < asked || elapsedMs - asked >= RETRY_MS) {
             lastFreeAskMs = elapsedMs
@@ -145,14 +165,6 @@ class EventLog internal constructor(
                 false
             }
         }
-        if (lowStorage) {
-            if (!lowStorageReported) {
-                lowStorageReported = true
-                problemLines.add("raw frames stopped: storage low")
-            }
-            return false
-        }
-        return true
     }
 
     private inline fun guarded(sink: Sink, block: () -> Unit) {

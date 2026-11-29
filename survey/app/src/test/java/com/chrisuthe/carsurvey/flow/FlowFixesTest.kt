@@ -415,6 +415,7 @@ class FlowFixesTest : FlowRig() {
     @Test fun `what is wrong with the recording is said while it is, and afterwards on Home only`() {
         atHome()
         assertEquals(emptyList<String>(), lines())
+        car.set(section = cur)
         car.trouble = setOf(Trouble.NOT_WRITTEN, Trouble.DETAILS_LOST); flow.update()
         assertEquals(listOf(Words.NOT_WRITTEN, Words.DETAILS_LOST), lines())
         assertTrue(flow.troubles(home = true).first().red)
@@ -427,6 +428,238 @@ class FlowFixesTest : FlowRig() {
         assertEquals(emptyList<String>(), flow.troubles(home = false).map { it.text })
         car.trouble = setOf(Trouble.NOT_WRITTEN); flow.update()
         assertEquals("a second time", listOf(Words.NOT_WRITTEN), lines())
+    }
+
+    @Test fun `storage is never said to be low while nothing is recorded`() {
+        atHome()
+        car.set(section = cur)
+        car.trouble = setOf(Trouble.DETAILS_LOST); flow.update()
+        assertEquals(listOf(Words.DETAILS_LOST), lines())
+        car.set(section = null); flow.update()
+        assertEquals(listOf(Words.SOME_LOST), lines())
+        assertEquals(emptyList<Line>(), flow.troubles(home = false))
+        car.trouble = setOf(Trouble.DETAILS_LOST, Trouble.NOT_WRITTEN); flow.update()
+        assertEquals("that the recording is not saved still is", listOf(Words.NOT_WRITTEN), lines())
+        car.state = null
+        car.trouble = setOf(Trouble.DETAILS_LOST); flow.update()
+        assertEquals(listOf(Words.SOME_LOST), lines())
+    }
+
+    // A tap counts for what was drawn
+
+    @Test fun `SKIP on the snapshot as it ends by itself skips nothing`() {
+        inCurrent()
+        val drawn = flow.drawn()
+        later(20_000) // what was said until the tap
+        onStep("button:ac")
+        flow.tap("SKIP", drawn, same = true) { flow.skip() }
+        onStep("button:ac")
+        assertNull(progress.outcome(cur, "button:ac"))
+        assertEquals(Outcome.DONE, progress.outcome(cur, "snapshot"))
+        assertEquals("snapshot TAP SKIP (dropped)", said.last())
+    }
+
+    @Test fun `a tap on what is still there counts, under the step that was drawn`() {
+        inCurrent()
+        flow.tap("SKIP", flow.drawn(), same = true) { flow.skip() }
+        assertEquals(Outcome.SKIPPED, progress.outcome(cur, "snapshot"))
+        assertEquals("snapshot TAP SKIP", said.first { " TAP " in it })
+    }
+
+    @Test fun `a button that is another one by now does nothing`() {
+        inCurrent()
+        flow.skip()
+        flow.go()
+        val drawn = flow.drawn()
+        later(5_000)
+        assertEquals("the same step, which asks now", drawn, flow.drawn())
+        flow.tap("WATCHING", drawn, same = false) { flow.answer("YES") }
+        assertEquals(Phase.ASKING, flow.step!!.phase)
+        assertEquals("button:ac TAP WATCHING (dropped)", said.last())
+    }
+
+    @Test fun `a step that was begun again, or a setting that changed, is not what was drawn`() {
+        inCurrent()
+        later(20_000)
+        val before = flow.drawn()
+        flow.skip(); flow.back()
+        onStep("button:ac")
+        assertFalse(before == flow.drawn())
+        val drawn = flow.drawn()
+        id(h)
+        var ran = false
+        flow.tap("SKIP", drawn, same = true) { ran = true }
+        assertFalse(ran)
+        assertEquals("button:ac TAP SKIP (dropped)", said.last())
+        flow.tap("PUT IT BACK AND GO ON", flow.drawn(), same = true) { ran = true }
+        assertTrue(ran)
+        assertEquals("start TAP PUT IT BACK AND GO ON", said.last())
+    }
+
+    @Test fun `what is dropped elsewhere is not recorded, and does nothing`() {
+        atHome()
+        val drawn = flow.drawn()
+        flow.more()
+        var ran = false
+        flow.tap("START", drawn, same = true) { ran = true }
+        assertFalse(ran)
+        assertEquals(emptyList<String>(), said)
+    }
+
+    // An id that is not known is not another one
+
+    /** Begun with the first setting, one step done, and nothing is known of the car now. */
+    private fun begunThenGone() {
+        inCurrent()
+        later(20_000)
+        flow.home()
+        id(null, connected = false)
+        car.did.clear(); said.clear()
+    }
+
+    private fun noId() = flow.place as? Place.NoId ?: throw AssertionError("not there: ${flow.place}")
+
+    @Test fun `an id that is not known is not called another one, and nothing is started again`() {
+        begunThenGone()
+        flow.open(cur)
+        assertEquals(StartView.NO_ID, view())
+        carryOn()
+        assertEquals(Place.Start(cur), noId().start)
+        assertEquals(l, flow.begunWith(cur))
+        assertEquals("nothing is recorded yet", emptyList<String>(), car.did)
+        flow.startAgain(); flow.proceed(); flow.sure()
+        noId()
+        assertEquals("$l:false", answers("start")["starts"])
+        assertNull(answers("start")["again"])
+        flow.back()
+        assertEquals(Place.Home, flow.place)
+        assertEquals(
+            "The head unit has not said which CAN setting is chosen. This run was begun with 1507707 (379 / 23).",
+            Words.noId(1507707),
+        )
+    }
+
+    @Test fun `WAIT records, and goes on as a RESUME when it is the run's id`() {
+        begunThenGone()
+        flow.open(cur); carryOn()
+        assertFalse(flow.waitingForId)
+        flow.waitForId()
+        assertEquals(listOf("start run:current"), car.did)
+        assertTrue(flow.waitingForId)
+        later(60_000)
+        noId()
+        id(l)
+        onStep("button:ac")
+        assertFalse(flow.waitingForId)
+        assertTrue("start PROMPT Resumed" in said)
+        assertFalse("as before, not as it was about to be carried on", flow.run!!.withoutTests)
+        assertEquals("$l:false $l:false", answers("start")["starts"])
+        assertNull(answers("start")["again"])
+    }
+
+    @Test fun `it stays without tests if it was`() {
+        atHome()
+        flow.open(xp); flow.changing(); carryOn()
+        flow.home()
+        id(null, connected = false)
+        flow.open(xp); flow.changing()
+        assertEquals(StartView.CHANGING, view())
+        carryOn()
+        noId()
+        val starts = car.did.count { it.startsWith("start ") }
+        flow.waitForId()
+        assertEquals("it is recorded already", starts, car.did.count { it.startsWith("start ") })
+        id(l)
+        onStep("snapshot")
+        assertTrue(flow.run!!.withoutTests)
+    }
+
+    @Test fun `at another id it asks`() {
+        begunThenGone()
+        flow.open(cur); carryOn(); flow.waitForId()
+        id(h)
+        assertEquals(Place.Again(Place.Start(cur), h, withoutTests = true), flow.place)
+        assertEquals("$l:false", answers("start")["starts"])
+        flow.startAgain()
+        onStep("snapshot")
+        assertEquals("1", answers("start")["again"])
+        assertTrue(flow.run!!.withoutTests)
+    }
+
+    @Test fun `a run that was begun without an id can be carried on without one`() {
+        atHome(null)
+        id(null, connected = false)
+        flow.open(cur); carryOn()
+        onStep("snapshot")
+        flow.home()
+        flow.open(cur); carryOn()
+        onStep("snapshot")
+        assertEquals("-:true -:true", answers("start")["starts"])
+    }
+
+    @Test fun `DO IT ALL AGAIN waits too, and counts up when it goes on`() {
+        inCurrent()
+        skipAll()
+        flow.back()
+        id(null, connected = false)
+        flow.open(cur); flow.allAgain(); carryOn()
+        noId()
+        assertNull(answers("start")["again"])
+        flow.waitForId()
+        id(l)
+        onStep("snapshot")
+        assertEquals("1", answers("start")["again"])
+    }
+
+    @Test fun `HOME ends the waiting`() {
+        begunThenGone()
+        flow.open(cur); carryOn(); flow.waitForId()
+        flow.home()
+        assertEquals("end", car.did.last())
+        assertFalse(flow.waitingForId)
+        id(l)
+        assertEquals(Place.Home, flow.place)
+    }
+
+    @Test fun `an id that comes before WAIT leads back to the start`() {
+        begunThenGone()
+        flow.open(cur); carryOn()
+        id(l)
+        assertEquals(Place.Start(cur), flow.place)
+        assertEquals(emptyList<String>(), car.did)
+    }
+
+    @Test fun `if the recording stopped meanwhile nothing goes on by itself`() {
+        begunThenGone()
+        flow.open(cur); carryOn(); flow.waitForId()
+        car.set(section = null); later(Flow.SHOW_MS)
+        assertFalse(flow.waitingForId)
+        val n = said.size
+        id(l)
+        assertEquals(Place.Start(cur), flow.place)
+        assertEquals(n, said.size)
+        assertEquals("$l:false", answers("start")["starts"])
+    }
+
+    @Test fun `an id that comes while the recording is being started is not missed`() {
+        begunThenGone()
+        flow.open(cur); carryOn()
+        car.outcome = null
+        flow.waitForId()
+        id(l)
+        noId()
+        car.answer(com.chrisuthe.carsurvey.StartOutcome.STARTED)
+        onStep("button:ac")
+    }
+
+    @Test fun `the waiting screen counts as one of a run`() {
+        begunThenGone()
+        flow.open(cur); carryOn(); flow.waitForId()
+        car.did.clear(); said.clear()
+        flow.touched()
+        assertEquals(listOf("touched"), car.did)
+        flow.tap("HOME", flow.drawn(), same = true) {}
+        assertEquals(listOf("start TAP HOME"), said)
     }
 
     @Test fun `trouble that came and went while nobody looked is found in the log's problems`() {

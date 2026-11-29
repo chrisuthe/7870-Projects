@@ -81,6 +81,9 @@ internal sealed interface Place {
     /** It was begun with another setting than [id]. */
     data class Again(val start: Start, val id: Int?, val withoutTests: Boolean) : Place
 
+    /** It was begun with a setting, and the head unit does not say which one is chosen now. */
+    data class NoId(val start: Start, val withoutTests: Boolean) : Place
+
     /** Before RESUME from Home. */
     data class Resume(val section: SectionId, val step: String?) : Place
 
@@ -162,6 +165,7 @@ internal class Flow(
     /** What was saved here, which the store may not have done yet. */
     private val mine = HashMap<Pair<SectionId, String>, Saved>()
     private var later: Int? = null
+    private var waitsForId = false
     private var tickedFor: Int? = null
     private var tickedMs: Long? = null
     private var verifiedAt: Snap? = null
@@ -220,7 +224,7 @@ internal class Flow(
 
     val onRunScreen: Boolean
         get() = when (place) {
-            is Place.Start, is Place.Sure, is Place.Again, is Place.Resume, is Place.Raw, is Place.AtStep,
+            is Place.Start, is Place.Sure, is Place.Again, is Place.NoId, is Place.Resume, is Place.Raw, is Place.AtStep,
             is Place.Finished, Place.PutBack -> true
             else -> false
         }
@@ -247,6 +251,7 @@ internal class Flow(
             leaveRaw(s)
             if (!moved) keepStep(id)
         }
+        checkWaiting(id)
         logPrompt(id)
         hadTrouble += car.trouble
         if (Restore.matches(original, id)) {
@@ -318,7 +323,8 @@ internal class Flow(
 
     /** What is to be said about saving. On the screens of a run it is one line at most. */
     fun troubles(home: Boolean): List<Line> {
-        val now = car.trouble
+        // Storage counts only for what is recorded: without a section nothing looks at it.
+        val now = if (state?.section == null) car.trouble - Trouble.DETAILS_LOST else car.trouble
         val recording = listOfNotNull(
             Line(Words.NOT_WRITTEN, red = true).takeIf { Trouble.NOT_WRITTEN in now },
             Line(Words.DETAILS_LOST).takeIf { Trouble.DETAILS_LOST in now },
@@ -601,10 +607,48 @@ internal class Flow(
     }
 
     private fun enterOrAsk(p: Place.Start, view: StartView, id: Int?, withoutTests: Boolean) {
-        if (!p.again && RunStart.isAnother(id, startOf(p.section))) {
+        val info = startOf(p.section)
+        if (id == null && info.id != null) {
+            place = Place.NoId(p, withoutTests)
+        } else if (!p.again && RunStart.isAnother(id, info)) {
             place = Place.Again(p, id, withoutTests)
         } else {
             enter(p, view, id, withoutTests, p.again)
+        }
+    }
+
+    /** Whether it goes on by itself when the head unit says which setting is chosen. */
+    val waitingForId: Boolean get() = place is Place.NoId && waitsForId && recording
+
+    /** WAIT. It is recorded from here on: the id may come while another app is on the screen. */
+    fun waitForId() {
+        val p = place as? Place.NoId ?: return
+        val s = p.start.section
+        if (run?.section == s && recording) {
+            waitsForId = true
+            return checkWaiting(live)
+        }
+        begin(s) {
+            startOf(s).id?.let { logStart(s, Words.noId(it)) }
+            waitsForId = true
+            checkWaiting(live)
+        }
+    }
+
+    private fun checkWaiting(id: Int?) {
+        val p = place as? Place.NoId ?: return
+        if (id == null || starting != null) return
+        if (!waitingForId) {
+            place = p.start // Where there is another way on now.
+            return
+        }
+        waitsForId = false
+        val info = startOf(p.start.section)
+        if (id != info.id) {
+            place = Place.Again(p.start, id, p.withoutTests)
+        } else {
+            logStart(p.start.section, "Resumed")
+            enterRun(p.start, id, info.withoutTests, p.start.again)
         }
     }
 
@@ -642,6 +686,7 @@ internal class Flow(
                 StartOutcome.STARTED, StartOutcome.STARTED_WITHOUT_SERVICE -> {
                     run = Run(s, nowMs(), outcome == StartOutcome.STARTED_WITHOUT_SERVICE)
                     step = null
+                    waitsForId = false
                     forgetTick()
                     moved = false
                     movedWaiting = false
@@ -787,16 +832,30 @@ internal class Flow(
     private fun busyCodes(s: SectionId): Set<Int> = run?.busy
         ?: saved(s, Step.Snapshot.id)?.takeIf { has(s, Step.Snapshot.id) }?.let { BusyCodes.parse(it.answers[StepRun.BUSY]) }.orEmpty()
 
-    /** Any button of a run's screen. */
-    fun tapped(label: String) {
+    /** What a screen was drawn for. */
+    data class Drawn(val place: Place, val step: StepRun?, val moved: Boolean)
+
+    fun drawn() = Drawn(place, step, moved)
+
+    /**
+     * A tap on a screen that was drawn for [drawn], after all that was said before it. It counts only if that is
+     * still shown, and what was tapped is the [same] as then.
+     */
+    fun tap(label: String, drawn: Drawn, same: Boolean, what: () -> Unit) {
+        val counts = same && drawn == drawn()
+        logTap(if (counts) label else "$label (dropped)", drawn)
+        if (counts) what()
+    }
+
+    private fun logTap(text: String, drawn: Drawn) {
         if (!recording) return
-        val id = when (val p = place) {
-            is Place.AtStep -> if (moved) START else p.step.id
+        val id = when (val p = drawn.place) {
+            is Place.AtStep -> if (drawn.moved) START else p.step.id
             is Place.Raw -> RAW
-            is Place.Start, is Place.Sure, is Place.Again -> START
+            is Place.Start, is Place.Sure, is Place.Again, is Place.NoId -> START
             else -> return
         }
-        car.step(id, StepKind.TAP, label)
+        car.step(id, StepKind.TAP, text)
     }
 
     /** The screen was touched, anywhere. */
@@ -891,7 +950,7 @@ internal class Flow(
             is Place.Sure -> place = p.start
             is Place.Look -> look(p, -1)
             Place.PutBack -> putBackLater()
-            is Place.Start, is Place.Again, is Place.Raw -> home()
+            is Place.Start, is Place.Again, is Place.NoId, is Place.Raw -> home()
             is Place.AtStep -> {
                 val steps = stepsOf(p.section)
                 val before = steps.getOrNull(steps.indexOf(p.step) - 1)
@@ -921,6 +980,7 @@ internal class Flow(
         step = null
         prompted = null
         changedFrom = null
+        waitsForId = false
         moved = false
         movedWaiting = false
         forgetTick()

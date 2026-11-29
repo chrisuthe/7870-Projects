@@ -44,17 +44,18 @@ private fun surveyOf(profileKey: String?, added: List<String>) =
  * called on that thread.
  *
  * Beside it there is the [LastFile], with the section that RESUME goes to and a second copy of the original id. If
- * the progress cannot be read the id comes from there, before any engine has it; if it is not there either, though
- * there was something, it is lost: no id that comes later may become it.
+ * the progress cannot be read the id comes from there, before any engine has it. If no id was read there, it is lost:
+ * no id that comes later may become it. Whatever else goes wrong there ends in lost too.
  */
 internal class ProgressStore(
     private val dir: File,
     private val executor: Executor =
         Executors.newSingleThreadExecutor { Thread(it, "survey-store").apply { isDaemon = true } },
+    private val lastFile: LastFile = LastFile(dir),
+    private val list: (File) -> Array<String>? = { it.list() },
     private val onChange: () -> Unit = {},
 ) {
     private val loading = FutureTask { open() }
-    private val lastFile = LastFile(dir)
 
     // Only used on the thread.
     private val own = LinkedHashSet<String>()
@@ -103,21 +104,32 @@ internal class ProgressStore(
 
     private fun open(): Progress {
         dir.mkdirs()
-        val wasThere = dir.listFiles().orEmpty().any { it.name.startsWith(PROGRESS) }
+        val names = try {
+            list(dir)
+        } catch (t: Throwable) {
+            problem(t)
+            null
+        }
         val p = Progress(File(dir, PROGRESS))
-        guard {
-            val read = lastFile.read()
-            lastWritten = read.content?.takeIf { read.complete }
-            last = read.content ?: last
-            val beside = read.content?.original
-            if (p.originalId == null && !p.originalLost) {
-                // A copy from before the id was seen is no better than none.
-                val unsure = p.problems.isNotEmpty() || !wasThere
-                if (beside != null) p.originalId = beside
-                else if (unsure && (wasThere || read.there) && !read.complete) p.loseOriginal()
-            }
+        try {
+            settleOriginal(p, names)
+        } catch (t: Throwable) {
+            problem(t)
+            p.loseOriginal() // Which does nothing to one that is known.
         }
         return p
+    }
+
+    /** No original id yet: only if there is nothing at all, or a progress that can be read and says so. */
+    private fun settleOriginal(p: Progress, names: Array<String>?) {
+        val read = lastFile.read()
+        lastWritten = read.content?.takeIf { read.current }
+        last = read.content ?: last
+        if (p.originalId != null || p.originalLost) return
+        val beside = read.content?.original
+        val nothing = names != null && names.none { it.startsWith(PROGRESS) || it.startsWith(LastFile.NAME) }
+        val readable = names != null && p.problems.isEmpty() && File(dir, PROGRESS).isFile
+        if (beside != null) p.originalId = beside else if (!nothing && !readable) p.loseOriginal()
     }
 
     private fun change(what: (Progress) -> Unit) = executor.execute {

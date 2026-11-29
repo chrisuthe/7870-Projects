@@ -74,6 +74,24 @@ class FlowTest : FlowRig() {
         assertEquals(Place.WhichCar, flow.place)
     }
 
+    @Test fun `details left out save nothing`() {
+        store.load()
+        flow.isHeadUnit = true
+        flow.update()
+        flow.welcomed()
+        flow.chooseCar(Flow.OTHER_CAR)
+        for (k in Flow.DETAILS) flow.drafts["details.$k"] = "  "
+        flow.saveDetails()
+        assertEquals(Place.Home, flow.place)
+        assertNull(progress.outcome(SectionId.NOTES, "details"))
+        flow.chooseCar(Flow.OTHER_CAR)
+        flow.drafts["details.car"] = "x"
+        flow.skipDetails()
+        assertEquals(Place.Home, flow.place)
+        assertNull(progress.outcome(SectionId.NOTES, "details"))
+        assertEquals("other", progress.profileKey)
+    }
+
     // The start of a run
 
     @Test fun `the current setting is started by CONTINUE, not before`() {
@@ -318,7 +336,7 @@ class FlowTest : FlowRig() {
         flow.skip()
         said.clear()
         flow.notFitted()
-        flow.tapped("SKIP"); flow.skip()
+        flow.tap("SKIP", flow.drawn(), same = true) { flow.skip() }
         assertEquals("button:ac END NOT_FITTED", said[0])
         assertEquals("button:recirc START Recirculation button", said[1])
         assertTrue(said[2].startsWith("button:recirc PROMPT Press the recirculation button once, on the car."))
@@ -350,7 +368,7 @@ class FlowTest : FlowRig() {
         later(Flow.SHOW_MS)
         assertFalse(flow.recording)
         val n = said.size
-        flow.answer("YES"); flow.skip(); flow.notFitted(); flow.tapped("SKIP"); flow.next(); flow.done(); later(60_000)
+        flow.answer("YES"); flow.skip(); flow.notFitted(); flow.tap("SKIP", flow.drawn(), same = true) {}; flow.next(); flow.done(); later(60_000)
         assertEquals(n, said.size)
         onStep("button:ac")
         assertNull(progress.outcome(cur, "button:ac"))

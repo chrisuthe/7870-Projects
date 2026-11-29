@@ -187,8 +187,129 @@ class ProgressStoreTest {
         assertFalse(store().snapshot.originalLost)
         assertFalse(store().snapshot.originalLost)
         val st = store()
+        st.setProfile("cts-bnr")
         st.setLast(s) // a section, and no id was seen yet
         assertFalse(store().snapshot.originalLost)
+        st.await().originalId = 1507707
+        assertEquals(1507707, store().snapshot.originalId)
+    }
+
+    // K4: whatever goes wrong there, no later id becomes the original one
+
+    private fun locked(what: Throwable = java.io.IOException("locked")) = LastFile(tmp.root) { throw what }
+
+    private fun assertLost(why: String, st: ProgressStore) {
+        st.await().originalId = 1573243 // as the engine does with the next id
+        st.refresh()
+        assertNull(why, st.snapshot.originalId)
+        assertTrue(why, st.snapshot.originalLost)
+        val next = store()
+        next.await().originalId = 25
+        assertNull("$why, after a restart", next.await().originalId)
+    }
+
+    private fun opened(last: LastFile = LastFile(tmp.root), list: (File) -> Array<String>? = { it.list() }) =
+        ProgressStore(tmp.root, Executor { it.run() }, last, list).also { it.load() }
+
+    private fun empty() = tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+
+    @Test fun `a last file that cannot be read is there and unreadable`() {
+        for (t in listOf(java.io.IOException("locked"), SecurityException(), OutOfMemoryError())) {
+            empty()
+            used()
+            breakProgress()
+            val st = opened(locked(t))
+            file("last").delete()
+            assertLost("$t", st)
+        }
+    }
+
+    @Test fun `with the progress gone and a last file that cannot be read it is lost`() {
+        used()
+        file("progress").delete(); file("progress.bak").delete()
+        val st = opened(locked())
+        file("last").delete()
+        assertLost("gone", st)
+    }
+
+    /** A last file that is right, and says that no id was seen. */
+    private fun withoutId() {
+        empty()
+        store().run { setProfile("cts-bnr"); setLast(s) }
+        assertFalse("original" in file("last").readText())
+    }
+
+    @Test fun `a progress that cannot be read is lost, though the last file says that no id was seen`() {
+        withoutId()
+        breakProgress()
+        assertLost("both", opened())
+        withoutId()
+        file("progress.bak").delete()
+        file("progress").writeText("rubbish")
+        assertLost("no bak", opened())
+        withoutId()
+        file("progress").delete()
+        file("progress.bak").writeText("rubbish")
+        assertLost("only a bak", opened())
+    }
+
+    @Test fun `a temp file of the progress that cannot be read counts as one`() {
+        for (name in listOf("progress.tmp", "progress.tmp2")) {
+            empty()
+            file(name).writeText("carsurvey-progress 1 abc\nhalf of")
+            assertLost(name, opened())
+        }
+    }
+
+    @Test fun `an older copy of the progress without the id is lost, if the last file has none either`() {
+        withoutId()
+        file("progress").copyTo(file("progress.bak"), overwrite = true)
+        file("progress").writeText("rubbish")
+        val st = opened()
+        assertEquals(listOf("progress: restored the previous copy"), st.snapshot.problems)
+        assertLost("previous", st)
+    }
+
+    @Test fun `once lost it stays so, also if the progress goes and the last file stays`() {
+        used()
+        breakProgress()
+        file("last").writeText("rubbish")
+        val st = opened()
+        st.setLast(s)
+        assertTrue(st.snapshot.originalLost)
+        file("progress").delete(); file("progress.bak").delete()
+        assertLost("gone", opened())
+    }
+
+    @Test fun `a directory that cannot be listed ends in lost`() {
+        for (list in listOf<(File) -> Array<String>?>({ null }, { throw SecurityException() })) {
+            empty()
+            assertLost("listing", opened(list = list))
+        }
+    }
+
+    @Test fun `a progress that is listed and cannot be reached ends in lost`() {
+        assertLost("listed", opened(list = { arrayOf("progress") }))
+    }
+
+    @Test fun `an id that was read from the last file is used, whatever else is unreadable`() {
+        used()
+        breakProgress()
+        file("last").copyTo(file("last.tmp"))
+        val half = LastFile(tmp.root) { if (it.name == "last") throw java.io.IOException() else it.readText() }
+        assertEquals(1507707, opened(half).snapshot.originalId)
+        breakProgress()
+        assertEquals("not listed", 1507707, opened(list = { null }).snapshot.originalId)
+    }
+
+    @Test fun `a readable progress is believed, though the last file cannot be read`() {
+        used()
+        assertEquals(1507707, opened(locked()).snapshot.originalId)
+        withoutId()
+        val st = opened(locked())
+        assertFalse(st.snapshot.originalLost)
+        st.await().originalId = 25
+        assertEquals(25, st.await().originalId)
     }
 
     @Test fun `a readable progress is believed, whatever is beside it`() {

@@ -105,6 +105,9 @@ internal object Words {
 
     fun begunWith(id: Int): String = "This run was begun with another CAN setting ($id)."
 
+    fun noId(begunWith: Int): String =
+        "The head unit has not said which CAN setting is chosen. This run was begun with ${id(begunWith)}."
+
     fun moved(start: Int, live: Int?): String =
         "The CAN setting $WHERE is now ${live?.let(::id) ?: "not known"}. This run is recorded with ${id(start)}."
 

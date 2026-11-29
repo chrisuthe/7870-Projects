@@ -19,6 +19,7 @@ import com.chrisuthe.carsurvey.ui.LocationScreen
 import com.chrisuthe.carsurvey.ui.LookScreen
 import com.chrisuthe.carsurvey.ui.MoreScreen
 import com.chrisuthe.carsurvey.ui.NameScreen
+import com.chrisuthe.carsurvey.ui.NoIdScreen
 import com.chrisuthe.carsurvey.ui.NotYetScreen
 import com.chrisuthe.carsurvey.ui.NotificationsScreen
 import com.chrisuthe.carsurvey.ui.RawScreen
@@ -69,8 +70,7 @@ class MainActivity : Activity() {
 
     @Deprecated("The way back on Android 12 and before, and with this target still after it")
     override fun onBackPressed() {
-        Hub.flush()
-        if (screen?.onBack() == true) redraw() else finish()
+        if (screen?.onBack() != true) finish()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -135,6 +135,7 @@ class MainActivity : Activity() {
         is Place.Start -> RunStartScreen(this, place)
         is Place.Sure -> SureScreen(this, place)
         is Place.Again -> AgainScreen(this, place)
+        is Place.NoId -> NoIdScreen(this, place)
         is Place.Resume -> ResumeScreen(this, place)
         is Place.FinishedRun -> FinishedRunScreen(this, place.section)
         is Place.Look -> LookScreen(this, place)
