@@ -1,3 +1,4 @@
+import org.w3c.dom.Element
 import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -51,7 +52,7 @@ val allowedPermissions = setOf(
 
 val checkManifest by tasks.registering {
     group = "verification"
-    description = "Fails unless the merged release manifest has the launcher activity as its one exported component, no receiver and only the allowed permissions."
+    description = "Fails unless the merged release manifest has the launcher activity as its one exported component, no receiver, the one provider and only the allowed permissions."
     val manifest = layout.buildDirectory.file("intermediates/merged_manifests/release/processReleaseManifest/AndroidManifest.xml")
     dependsOn("processReleaseManifest")
     inputs.file(manifest)
@@ -65,7 +66,7 @@ val checkManifest by tasks.registering {
         if (receivers != 0) problems += "$receivers <receiver> element(s); none are allowed"
 
         fun elements(tag: String) = doc.getElementsByTagName(tag).let { n ->
-            (0 until n.length).map { n.item(it) as org.w3c.dom.Element }
+            (0 until n.length).map { n.item(it) as Element }
         }
 
         val exported = listOf("activity", "activity-alias", "service", "provider").flatMap(::elements)
@@ -74,13 +75,21 @@ val checkManifest by tasks.registering {
         for (e in exported) {
             val names = listOf("action", "category").flatMap { tag ->
                 val n = e.getElementsByTagName(tag)
-                (0 until n.length).map { (n.item(it) as org.w3c.dom.Element).getAttributeNS(ns, "name") }
+                (0 until n.length).map { (n.item(it) as Element).getAttributeNS(ns, "name") }
             }
             val launcher = listOf("android.intent.action.MAIN", "android.intent.category.LAUNCHER")
             if (e.tagName != "activity" || names != launcher) {
                 problems += "exported ${e.tagName} ${e.getAttributeNS(ns, "name")} is not just the launcher activity"
             }
         }
+
+        // It gives away single files, and only to whom the tester chose.
+        fun Element.android(name: String) = getAttributeNS(ns, name)
+        val providers = elements("provider").map { p ->
+            listOf(p.android("name"), p.android("exported"), p.android("grantUriPermissions"), "${p.childNodes.length}")
+        }
+        val expected = listOf(listOf("com.chrisuthe.carsurvey.ExportProvider", "false", "true", "0"))
+        if (providers != expected) problems += "providers are $providers; they must be $expected"
 
         for (tag in listOf("uses-permission", "uses-permission-sdk-23")) {
             for (e in elements(tag)) {

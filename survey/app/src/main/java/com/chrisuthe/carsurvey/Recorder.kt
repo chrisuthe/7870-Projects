@@ -113,6 +113,9 @@ object Recorder {
     internal val logProblems: List<String>
         get() = synchronized(own) { own.toList() } + keeper.current?.log?.problems.orEmpty()
 
+    /** Waits until what was recorded until now is on the disk: never on the main thread. False if it was not in time. */
+    internal fun flushLog(timeoutMs: Long): Boolean = keeper.current?.log?.drained(timeoutMs) ?: true
+
     internal fun problem(text: String) {
         own.add(text)
     }

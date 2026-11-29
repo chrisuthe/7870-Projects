@@ -9,6 +9,7 @@ import com.chrisuthe.carsurvey.core.Survey
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 
 /** What the screens know of the saved progress. Never changes. */
@@ -38,7 +39,7 @@ internal data class Snap(
 /** What there is of one step. */
 internal data class Saved(val outcome: Outcome, val answers: Map<String, String>)
 
-private fun surveyOf(profileKey: String?, added: List<String>) =
+internal fun surveyOf(profileKey: String?, added: List<String>) =
     Survey(Profiles.ALL.firstOrNull { it.key == profileKey }, added)
 
 /**
@@ -105,6 +106,20 @@ internal class ProgressStore(
 
     /** The section that RESUME goes to. */
     fun setLast(section: SectionId) = change { last = last.copy(section = section) }
+
+    /**
+     * [what] gets the progress, or null if there is none, and what went wrong here. It comes after all that was given
+     * before. Never wait for it on the main thread.
+     */
+    fun <T> ask(what: (Progress?, List<String>) -> T): Future<T> = FutureTask {
+        val p = try {
+            loading.get()
+        } catch (t: Throwable) {
+            problem(t)
+            null
+        }
+        what(p, own.toList())
+    }.also { executor.execute(it) }
 
     private fun open(): Progress {
         dir.mkdirs()

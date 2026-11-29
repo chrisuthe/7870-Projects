@@ -1,0 +1,125 @@
+package com.chrisuthe.carsurvey.flow
+
+import com.chrisuthe.carsurvey.core.ExportSpace.MB
+import com.chrisuthe.carsurvey.core.Lack
+import com.chrisuthe.carsurvey.core.Part
+import com.chrisuthe.carsurvey.core.UsageNamed
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+// What the export says.
+
+private const val SEND =
+    "Upload this to a file-sharing service and send the link privately. Don't attach it to a public GitHub issue."
+private const val MAKER = "These are the unit maker's own files. They are only used to compare. Do not post them publicly."
+private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+private val DAY = DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.ROOT)
+
+internal fun Words.size(bytes: Long): String =
+    if (bytes <= 1023 * 1024) "${(bytes + 1023) / 1024} KB" else String.format(Locale.ROOT, "%.1f MB", bytes.toDouble() / MB)
+
+internal fun Words.notNow(why: NotNow): String = when (why) {
+    NotNow.HELD -> HELD
+    NotNow.WATCHED -> "The last press is still being watched. Wait a moment, then tap EXPORT again."
+    NotNow.ENDING -> "The recording is still ending. Wait a moment, then tap EXPORT again."
+}
+
+/** The button on Home. */
+internal fun Words.exportButton(lastMs: Long?, nowMs: Long, zone: ZoneId): String {
+    if (lastMs == null) return "EXPORT"
+    val at = Instant.ofEpochMilli(lastMs).atZone(zone)
+    val today = at.toLocalDate() == Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    return "EXPORT\nlast saved " + if (today) "${CLOCK.format(LocalTime.from(at))} today" else DAY.format(at)
+}
+
+internal fun Words.vendorTick(o: Contents.Offer): String = "${o.name}, ${size(o.bytes)}"
+
+/** What the page of EXPORT says. */
+internal fun Words.export(e: ExportFlow): List<Said> = when (e.page) {
+    ExportFlow.Page.LOOKING -> listOf(Said("Looking at what there is...", strong = true))
+    ExportFlow.Page.LIST -> e.contents?.let { list(e, it) }.orEmpty()
+    ExportFlow.Page.WORKING -> listOf(Said(working(e.work), strong = true), Said("You can leave this app and come back. Do not switch the unit off."))
+    ExportFlow.Page.FAILED -> listOf(
+        Said(
+            if (e.contents == null) "That did not work. Tap TRY AGAIN."
+            else "It could not be saved. Storage may be full. Nothing is left of it.",
+            warn = true,
+        ),
+    )
+    ExportFlow.Page.DONE -> e.done?.let { saved(e, it) }.orEmpty()
+}
+
+private fun list(e: ExportFlow, c: Contents): List<Said> = buildList {
+    e.noSpace?.let { add(Said(space(it.needed, it.free) + " Nothing was saved.", warn = true)) }
+    add(Said("SAVE puts everything that was recorded into one file ${place(e)}. Nothing is sent by this app."))
+    add(Said("What is inside:", strong = true))
+    add(Said(c.parts.joinToString("\n") { (part, bytes) -> label(part) + (if (part == Part.USAGE) named(c.usage) else "") + ", " + Words.size(bytes) }))
+    addAll(lacks(c.lacks))
+    add(Said(SEND))
+    if (c.offered.isNotEmpty()) {
+        add(Said("We do not have this unit's version of the software below. What you tick is saved into a second file. $MAKER"))
+    }
+}
+
+private fun saved(e: ExportFlow, d: SaveResult.Done): List<Said> = buildList {
+    e.note?.let { add(Said(note(it), strong = it == ExportNote.COPIED, warn = it != ExportNote.COPIED)) }
+    add(Said("Saved: ${d.main.name}, ${Words.size(d.main.bytes)}", strong = true))
+    when (val v = d.vendor) {
+        VendorResult.NotAsked -> Unit
+        is VendorResult.Saved -> add(Said("Saved too: ${v.file.name}, ${Words.size(v.file.bytes)}", strong = true))
+        VendorResult.Failed -> add(Said("The unit maker's files could not be saved. Storage may be full.", warn = true))
+        VendorResult.Stopped -> add(Said("The unit maker's files were not saved.", warn = true))
+        is VendorResult.NoSpace -> add(Said("The unit maker's files were not saved. " + space(v.needed, v.free), warn = true))
+    }
+    add(Said("It is ${place(e)}."))
+    addAll(d.early.map { Said("${label(it)} could not be read to its end.", warn = true) })
+    addAll(lacks(d.lacks))
+    add(Said(SEND, strong = true))
+    if (d.vendor is VendorResult.Saved) add(Said(MAKER))
+}
+
+private fun working(w: Work): String {
+    val done = "${w.done / MB} of ${(w.total + MB - 1) / MB} MB"
+    return when (w.phase) {
+        Work.Phase.PREPARING -> "Getting ready..."
+        Work.Phase.READING -> "Reading what was recorded..."
+        Work.Phase.SAVING -> "Saving... $done"
+        Work.Phase.SAVING_VENDOR -> "Saving the unit maker's files... $done"
+        Work.Phase.COPYING -> "Copying... $done"
+    }
+}
+
+private fun lacks(all: List<Lack>) = all.map {
+    Said(label(it.part) + if (it.why == null) " is not there: nothing was saved of it yet." else " could not be read, so it is left out.", warn = true)
+}
+
+private fun space(needed: Long, free: Long) =
+    "There is too little space: ${(needed + MB - 1) / MB} MB are needed, and ${free / MB} MB are free."
+
+private fun place(e: ExportFlow) =
+    e.folder?.let { "in the folder $it of the unit's storage" } ?: "in the unit's Downloads folder"
+
+private fun note(n: ExportNote) = when (n) {
+    ExportNote.NO_APP -> "This unit has no app for that."
+    ExportNote.GONE -> "That file is not there any more. Save it again."
+    ExportNote.COPIED -> "The copy is saved."
+    ExportNote.COPY_FAILED -> "The copy could not be saved. The place may be full, or not there any more."
+}
+
+private fun label(p: Part) = when (p) {
+    Part.REPORT -> "The summary to read"
+    Part.DEVICE -> "What kind of unit this is"
+    Part.STEPS -> "What you did and answered"
+    Part.EVENTS -> "What the app recorded"
+    Part.USAGE -> "Which apps were used"
+    Part.CRASH -> "Where this app itself failed"
+}
+
+private fun named(u: UsageNamed) = when (u) {
+    UsageNamed.REPLACED -> " (other apps as app1, app2 and so on)"
+    UsageNamed.ALL -> " (with all app names)"
+    UsageNamed.UNKNOWN -> " (may have app names)"
+}

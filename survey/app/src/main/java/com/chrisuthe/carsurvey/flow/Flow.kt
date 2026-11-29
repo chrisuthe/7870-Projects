@@ -129,6 +129,7 @@ internal sealed interface Place {
     /** The drive was stopped. [seconds] is all that there is of it. */
     data class Drove(val seconds: Int) : Place
     data object PutBack : Place
+    data object Export : Place
 }
 
 /**
@@ -202,6 +203,8 @@ internal class Flow(
     val apps = AppsFlow(this, device.usage)
 
     val notes = NotesFlow(this)
+
+    val export = ExportFlow(this, device.exports)
 
     /** What the tester is typing, by field. */
     val drafts = HashMap<String, String>()
@@ -538,11 +541,6 @@ internal class Flow(
     private fun startOfSection(s: SectionId, resume: String? = null, again: Boolean = false, redo: Boolean = false): Place =
         if (s.isRun) Place.Start(s, resume, again = again, redo = redo) else Place.Begin(s, resume, again, redo)
 
-    fun notYet(title: String) {
-        message = null
-        place = Place.NotYet(title)
-    }
-
     fun more() {
         message = null
         editing = true
@@ -598,6 +596,31 @@ internal class Flow(
 
     fun putBack() {
         place = Place.PutBack
+    }
+
+    // ---- export ----
+
+    /** Why EXPORT is not for now, if it is not. */
+    val notNow: NotNow? get() = ExportGate.why(state, busy)
+
+    /** EXPORT, on Home. It ends nothing. */
+    fun openExport() {
+        if (place != Place.Home) return
+        val no = notNow
+        message = no?.let { Words.notNow(it) }
+        if (no != null) return
+        export.afterPutBack = Restore.needed(original, live, sectionActive = false)
+        if (export.afterPutBack) place = Place.PutBack else toExport()
+    }
+
+    private fun toExport() {
+        place = Place.Export
+        export.open()
+    }
+
+    /** The way back from it. */
+    fun leaveExport() {
+        if (place == Place.Export) place = Place.Home
     }
 
     // ---- looking through ----
@@ -1163,6 +1186,7 @@ internal class Flow(
             is Place.Sure -> place = p.start
             is Place.Look -> look(p, -1)
             Place.PutBack -> putBackLater()
+            Place.Export -> export.leave()
             is Place.Start, is Place.Again, is Place.NoId, is Place.Raw -> home()
             is Place.AtStep -> if (!tests.back()) {
                 val steps = allOf(p.section)
@@ -1205,16 +1229,28 @@ internal class Flow(
 
     // ---- putting it back ----
 
+    /** Where the export comes next: without putting it back, or now that it is. */
+    fun goOnWithout() {
+        later = live
+        leavePutBack(goOn = true)
+    }
+
     fun saidSo() {
         val id = live
         if (!Restore.matches(original, id)) store.restored(Restored.SAID_SO)
         later = id
-        place = Place.Home
+        leavePutBack(goOn = true)
     }
 
     fun putBackLater() {
         later = live
-        place = Place.Home
+        leavePutBack(goOn = false)
+    }
+
+    private fun leavePutBack(goOn: Boolean) {
+        val next = goOn && export.afterPutBack
+        export.afterPutBack = false
+        if (next) toExport() else place = Place.Home
     }
 
     companion object {

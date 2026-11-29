@@ -31,5 +31,10 @@
         <service
             android:name=".RecorderService"
             android:exported="false" />
+        <provider
+            android:name=".ExportProvider"
+            android:authorities="com.chrisuthe.carsurvey.export"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

@@ -1,7 +1,9 @@
 package com.chrisuthe.carsurvey
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +14,7 @@ import android.view.inputmethod.InputMethodManager
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.flow.Contacts
 import com.chrisuthe.carsurvey.flow.Place
+import com.chrisuthe.carsurvey.flow.SavedFile
 import com.chrisuthe.carsurvey.ui.AgainScreen
 import com.chrisuthe.carsurvey.ui.AppsScreen
 import com.chrisuthe.carsurvey.ui.BeginScreen
@@ -19,6 +22,7 @@ import com.chrisuthe.carsurvey.ui.CarScreen
 import com.chrisuthe.carsurvey.ui.DetailsScreen
 import com.chrisuthe.carsurvey.ui.DriveScreen
 import com.chrisuthe.carsurvey.ui.DroveScreen
+import com.chrisuthe.carsurvey.ui.ExportScreen
 import com.chrisuthe.carsurvey.ui.FinishedRunScreen
 import com.chrisuthe.carsurvey.ui.FinishedScreen
 import com.chrisuthe.carsurvey.ui.HomeScreen
@@ -112,6 +116,35 @@ class MainActivity : Activity() {
         flow.apps.noScreen()
     }
 
+    /** Lets the tester choose an app that [file] is given to. */
+    internal fun share(file: SavedFile) {
+        val uri = Uri.parse(file.uri)
+        val send = Intent(Intent.ACTION_SEND).setType(Exporter.TYPE).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(file.name, uri)
+        ifThereIsAnApp { startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+    }
+
+    /** Lets the tester choose a place for a copy of [file]. */
+    internal fun choosePlace(file: SavedFile) = ifThereIsAnApp { startActivityForResult(aPlace().putExtra(Intent.EXTRA_TITLE, file.name), PLACE) }
+
+    /** Whether there is an app for that. */
+    internal val canChoosePlace: Boolean by lazy { packageManager.resolveActivity(aPlace(), 0) != null }
+
+    private fun aPlace() = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(Exporter.TYPE)
+
+    private fun ifThereIsAnApp(what: () -> Unit) = try {
+        what()
+    } catch (_: Exception) { // There is none, or it may not be opened.
+        flow.export.noApp()
+    }
+
+    @Deprecated("What replaces it is not in Android itself")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        if (code != PLACE) return
+        flow.export.placed(data?.data?.toString().takeIf { result == RESULT_OK })
+        redraw()
+    }
+
     /** Asks Android for what the screen gave the reason for. Whatever the answer is, it goes on. */
     internal fun ask(permissions: Array<String>) = requestPermissions(permissions, PERMISSIONS)
 
@@ -186,12 +219,14 @@ class MainActivity : Activity() {
         is Place.Drove -> DroveScreen(this, place)
         is Place.Finished -> FinishedScreen(this, place.section)
         Place.PutBack -> RestoreScreen(this)
+        Place.Export -> ExportScreen(this)
         else -> LoadingScreen(this)
     }
 
     private companion object {
         const val TICK_MS = 200L
         const val PERMISSIONS = 1
+        const val PLACE = 2
         val STARTING = Any()
     }
 }

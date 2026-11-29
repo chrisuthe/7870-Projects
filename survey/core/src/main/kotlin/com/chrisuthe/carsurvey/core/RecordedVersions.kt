@@ -12,8 +12,8 @@ class RecordedVersions(val mcu: String?, val box: String?) {
         private const val LINE_MAX = 64 * 1024
         private const val HEAD = 80
         private const val VALUE_MAX = 200
-        private const val MCU = "\"m\":0,\"c\":34,"
-        private const val BOX = "\"m\":7,\"c\":1005,"
+        private val MCU = "\"m\":0,\"c\":34,".toByteArray()
+        private val BOX = "\"m\":7,\"c\":1005,".toByteArray()
 
         /** As [EventLog] begins the line of a value that has strings. */
         private val BEGIN = Regex("""^\{"t":-?\d+,"w":-?\d+,"m":(\d+),"c":(\d+)(?:,"i":\[[^]]*])?(?:,"f":\[[^]]*])?,"s":\[""")
@@ -26,14 +26,14 @@ class RecordedVersions(val mcu: String?, val box: String?) {
             val line = ByteArrayOutputStream()
             var tooLong = false
 
-            fun ended() {
-                val bytes = line.toByteArray()
-                val head = String(bytes, 0, minOf(bytes.size, HEAD), Charsets.ISO_8859_1)
-                if (!tooLong && (MCU in head || BOX in head)) {
-                    value(String(bytes, Charsets.UTF_8))?.let { (module, text) -> if (module == 0) mcu = text else box = text }
-                }
-                line.reset()
-                tooLong = false
+            fun whole(b: ByteArray, from: Int, to: Int) {
+                if (!has(b, from, to, MCU) && !has(b, from, to, BOX)) return
+                value(String(b, from, to - from, Charsets.UTF_8))?.let { (module, text) -> if (module == 0) mcu = text else box = text }
+            }
+
+            /** What a block ended in the middle of. */
+            fun keep(to: ByteArray, from: Int, end: Int) {
+                if (line.size() + end - from > LINE_MAX) tooLong = true else line.write(to, from, end - from)
             }
 
             while (true) {
@@ -42,13 +42,29 @@ class RecordedVersions(val mcu: String?, val box: String?) {
                 if (n < 0) break
                 var from = 0
                 for (i in 0 until n) if (block[i] == '\n'.code.toByte()) {
-                    if (line.size() + i - from > LINE_MAX) tooLong = true else line.write(block, from, i - from)
-                    ended()
+                    if (line.size() == 0 && !tooLong) {
+                        whole(block, from, i)
+                    } else {
+                        keep(block, from, i)
+                        if (!tooLong) line.toByteArray().let { whole(it, 0, it.size) }
+                        line.reset()
+                        tooLong = false
+                    }
                     from = i + 1
                 }
-                if (line.size() + n - from > LINE_MAX) tooLong = true else line.write(block, from, n - from)
+                keep(block, from, n)
             }
             return RecordedVersions(mcu, box)
+        }
+
+        /** Whether the line can be one of the two: most are not, and nothing is made of those. */
+        private fun has(b: ByteArray, from: Int, to: Int, what: ByteArray): Boolean {
+            for (i in from..minOf(to, from + HEAD) - what.size) {
+                var k = 0
+                while (k < what.size && b[i + k] == what[k]) k++
+                if (k == what.size) return true
+            }
+            return false
         }
 
         /** The module, and what it said, if the line is one of the two and says something. */

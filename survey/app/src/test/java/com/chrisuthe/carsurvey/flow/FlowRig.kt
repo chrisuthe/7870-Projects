@@ -142,10 +142,52 @@ abstract class FlowRig {
         }
     }
 
+    /** Saves nothing, and is done when it is told to be. */
+    internal class FakeExports : Exports {
+        override var lastMs: Long? = null
+        override var folder: String? = null
+        var lists = 0
+        var asked = 0
+        val saves = ArrayList<Set<String>>()
+        val vendors = ArrayList<Pair<SavedFile, Set<String>>>()
+        val copies = ArrayList<Pair<SavedFile, String>>()
+        val discarded = ArrayList<String>()
+        var work: Work? = null
+        var listed: ((Contents?) -> Unit)? = null
+        var saved: ((SaveResult) -> Unit)? = null
+        var vendorSaved: ((VendorResult) -> Unit)? = null
+        var copied: ((CopyResult) -> Unit)? = null
+        var there: ((Boolean) -> Unit)? = null
+
+        override fun list(work: Work, onDone: (Contents?) -> Unit) { lists++; this.work = work; listed = onDone }
+
+        override fun save(device: DeviceReading, vendor: Set<String>, work: Work, onDone: (SaveResult) -> Unit) {
+            saves += vendor
+            this.work = work
+            saved = onDone
+        }
+
+        override fun saveVendor(device: DeviceReading, main: SavedFile, names: Set<String>, work: Work, onDone: (VendorResult) -> Unit) {
+            vendors += main to names
+            this.work = work
+            vendorSaved = onDone
+        }
+
+        override fun copy(file: SavedFile, to: String, work: Work, onDone: (CopyResult) -> Unit) {
+            copies += file to to
+            this.work = work
+            copied = onDone
+        }
+
+        override fun isThere(file: SavedFile, onDone: (Boolean) -> Unit) { asked++; there = onDone }
+        override fun discard(uri: String) { discarded += uri }
+    }
+
+    internal val exports = FakeExports()
     internal val usage = FakeUsage()
     internal val gps = FakeGps()
     internal val speaker = FakeSpeaker()
-    internal val device by lazy { Device(gps, speaker, usage) }
+    internal val device by lazy { Device(gps, speaker, usage, exports) }
     internal val car = FakeCar()
     internal var missing = emptySet<String>()
     internal val permissions = object : Permissions {

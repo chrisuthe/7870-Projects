@@ -5,6 +5,8 @@ import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.flow.Restore
 import com.chrisuthe.carsurvey.flow.Words
+import com.chrisuthe.carsurvey.flow.exportButton
+import java.time.ZoneId
 
 internal class HomeScreen(host: MainActivity) : PageScreen(host) {
     override fun page(): Page {
@@ -28,7 +30,8 @@ internal class HomeScreen(host: MainActivity) : PageScreen(host) {
                 for (s in runs) add(btn(flow.title(s) + "\n" + Words.progress(flow.count(s))) { flow.open(s) })
                 add(btn("ADD ANOTHER CAN SETTING") { flow.addRun() })
                 for (s in others) add(btn(flow.title(s) + "\n" + Words.progress(flow.count(s))) { flow.open(s) })
-                add(btn("EXPORT", Look.GREY) { flow.notYet("Export") })
+                val label = Words.exportButton(flow.export.lastMs, System.currentTimeMillis(), ZoneId.systemDefault())
+                add(btn(label, if (flow.notNow == null) Look.PLAIN else Look.GREY) { flow.openExport() })
                 add(btn("MORE") { flow.more() })
             },
             primary = when {

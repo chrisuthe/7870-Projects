@@ -68,7 +68,7 @@ internal object Session {
         override val location: Boolean get() = missing(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
-    private val device by lazy { Device(Gps(Recorder.app, Recorder::problem), Tones(Recorder.app, Recorder::problem), UsageReport(Recorder.app, Recorder::problem)) }
+    private val device by lazy { Device(Gps(Recorder.app, Recorder::problem), Tones(Recorder.app, Recorder::problem), UsageReport(Recorder.app, Recorder::problem), Exporter(Recorder.app)) }
 
     val flow: Flow by lazy { Flow(car, Recorder.store, permissions, device, SystemClock::elapsedRealtime) }
 

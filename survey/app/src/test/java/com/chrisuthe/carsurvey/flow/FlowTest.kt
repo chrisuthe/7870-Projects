@@ -480,10 +480,10 @@ class FlowTest : FlowRig() {
 
     // The rest
 
-    @Test fun `sections of later versions, and runs that are added`() {
+    @Test fun `the export, and runs that are added`() {
         atHome()
-        flow.notYet("Export")
-        assertEquals(Place.NotYet("Export"), flow.place)
+        flow.openExport()
+        assertEquals(Place.Export, flow.place)
         flow.back()
         flow.addRun()
         flow.drafts["run"] = "  "

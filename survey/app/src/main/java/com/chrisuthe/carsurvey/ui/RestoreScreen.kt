@@ -10,6 +10,7 @@ internal class RestoreScreen(host: MainActivity) : PageScreen(host) {
         val id = flow.live
         val original = flow.original
         val back = Restore.matches(original, id)
+        val export = flow.export.afterPutBack
         return Page(
             if (back) "It is back as it was" else "Put your setting back",
             buildList {
@@ -29,9 +30,17 @@ internal class RestoreScreen(host: MainActivity) : PageScreen(host) {
                 }
             },
             primary = listOf(
-                if (back) primary("HOME") { flow.putBackLater() } else primary("I PUT IT BACK") { flow.saidSo() },
+                when {
+                    !back -> primary("I PUT IT BACK") { flow.saidSo() }
+                    export -> primary("GO ON TO EXPORT") { flow.goOnWithout() }
+                    else -> primary("HOME") { flow.putBackLater() }
+                },
             ),
-            others = if (back) emptyList() else listOf(btn("LATER") { flow.putBackLater() }),
+            others = when {
+                export -> listOfNotNull(btn("GO ON WITHOUT") { flow.goOnWithout() }.takeIf { !back }, btn("HOME") { flow.putBackLater() })
+                back -> emptyList()
+                else -> listOf(btn("LATER") { flow.putBackLater() })
+            },
             status = Words.status(flow.state, null),
         )
     }
