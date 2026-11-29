@@ -4,9 +4,12 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.StepKind
+import com.chrisuthe.carsurvey.core.Tap
+import com.chrisuthe.carsurvey.core.TouchTest
 import com.chrisuthe.carsurvey.core.Trouble
 import com.chrisuthe.carsurvey.flow.Car
 import com.chrisuthe.carsurvey.flow.Flow
@@ -35,6 +38,22 @@ internal object Session {
 
         override fun powerCycled() {
             Recorder.current?.testerPowerCycled()
+        }
+
+        override fun confirm(items: Set<Confirm>, tap: Tap) {
+            Recorder.current?.confirm(items, tap)
+        }
+
+        override fun sendPress(test: TouchTest, tap: Tap) {
+            Recorder.current?.touch(test, tap)
+        }
+
+        override fun sendUndo(test: TouchTest, tap: Tap) {
+            Recorder.current?.undo(test, tap)
+        }
+
+        override fun keepStopped(section: SectionId) {
+            Recorder.current?.keepStopped(section)
         }
     }
 

@@ -507,7 +507,10 @@ class FlowTest : FlowRig() {
         car.set(lockedOut = true); assertTrue(flow.held)
         car.state = car.state!!.copy(touching = true); assertFalse(flow.held)
         car.set(); assertFalse(flow.held)
-        flow.powerCycled()
+        car.set(lockedOut = true)
+        flow.tests.askCycled()
+        assertFalse("it is asked first", "cycled" in car.did)
+        flow.tests.cycled(true)
         assertEquals("cycled", car.did.last())
     }
 

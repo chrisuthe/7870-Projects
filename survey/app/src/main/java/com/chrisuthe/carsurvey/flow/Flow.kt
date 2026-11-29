@@ -1,6 +1,7 @@
 package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.StartOutcome
+import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.Outcome
 import com.chrisuthe.carsurvey.core.Profiles
@@ -8,6 +9,9 @@ import com.chrisuthe.carsurvey.core.Restored
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.core.StepKind
+import com.chrisuthe.carsurvey.core.Tap
+import com.chrisuthe.carsurvey.core.TouchEvent
+import com.chrisuthe.carsurvey.core.TouchTest
 import com.chrisuthe.carsurvey.core.Trouble
 
 /** What the screens need of the recorder. None of it waits. */
@@ -27,6 +31,14 @@ internal interface Car {
     fun fullRaw(on: Boolean)
     fun touched()
     fun powerCycled()
+    fun confirm(items: Set<Confirm>, tap: Tap)
+
+    /** One press of one button in the car. */
+    fun sendPress(test: TouchTest, tap: Tap)
+
+    /** One press that undoes the last one. */
+    fun sendUndo(test: TouchTest, tap: Tap)
+    fun keepStopped(section: SectionId)
 }
 
 /** Which of the optional permissions are still to be asked for. */
@@ -43,10 +55,12 @@ internal sealed interface News {
 
     /** The connection or the CAN id is not what it was. */
     data class Break(override val atMs: Long) : News
+
+    data class Touch(val event: TouchEvent, override val atMs: Long) : News
 }
 
-/** How much of a run there is, in its latest round. */
-internal data class Count(val all: Int, val done: Int, val skipped: Int)
+/** How much of a run there is, in its latest round. [all] and [done] are without the tests, [skipped] is with them. */
+internal data class Count(val all: Int, val done: Int, val skipped: Int, val tests: Int = 0, val testsDone: Int = 0)
 
 /** Which screen is shown. */
 internal sealed interface Place {
@@ -156,6 +170,9 @@ internal class Flow(
     var rawLeaving = false
         private set
 
+    /** The touch tests, which follow the run's steps. */
+    val tests = TouchFlow(this, car, nowMs)
+
     /** What the tester is typing, by field. */
     val drafts = HashMap<String, String>()
 
@@ -221,6 +238,7 @@ internal class Flow(
         if (!now) {
             if (shownMs != null && step?.step == Step.Snapshot) step?.onLeft()
             shownMs = null
+            tests.onLeft()
         } else if (shownMs == null) {
             shownMs = nowMs()
         }
@@ -238,7 +256,7 @@ internal class Flow(
     val held: Boolean get() = state?.run { !touching && (open || lockedOut) } ?: false
 
     /** Whether the step that is shown was done before, and is not being done again. */
-    val doneBefore: Boolean get() = place is Place.AtStep && step == null
+    val doneBefore: Boolean get() = (place as? Place.AtStep)?.let { it.step !is Step.Touch && step == null } ?: false
 
     /** Whether what is asked for may be left undone: not if there is an answer that this would erase. */
     val canSkip: Boolean get() = (place as? Place.AtStep)?.let { saved(it.section, it.step.id)?.outcome != Outcome.DONE } ?: false
@@ -261,7 +279,9 @@ internal class Flow(
             is News.Break -> {
                 breakMs = maxOf(breakMs, n.atMs)
                 step?.onBreak(n.atMs)
+                tests.onBreak()
             }
+            is News.Touch -> tests.onEvent(n.event, n.atMs)
         }
         val s = state
         val id = s?.takeIf { it.connected }?.id
@@ -274,6 +294,7 @@ internal class Flow(
             leaveRaw(s)
             if (!moved) keepStep(id)
         }
+        tests.update()
         checkWaiting(id)
         logPrompt(id)
         hadTrouble += car.trouble
@@ -336,7 +357,7 @@ internal class Flow(
         movedWaiting = false
         forgetTick()
         when (val p = place) {
-            is Place.AtStep -> enterStep(p.section, p.step, fresh = step != null && !canSkip, r.startId)
+            is Place.AtStep -> enterStep(p.section, p.step, fresh = tests.visit?.again ?: (step != null && !canSkip), r.startId)
             is Place.Raw -> enterStep(p.section, p.step, p.redo, r.startId)
             else -> Unit
         }
@@ -407,13 +428,13 @@ internal class Flow(
     /** What there is of a step, saved or about to be. */
     fun saved(s: SectionId, stepId: String): Saved? = mine[s to stepId] ?: snap.saved(s, stepId)
 
-    private fun mark(s: SectionId, stepId: String, outcome: Outcome, answers: Map<String, String>) {
+    fun mark(s: SectionId, stepId: String, outcome: Outcome, answers: Map<String, String>) {
         mine[s to stepId] = Saved(outcome, LinkedHashMap(answers))
         store.mark(s, stepId, outcome, answers)
     }
 
     /** The latest start of a run, or one that says nothing. */
-    private fun startOf(s: SectionId): StartInfo = StartInfo.of(saved(s, START)?.answers) ?: StartInfo.NONE
+    fun startOf(s: SectionId): StartInfo = StartInfo.of(saved(s, START)?.answers) ?: StartInfo.NONE
 
     private fun saveStart(s: SectionId, info: StartInfo) = mark(s, START, Outcome.DONE, info.answers())
 
@@ -421,20 +442,30 @@ internal class Flow(
     fun begunWith(s: SectionId): Int? = startOf(s).id
 
     /** Whether the step has an outcome in the run's latest round. */
-    private fun has(s: SectionId, stepId: String, round: Int = startOf(s).again): Boolean =
-        saved(s, stepId)?.let { (it.answers[StartInfo.AGAIN]?.toIntOrNull() ?: 0) == round } ?: false
+    fun has(s: SectionId, stepId: String, round: Int = startOf(s).again): Boolean =
+        saved(s, stepId)?.let { (it.answers[StartInfo.AGAIN]?.toIntOrNull() ?: 0) == round && TouchFlow.isOutcome(it) } ?: false
 
+    /** Without the touch tests. */
     fun stepsOf(s: SectionId): List<Step> = snap.survey.steps(s, null)
+
+    fun allOf(s: SectionId): List<Step> = stepsOf(s) + tests.testsOf(s)
 
     fun done(s: SectionId): Int = count(s).done
 
     fun count(s: SectionId): Count {
         val round = startOf(s).again
         val done = stepsOf(s).filter { has(s, it.id, round) }
-        return Count(stepsOf(s).size, done.size, done.count { saved(s, it.id)?.outcome == Outcome.SKIPPED })
+        val all = tests.testsOf(s)
+        // What a stop leaves undone is not going to be done any more.
+        val tested = all.filter { has(s, it.id, round) || tests.stopped(s) }
+        val skipped = (done + tested).count { saved(s, it.id)?.outcome == Outcome.SKIPPED }
+        return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size)
     }
 
-    private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round -> stepsOf(s).firstOrNull { !has(s, it.id, round) } }
+    private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round ->
+        val steps = if (tests.stopped(s)) stepsOf(s) else allOf(s)
+        steps.firstOrNull { !has(s, it.id, round) }
+    }
 
     /** The section that RESUME goes to, if there is something left to do in it. */
     fun resumable(): SectionId? =
@@ -526,7 +557,7 @@ internal class Flow(
     }
 
     private fun look(p: Place.Look, by: Int) {
-        val steps = stepsOf(p.section)
+        val steps = allOf(p.section)
         place = steps.getOrNull(steps.indexOf(p.step) + by)?.let { Place.Look(p.section, it) } ?: Place.FinishedRun(p.section)
     }
 
@@ -716,6 +747,7 @@ internal class Flow(
                     movedWaiting = false
                     later = null
                     lastStarted = s
+                    tests.begun(s)
                     if (s != SectionId.CURRENT) store.clearRestored(s)
                     store.setLast(s)
                     then()
@@ -745,14 +777,14 @@ internal class Flow(
         saveStart(s, info)
         car.step(START, StepKind.ANSWER, info.answers().entries.joinToString(" ") { "${it.key}=${it.value}" })
         car.step(START, StepKind.END, "done")
-        val steps = stepsOf(s)
-        val first = steps.firstOrNull { it.id == p.resume && !again } ?: firstLeft(s) ?: steps.first()
+        val first = allOf(s).firstOrNull { it.id == p.resume && !again } ?: firstLeft(s) ?: return endOfRun(s)
         enterStep(s, first, p.redo, id)
     }
 
     /** The tick comes before a step if the messages of [id] are not known. */
     private fun enterStep(s: SectionId, first: Step, fresh: Boolean, id: Int?) {
         step = null
+        tests.leave()
         if (!RunStart.asksForRaw(id)) return goTo(s, first, fresh)
         place = Place.Raw(s, first, fresh)
         car.step(RAW, StepKind.START, RAW)
@@ -841,6 +873,11 @@ internal class Flow(
     private fun goTo(s: SectionId, next: Step, fresh: Boolean = false) {
         drafts.remove("step")
         place = Place.AtStep(s, next)
+        tests.leave()
+        if (next is Step.Touch) {
+            step = null
+            return tests.enter(s, next, fresh, has(s, next.id) && saved(s, next.id)?.outcome == Outcome.DONE)
+        }
         if (!fresh && has(s, next.id) && saved(s, next.id)?.outcome == Outcome.DONE) {
             step = null
             car.step(next.id, StepKind.START, next.label)
@@ -857,9 +894,11 @@ internal class Flow(
         ?: saved(s, Step.Snapshot.id)?.takeIf { has(s, Step.Snapshot.id) }?.let { BusyCodes.parse(it.answers[StepRun.BUSY]) }.orEmpty()
 
     /** What a screen was drawn for. */
-    data class Drawn(val place: Place, val step: StepRun?, val moved: Boolean)
+    data class Drawn(
+        val place: Place, val step: StepRun?, val moved: Boolean, val test: TouchRun?, val page: TestPage?, val asksCycled: Boolean,
+    )
 
-    fun drawn() = Drawn(place, step, moved)
+    fun drawn() = Drawn(place, step, moved, tests.visit, tests.page, tests.asksCycled)
 
     /**
      * A tap on a screen that was drawn for [drawn], after all that was said before it. It counts only if that is
@@ -905,7 +944,7 @@ internal class Flow(
     }
 
     /** Nothing is recorded into a step at another id, also if the screen did not show it yet. */
-    private fun mayAct(id: Int? = live): Boolean {
+    fun mayAct(id: Int? = live): Boolean {
         noticeId(id)
         return recording && checkId(id)
     }
@@ -914,7 +953,7 @@ internal class Flow(
     fun next() {
         when (val p = place) {
             is Place.Look -> look(p, 1)
-            is Place.AtStep -> if (!canSkip && mayAct()) {
+            is Place.AtStep -> if (p.step is Step.Touch) tests.next() else if (!canSkip && mayAct()) {
                 car.step(p.step.id, StepKind.END, "kept")
                 after(p)
             }
@@ -926,7 +965,7 @@ internal class Flow(
     fun redo() {
         when (val p = place) {
             is Place.Look -> place = Place.Start(p.section, resume = p.step.id, redo = true)
-            is Place.AtStep -> if (step == null && mayAct()) goTo(p.section, p.step, fresh = true)
+            is Place.AtStep -> if (p.step is Step.Touch) tests.again() else if (step == null && mayAct()) goTo(p.section, p.step, fresh = true)
             else -> Unit
         }
     }
@@ -945,11 +984,16 @@ internal class Flow(
     }
 
     private fun after(p: Place.AtStep) {
-        val steps = stepsOf(p.section)
+        val steps = allOf(p.section)
         val next = steps.getOrNull(steps.indexOf(p.step) + 1)
-        if (next != null) return goTo(p.section, next)
+        if (next != null) goTo(p.section, next) else endOfRun(p.section)
+    }
+
+    fun afterTest(v: TouchRun) = after(Place.AtStep(v.section, v.step))
+
+    fun endOfRun(s: SectionId) {
         endRun()
-        place = if (p.section == SectionId.CURRENT) Place.Finished(p.section) else Place.PutBack
+        place = if (s == SectionId.CURRENT) Place.Finished(s) else Place.PutBack
     }
 
     // ---- leaving ----
@@ -975,8 +1019,8 @@ internal class Flow(
             is Place.Look -> look(p, -1)
             Place.PutBack -> putBackLater()
             is Place.Start, is Place.Again, is Place.NoId, is Place.Raw -> home()
-            is Place.AtStep -> {
-                val steps = stepsOf(p.section)
+            is Place.AtStep -> if (!tests.back()) {
+                val steps = allOf(p.section)
                 val before = steps.getOrNull(steps.indexOf(p.step) - 1)
                 if (before == null || !mayAct()) {
                     home()
@@ -999,6 +1043,7 @@ internal class Flow(
     }
 
     private fun endRun() {
+        tests.end()
         car.end()
         run = null
         step = null
@@ -1023,8 +1068,6 @@ internal class Flow(
         later = live
         place = Place.Home
     }
-
-    fun powerCycled() = car.powerCycled()
 
     companion object {
         const val OTHER_CAR = "other"

@@ -10,7 +10,7 @@ internal class HomeScreen(host: MainActivity) : PageScreen(host) {
     override fun page(): Page {
         val survey = flow.snap.survey
         val (runs, rest) = survey.sections().partition { flow.stepsOf(it).isNotEmpty() }
-        val open = runs.filter { r -> flow.count(r).let { it.done < it.all } }
+        val open = runs.filter { r -> flow.count(r).let { it.done < it.all || it.testsDone < it.tests } }
         val resume = flow.resumable()
         val notBack = Restore.needed(flow.original, flow.live, flow.state?.section != null)
         return Page(

@@ -19,7 +19,10 @@ import com.chrisuthe.carsurvey.flow.secondsLeft
 internal abstract class RunScreen(host: MainActivity, protected val section: SectionId) : PageScreen(host) {
     protected abstract fun running(): Page
 
-    final override fun page(): Page = when {
+    /** What goes before everything else. */
+    protected open fun first(): Page? = null
+
+    final override fun page(): Page = first() ?: when {
         !flow.recording -> stopped()
         flow.moved -> moved()
         else -> running()
@@ -160,7 +163,7 @@ internal class StepScreen(host: MainActivity, private val place: Place.AtStep) :
 /** What was saved of one step, without recording anything. */
 internal class LookScreen(host: MainActivity, private val place: Place.Look) : PageScreen(host) {
     override fun page(): Page {
-        val steps = flow.stepsOf(place.section)
+        val steps = flow.allOf(place.section)
         val saved = flow.saved(place.section, place.step.id)
         return Page(
             place.step.label,
@@ -191,7 +194,6 @@ internal class FinishedScreen(host: MainActivity, private val section: SectionId
         buildList {
             addAll(warnings())
             add(Para("Thank you. This part is done."))
-            if (DebugMenu.ENABLED && flow.state?.profile != null) add(Para("Touch tests come next"))
         },
         primary = listOf(primary("HOME") { flow.back() }),
         status = status(section),

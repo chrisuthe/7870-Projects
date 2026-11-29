@@ -144,10 +144,10 @@ internal class RawScreen(host: MainActivity, private val place: Place.Raw) : Run
                 add(Para(if (asks || id == null) Words.RAW else "This app knows the messages of this one, so there is nothing to choose."))
                 if (flow.rawLeaving) add(Para("One moment...", Style.STRONG))
             },
-            tick = if (asks || id == null) {
+            ticks = if (asks || id == null) {
                 val ready = asks && !flow.rawLeaving && flow.state?.section == place.section
-                Tick(Words.RAW_TICK, flow.state?.fullRaw == true, ready) { flow.tickRaw(id) }
-            } else null,
+                listOf(Tick(Words.RAW_TICK, flow.state?.fullRaw == true, ready) { flow.tickRaw(id) })
+            } else emptyList(),
             primary = if (flow.rawLeaving) listOf(btn("CONTINUE", Look.GREY) {}) else listOf(primary("CONTINUE") { flow.rawDone() }),
             others = listOf(btn("HOME") { flow.home() }),
             status = status(place.section),

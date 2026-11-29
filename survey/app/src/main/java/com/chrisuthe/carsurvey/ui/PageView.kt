@@ -22,18 +22,30 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Space
 import android.widget.TextView
+import com.chrisuthe.carsurvey.flow.Finger
 
 /** Draws a [Page]. As long as only its texts change, the views stay, and with them what is typed and scrolled. */
 internal class PageView(
     context: Context,
     private val drafts: MutableMap<String, String>,
     private val onTitleHeld: (() -> Unit)?,
-    private val onTap: (label: String, still: () -> Boolean, what: () -> Unit) -> Unit,
+    private val taps: Taps,
 ) : LinearLayout(context) {
+    interface Taps {
+        /** What the page was made for. */
+        val drawn: Any
+
+        /** A tap on what was on the screen when [drawn] was [seen], if it is [still] what it was. */
+        fun tapped(label: String, seen: Any, still: () -> Boolean, what: () -> Unit)
+
+        /** A finger on a button, that does not count. */
+        fun notTaken(name: String, why: Finger.No, seen: Any)
+    }
+
     private data class Shape(
-        val paras: List<Style>, val fields: List<Field>, val tick: Boolean, val list: List<Pair<String, Look>>,
+        val paras: List<Style>, val fields: List<Field>, val ticks: Int, val list: List<Pair<String, Look>>,
         val primary: List<Pair<String, Look>>, val others: List<Pair<String, Look>>,
-        val notice: Pair<String, String?>?, val status: Boolean,
+        val notice: Pair<String, List<String>>?, val status: Boolean,
     ) {
         val labels get() = (list + primary + others).map { it.first }
     }
@@ -47,12 +59,16 @@ internal class PageView(
     private lateinit var title: TextView
     private val paras = ArrayList<TextView>()
     private val rows = ArrayList<View>()
-    private var tick: CheckBox? = null
+    private val ticks = ArrayList<CheckBox>()
+    private var scroll: ScrollView? = null
+
+    /** Moves on whenever the buttons are others, or were hidden. */
+    private var generation = 0
     private var status: TextView? = null
     private val unhide = Runnable { hideOrShow() }
 
-    /** Said on every screen, with at most one button. */
-    class Notice(val text: String, val button: Btn?)
+    /** Said on every screen. */
+    class Notice(val text: String, val buttons: List<Btn>)
 
     init {
         orientation = VERTICAL
@@ -65,24 +81,30 @@ internal class PageView(
         notice = n
         fun looks(b: List<Btn>) = b.map { it.label to it.look }
         val now = Shape(
-            p.body.map { it.style }, p.fields, p.tick != null, looks(p.list), looks(p.primary), looks(p.others),
-            n?.let { it.text to it.button?.label }, p.status != null,
+            p.body.map { it.style }, p.fields, p.ticks.size, looks(p.list), looks(p.primary), looks(p.others),
+            n?.let { it.text to it.buttons.map { b -> b.label } }, p.status != null,
         )
         val before = shape
         if (now != before) {
             shape = now
+            val y = if (before != null && now.labels == before.labels) scroll?.scrollY else null
             build(p, n)
+            if (y != null && y > 0) scroll?.let { s -> s.post { s.scrollTo(0, y) } }
             if (p.slow && before != null && now.labels != before.labels) hide() else hideOrShow()
         }
         set(title, p.title)
         p.body.forEachIndexed { i, para -> set(paras[i], para.text) }
-        tick?.let {
-            val t = checkNotNull(p.tick)
-            set(it, t.label)
-            it.isChecked = t.on
-            it.isEnabled = t.enabled
+        p.ticks.forEachIndexed { i, t ->
+            set(ticks[i], t.label)
+            ticks[i].isChecked = t.on
+            ticks[i].isEnabled = t.enabled
         }
         status?.let { set(it, p.status.orEmpty()) }
+    }
+
+    /** The app comes back to the screen. */
+    fun cameBack() {
+        if (page?.slow == true) hide()
     }
 
     /** The screen is a new one. */
@@ -92,6 +114,7 @@ internal class PageView(
     }
 
     private fun hide() {
+        generation++
         hiddenUntilMs = SystemClock.elapsedRealtime() + HIDDEN_MS
         hideOrShow()
     }
@@ -111,7 +134,8 @@ internal class PageView(
         removeAllViews()
         paras.clear()
         rows.clear()
-        tick = null
+        ticks.clear()
+        generation++
         status = null
         if (built) builtMs = SystemClock.elapsedRealtime()
         built = true
@@ -123,7 +147,7 @@ internal class PageView(
                 setPadding(dp(16), dp(8), dp(16), dp(8))
             }
             box.addView(text(20f, Color.WHITE).apply { text = n.text })
-            n.button?.let { b -> box.addView(button(b) { notice?.button }, wide()) }
+            n.buttons.forEachIndexed { i, b -> box.addView(button(b) { notice?.buttons?.getOrNull(i) }, wide()) }
             addView(box, wide())
         }
         title = text(26f, Color.WHITE).apply {
@@ -144,8 +168,8 @@ internal class PageView(
         }
         for (para in p.body) inner.addView(para(para.style).also(paras::add), wide())
         for (f in p.fields) addField(inner, f)
-        if (p.tick != null) {
-            tick = CheckBox(context).apply {
+        p.ticks.indices.forEach { i ->
+            val box = CheckBox(context).apply {
                 textSize = 20f
                 setTextColor(Color.WHITE)
                 buttonTintList = ColorStateList.valueOf(ACCENT)
@@ -153,19 +177,20 @@ internal class PageView(
                 setPadding(dp(8), dp(8), 0, dp(8))
                 // Only what is in force is shown: the tap changes nothing by itself.
                 setOnClickListener {
-                    val t = page?.tick ?: return@setOnClickListener
+                    val t = page?.ticks?.getOrNull(i) ?: return@setOnClickListener
                     isChecked = t.on
-                    if (ready()) onTap(t.label, { page?.tick?.enabled == true }) { t.onTap() }
+                    if (ready()) taps.tapped(t.label, taps.drawn, { page?.ticks?.getOrNull(i)?.let { it.enabled && it.label == t.label } == true }) { t.onTap() }
                 }
             }
-            inner.addView(tick, wide())
+            ticks += box
+            inner.addView(box, wide())
         }
         inner.addView(Space(context), LayoutParams(MATCH_PARENT, 0, 1f))
         addButtons(inner, p.list) { page?.list.orEmpty() }
         // Under a keyboard there would be no room left for the field.
         val othersScroll = p.fields.isNotEmpty()
         if (othersScroll) addButtons(inner, p.others) { page?.others.orEmpty() }
-        val scroll = ScrollView(context).apply {
+        val scroll = ScrollView(context).also { scroll = it }.apply {
             isFillViewport = true
             isScrollbarFadingEnabled = false
             addView(inner, wide())
@@ -231,7 +256,29 @@ internal class PageView(
         }
     }
 
-    private fun button(b: Btn, now: () -> Btn?) = Button(context).apply {
+    private fun button(b: Btn, now: () -> Btn?): TextView {
+        fun still() = now()?.let { it.label == b.label && it.look == b.look && it.finger == b.finger } == true
+        if (b.finger != null) return fingerButton(b, b.finger, ::still) { now()?.action?.invoke() }
+        return Button(context).apply {
+            dress(b)
+            setOnClickListener { if (ready() && still()) taps.tapped(b.label, taps.drawn, ::still) { now()?.action?.invoke() } }
+        }
+    }
+
+    private fun fingerButton(b: Btn, name: String, still: () -> Boolean, what: () -> Unit) = FingerButton(
+        context,
+        ready = { ready() && SystemClock.elapsedRealtime() >= hiddenUntilMs },
+        seen = { taps.drawn to generation },
+        onEnd = { end, at ->
+            val (drawn, when_) = at as Pair<*, *>
+            if (when_ == generation && drawn != null && still()) when (end) {
+                is Finger.End.Taken -> taps.tapped(b.label, drawn, still, what)
+                is Finger.End.Refused -> taps.notTaken(name, end.why, drawn)
+            }
+        },
+    ).apply { dress(b) }
+
+    private fun TextView.dress(b: Btn) {
         text = b.label
         textSize = 20f
         isAllCaps = false
@@ -248,10 +295,6 @@ internal class PageView(
         if (b.look == Look.PRIMARY) typeface = Typeface.DEFAULT_BOLD
         setTextColor(fore)
         background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), box(back), null)
-        setOnClickListener {
-            fun still() = now()?.let { it.label == b.label && it.look == b.look } == true
-            if (ready() && still()) onTap(b.label, ::still) { now()?.action?.invoke() }
-        }
     }
 
     /** A second tap on what was there before must not land on what is there now. */

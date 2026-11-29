@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.ui.AgainScreen
 import com.chrisuthe.carsurvey.ui.CarScreen
@@ -30,6 +31,7 @@ import com.chrisuthe.carsurvey.ui.Screen
 import com.chrisuthe.carsurvey.ui.StartingScreen
 import com.chrisuthe.carsurvey.ui.StepScreen
 import com.chrisuthe.carsurvey.ui.SureScreen
+import com.chrisuthe.carsurvey.ui.TouchScreen
 import com.chrisuthe.carsurvey.ui.UnsupportedScreen
 import com.chrisuthe.carsurvey.ui.WelcomeScreen
 
@@ -58,6 +60,7 @@ class MainActivity : Activity() {
         super.onStart()
         Hub.onNews = draw
         flow.shown(true)
+        screen?.cameBack()
         ask()
         main.post(ticker)
     }
@@ -109,7 +112,7 @@ class MainActivity : Activity() {
     internal fun redraw() {
         val place: Any = if (flow.startingLong) STARTING else flow.place
         // A step that was left and entered again is another one.
-        val now = place to flow.step
+        val now = Triple(place, flow.step, flow.tests.visit)
         val s = screen
         if (s != null && now == shownFor) return s.refresh()
         shownFor = now
@@ -147,7 +150,7 @@ class MainActivity : Activity() {
         is Place.FinishedRun -> FinishedRunScreen(this, place.section)
         is Place.Look -> LookScreen(this, place)
         is Place.Raw -> RawScreen(this, place)
-        is Place.AtStep -> StepScreen(this, place)
+        is Place.AtStep -> if (place.step is Step.Touch) TouchScreen(this, place) else StepScreen(this, place)
         is Place.Finished -> FinishedScreen(this, place.section)
         Place.PutBack -> RestoreScreen(this)
         else -> LoadingScreen(this)

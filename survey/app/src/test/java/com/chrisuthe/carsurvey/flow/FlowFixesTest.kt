@@ -165,7 +165,7 @@ class FlowFixesTest : FlowRig() {
         assertEquals("11:0>1", flow.saved(cur, "button:ac")!!.answers["changed"])
         flow.back()
         assertEquals(Place.Look(cur, Step.Snapshot), flow.place)
-        repeat(flow.stepsOf(cur).size) { flow.next() }
+        repeat(flow.allOf(cur).size) { flow.next() }
         assertEquals(Place.FinishedRun(cur), flow.place)
         assertEquals(emptyList<String>(), car.did)
         assertEquals(n, said.size)
@@ -210,7 +210,7 @@ class FlowFixesTest : FlowRig() {
         later(20_000)
         assertEquals("✓ 1 of 32 done", Words.progress(flow.count(cur)))
         skipAll()
-        assertEquals("✓ done, 31 skipped", Words.progress(flow.count(cur)))
+        assertEquals("✓ done, 37 skipped", Words.progress(flow.count(cur)))
         assertEquals("✓ all done", Words.progress(Count(32, 32, 0)))
         assertEquals("✓ 5 of 32 done", Words.progress(Count(32, 5, 2)))
     }

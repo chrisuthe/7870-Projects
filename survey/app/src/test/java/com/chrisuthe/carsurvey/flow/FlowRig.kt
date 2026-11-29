@@ -1,10 +1,13 @@
 package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.StartOutcome
+import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.StepKind
+import com.chrisuthe.carsurvey.core.Tap
+import com.chrisuthe.carsurvey.core.TouchTest
 import com.chrisuthe.carsurvey.core.Trouble
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -63,6 +66,19 @@ abstract class FlowRig {
         override fun fullRaw(on: Boolean) { did += "raw $on"; if (saves || !on) set(raw = on) }
         override fun touched() { did += "touched" }
         override fun powerCycled() { did += "cycled" }
+
+        /** What was asked for with a finger. */
+        val sent = ArrayList<Pair<String, Tap>>()
+        val confirmed = ArrayList<Pair<Set<Confirm>, Tap>>()
+        val kept = ArrayList<SectionId>()
+
+        override fun confirm(items: Set<Confirm>, tap: Tap) { confirmed += items to tap }
+        override fun sendPress(test: TouchTest, tap: Tap) { sent += "press ${test.key}" to tap }
+        override fun sendUndo(test: TouchTest, tap: Tap) { sent += "undo ${test.key}" to tap }
+        override fun keepStopped(section: SectionId) {
+            kept += section
+            state = state?.run { copy(stopped = stopped || this.section == section) }
+        }
     }
 
     internal val car = FakeCar()
@@ -138,6 +154,9 @@ abstract class FlowRig {
     /** SKIP until the run is over. */
     internal fun skipAll() {
         var n = 0
-        while (flow.place is Place.AtStep) { check(n++ < 100); flow.skip() }
+        while (flow.place is Place.AtStep) {
+            check(n++ < 100)
+            if (flow.tests.visit == null) flow.skip() else flow.tests.skipAll()
+        }
     }
 }

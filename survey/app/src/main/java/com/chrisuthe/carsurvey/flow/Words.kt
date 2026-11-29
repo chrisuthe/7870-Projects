@@ -1,9 +1,13 @@
 package com.chrisuthe.carsurvey.flow
 
+import com.chrisuthe.carsurvey.core.Answer
 import com.chrisuthe.carsurvey.core.AnswerKeys
+import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.Refusal
 import com.chrisuthe.carsurvey.core.Step
+import com.chrisuthe.carsurvey.core.StopReason
+import com.chrisuthe.carsurvey.core.TouchWatch
 import com.chrisuthe.carsurvey.core.Trouble
 
 /** One thing that is wrong. [red] is for what makes a recording useless. */
@@ -113,10 +117,11 @@ internal object Words {
     fun moved(start: Int, live: Int?): String =
         "The CAN setting $WHERE is now ${live?.let(::id) ?: "not known"}. This run is recorded with ${id(start)}."
 
-    /** What a run has so far, as Home says it. */
+    /** What a run has so far, as Home says it. The tests count apart. */
     fun progress(c: Count): String = when {
         c.done == 0 -> "not started"
-        c.done < c.all -> "✓ ${c.done} of ${c.all} done"
+        c.done < c.all || c.testsDone < c.tests ->
+            "✓ ${c.done} of ${c.all} done" + if (c.testsDone > 0 || (c.done == c.all && c.tests > 0)) ", tests ${c.testsDone} of ${c.tests}" else ""
         c.skipped > 0 -> "✓ done, ${c.skipped} skipped"
         else -> "✓ all done"
     }
@@ -149,6 +154,13 @@ internal object Words {
             AnswerKeys.CAMERA -> listOf("Camera picture: " + plain(value))
             StepRun.SETTING -> listOf("Temperature setting: " + plain(value))
             AnswerKeys.NOTE -> listOf("Your note: $value")
+            AnswerKeys.SENT -> listOf("The button was pressed once")
+            AnswerKeys.BEFORE -> listOf("Signal before: $value")
+            AnswerKeys.AFTER -> listOf("Signal after: $value")
+            AnswerKeys.MOVED -> listOf(if (value == "true") "The signal changed" else "The signal did not change")
+            AnswerKeys.ANSWER -> listOf("Did the car really change: " + plain(value))
+            AnswerKeys.STOP -> listOf(stopped(value))
+            AnswerKeys.UNDO -> listOf("It was undone")
             else -> emptyList()
         }
     }
@@ -228,6 +240,140 @@ internal object Words {
         "seat_cool_left" to "the seat cooling button of the left seat (left as the driver sits)",
         "seat_cool_right" to "the seat cooling button of the right seat (right as the driver sits)",
     )
+
+    // ---- the touch tests ----
+
+    const val WARNING = "This presses a real climate button in your car. Use the car's own controls if anything looks wrong."
+    const val CYCLED = "Did you switch the ignition off, and on again?"
+    const val TESTS_END = "Tests end for this run. Use the car's own controls."
+    const val NOT_SEEN = "It was sent, but the car's answer was not seen."
+    const val CHANGED = "Did the car really change? Look and listen, do not go by the screen."
+    const val CHANGED_BEFORE = "Before you undid it: did the car really change?"
+    private const val MINUTE = "One moment."
+
+    /** What the tester confirms with one tick. */
+    fun confirm(c: Confirm): String = when (c) {
+        Confirm.PARKED -> "The car is in Park and the parking brake is on."
+        Confirm.ENGINE_RUNNING -> "The engine is running."
+        Confirm.CLIMATE_ON -> "The climate control is on."
+        Confirm.AUTO_OFF -> "AUTO is off. I switched it off with the car's own button."
+        Confirm.FAN_MIDDLE -> "The fan is in the middle of its range."
+        Confirm.TEMP_MIDDLE -> "The temperature is in the middle of its range."
+    }
+
+    /** Why the tests of a run have ended, as it was saved. */
+    fun stopped(reason: String?): String = when (StopReason.entries.firstOrNull { it.name == reason }) {
+        StopReason.POWER -> "The climate control went on or off."
+        StopReason.DEFROST -> "A defroster went on or off."
+        StopReason.AUTO -> "AUTO went on or off."
+        StopReason.WRONG_WAY -> "The car changed in the wrong direction."
+        null -> when (reason) {
+            TouchFlow.NOT_WATCHED -> NOT_SEEN
+            TouchFlow.KILLED -> "The app was closed while a press was being watched, so the car's answer was not seen."
+            else -> "The tests of this run were stopped before."
+        }
+    }
+
+    /** What a press did, by the signal. */
+    fun signal(code: Int, r: TouchWatch.Result): String = when {
+        r.before == null && r.after == null -> "The car sent no signal."
+        r.before == null -> "Signal $code: none -> ${r.after}"
+        r.after == null || (r.after == r.before && !r.moved) -> "The signal did not change."
+        r.after == r.before -> "The signal changed, and is ${r.after} again."
+        else -> "Signal $code: ${r.before} -> ${r.after}"
+    }
+
+    private fun undone(v: TouchRun): List<Said> {
+        if (!v.undone) return emptyList()
+        val r = v.undoResult
+        return listOf(
+            when {
+                r == null -> Said("Undone, but the car's answer was not seen.", warn = true)
+                v.undoCut -> Said("Undone, but the car's data was interrupted.", warn = true)
+                r.moved && r.before != null && r.after != null && r.before != r.after -> Said("Undone: ${r.before} -> ${r.after}")
+                else -> Said("The undo was pressed. " + signal(v.test.code, r))
+            },
+        )
+    }
+
+    /** What a page of the touch tests says, in order. */
+    fun test(page: TestPage, v: TouchRun, tests: TouchFlow, state: EngineState?): List<Said> = buildList {
+        val label = v.test.label
+        v.notTaken?.let { add(Said(it.text, warn = true)) }
+        v.refusal?.let { add(Said(refusal(it), warn = true)) }
+        if (v.notSent) add(Said("It was not sent.", warn = true))
+        val result = v.result
+        when (page) {
+            TestPage.LOCKOUT -> when {
+                tests.asksCycled -> add(Said(CYCLED, strong = true))
+                state?.lockedOut == true -> {
+                    add(Said("A button press may not have been let go: switch the car off and on before continuing.", strong = true))
+                    add(Said("Until then nothing more is pressed."))
+                }
+                else -> {
+                    add(Said("A button press may not have been let go. The app is trying to let it go.", strong = true))
+                    add(Said(MINUTE))
+                }
+            }
+            TestPage.INTRO -> {
+                add(Said("Next come the touch tests. The app can press a few climate buttons for you, one tap each, and you say what the car did."))
+                add(Said("This has never been tried on this car.", strong = true))
+                add(Said("Keep this app open, and a hand near the car's own controls. Nobody's hands in the vents or in the engine bay. You can stop at any time."))
+            }
+            TestPage.WAITING -> add(Said(WAITING, strong = true))
+            TestPage.CONFIRM -> {
+                add(Said(WARNING, strong = true))
+                add(Said("Tick what is true now. If something is not, set it with the car's own controls first."))
+            }
+            TestPage.TEST -> {
+                add(Said("$label, one press", strong = true))
+                state?.values?.get(v.test.code)?.let { add(Said("Signal ${v.test.code} now: $it")) }
+                add(Said(WARNING))
+            }
+            TestPage.PRESSING -> add(Said("Pressing: $label...", strong = true))
+            TestPage.UNDOING -> add(Said("Undoing: $label...", strong = true))
+            TestPage.WATCHING -> add(Said("$label was pressed once. Look at the car and listen.", strong = true))
+            TestPage.UNDO_WATCHING -> add(Said("$label is being undone with one press. Look at the car and listen.", strong = true))
+            TestPage.OTHER_PRESS -> {
+                add(Said("The last press is still being watched.", strong = true))
+                add(Said(MINUTE))
+            }
+            TestPage.ASKING -> {
+                if (result != null) add(Said(signal(v.test.code, result)))
+                addAll(undone(v))
+                add(Said(if (v.undone) CHANGED_BEFORE else CHANGED, strong = true))
+            }
+            TestPage.CUT -> add(Said("$INTERRUPTED The button was pressed once.", strong = true))
+            TestPage.OFFER_STOP -> add(Said("The car does not seem to take these presses.", strong = true))
+            TestPage.UNDONE -> addAll(undone(v))
+            TestPage.RECORDED -> {
+                add(Said("Recorded: $label", strong = true))
+                addAll(recorded(v))
+            }
+            TestPage.STOP -> {
+                add(Said(stopped(tests.stopReason(v.section)), strong = true))
+                add(Said(TESTS_END, strong = true))
+                addAll(recorded(v))
+            }
+            TestPage.DONE_BEFORE -> {
+                add(Said("Done before.", strong = true))
+                if (tests.stopped(v.section)) add(Said(stopped(tests.stopReason(v.section)) + " " + TESTS_END, strong = true))
+            }
+        }
+    }
+
+    private fun recorded(v: TouchRun): List<Said> = buildList {
+        val r = v.result ?: return@buildList
+        add(Said(if (v.cut) "$INTERRUPTED The button was pressed once." else signal(v.test.code, r)))
+        v.answer?.let { a ->
+            add(Said("You said: " + when (a) {
+                Answer.YES -> "the car did change."
+                Answer.NO -> "the car did not change."
+                Answer.NOT_SURE -> "not sure."
+            }))
+        }
+        addAll(undone(v))
+    }
 
     /** Why a touch test was not done, in one plain sentence. */
     fun refusal(why: Refusal): String = when (why) {

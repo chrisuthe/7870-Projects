@@ -168,7 +168,7 @@ fun code(file: File): String {
 
 val checkSendSite by tasks.registering {
     group = "verification"
-    description = "Fails unless one function of SyuBus writes commands, nothing else transacts, and the release APK has no FakeBus."
+    description = "Fails unless one function of SyuBus writes commands, nothing else transacts, the engine is asked for a press and for an undo in one place each, and the release APK has no FakeBus."
     val sources = listOf("main", "debug", "release").map { layout.projectDirectory.dir("src/$it") }
     val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
     dependsOn("assembleRelease")
@@ -196,6 +196,22 @@ val checkSendSite by tasks.registering {
         val calls = Regex("""\btransact\b(?:\((\w+),)?""").findAll(text).map { it.groupValues[1] }.toList().sorted()
         val expected = listOf("TXN_CMD", "TXN_GET_MODULE", "TXN_REGISTER", "TXN_UNREGISTER")
         if (calls != expected) problems += "SyuBus calls transact with $calls; it must be $expected"
+
+        // The engine presses something in two calls, and each is made in one place, through a button that only a finger
+        // can use. The bus has no engine, and an undo of its own that is none of these.
+        val (inBus, outside) = files.partition { it.parentFile.name == "bus" }
+        for (f in inBus) if (Regex("""\bEngine\b""").containsMatchIn(code(f))) problems += "${f.name} knows the engine"
+        fun uses(pattern: String) = outside.flatMap { f -> Regex(pattern).findAll(code(f)).map { f.name } }.sorted()
+        fun only(what: String, pattern: String, vararg expected: String) {
+            val found = uses(pattern)
+            if (found != expected.toList()) problems += "$what is used in $found; it must be ${expected.toList()}"
+        }
+        for (name in listOf("touch", "undo")) only("Engine.$name", """\b$name`?\s*\(|::\s*`?$name\b""", "Session.kt")
+        for (name in listOf("sendPress", "sendUndo")) only(name, """\b$name\b""", "Flow.kt", "Session.kt", "TouchFlow.kt")
+        for (name in listOf("send", "takeBack")) {
+            only("TouchFlow.$name", """\b$name`?\s*\(|::\s*`?$name\b""", "TouchFlow.kt", "TouchScreens.kt")
+            only("the button for $name", """finger\("", ""\) \{ tests\.$name\(\) \}""", "TouchScreens.kt")
+        }
 
         var hasBus = false
         ZipFile(apk.get().asFile).use { zip ->

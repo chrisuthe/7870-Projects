@@ -2,7 +2,8 @@ package com.chrisuthe.carsurvey.ui
 
 internal enum class Look { PRIMARY, PLAIN, GREY }
 
-internal class Btn(val label: String, val look: Look = Look.PLAIN, val action: () -> Unit)
+/** With [finger], which is its name in the record, only a finger on the screen can use it. */
+internal class Btn(val label: String, val look: Look = Look.PLAIN, val finger: String? = null, val action: () -> Unit)
 
 internal enum class Style { BODY, STRONG, WARN, RED }
 
@@ -23,7 +24,7 @@ internal class Page(
     val title: String,
     val body: List<Para>,
     val fields: List<Field> = emptyList(),
-    val tick: Tick? = null,
+    val ticks: List<Tick> = emptyList(),
     val list: List<Btn> = emptyList(),
     val primary: List<Btn> = emptyList(),
     val others: List<Btn> = emptyList(),

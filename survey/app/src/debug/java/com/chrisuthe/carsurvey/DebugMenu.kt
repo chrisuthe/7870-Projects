@@ -5,12 +5,15 @@ import android.app.AlertDialog
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import com.chrisuthe.carsurvey.bus.FakeBus
-import com.chrisuthe.carsurvey.core.Confirm
-import com.chrisuthe.carsurvey.core.SectionId
-import com.chrisuthe.carsurvey.core.Tap
 import com.chrisuthe.carsurvey.ui.Btn
+import com.chrisuthe.carsurvey.ui.FingerButton
 
 /** A long press on a title. All of it needs the fake car. */
 internal object DebugMenu {
@@ -27,7 +30,7 @@ internal object DebugMenu {
             "Vendor back in 5 s" to { Handler(Looper.getMainLooper()).postDelayed({ fake.gone = false }, 5_000) },
             "Disconnect for 3 s" to { fake.blink() },
             "Move code..." to { ask(activity) { fake.move(it) } },
-            "One press, in a section" to { press() },
+            "Click SEND and UNDO without a finger" to { clickThem(activity.window.decorView) },
             "The next engine takes ${if (FakeBus.slowMs == 0L) 20 else 0} s" to {
                 FakeBus.slowMs = if (FakeBus.slowMs == 0L) 20_000 else 0
             },
@@ -39,18 +42,18 @@ internal object DebugMenu {
     fun stepButton(stepId: String): Btn? =
         FakeBus.latest?.let { fake -> Btn("DEBUG: do it") { fake.physical(stepId) } }
 
-    /** What there is to recover from is made by pressing, and then killing the app. */
-    private fun press() = Recorder.startSection(SectionId.CURRENT) {
-        Handler(Looper.getMainLooper()).postDelayed({
-            val engine = Recorder.current
-            val test = engine?.state?.profile?.touches?.firstOrNull()
-            val id = engine?.state?.id
-            if (engine != null && test != null && id != null) {
-                val tap = Tap(-1, SectionId.CURRENT, id)
-                engine.confirm(Confirm.entries.toSet(), tap)
-                engine.touch(test, tap)
-            }
-        }, 1_500)
+    /** In every way that does not need one. Nothing may be pressed by that. */
+    private fun clickThem(v: View) {
+        if (v is ViewGroup) for (i in 0 until v.childCount) clickThem(v.getChildAt(i))
+        if (v !is FingerButton) return
+        val said = listOf(
+            v.performClick(), v.callOnClick(), v.performLongClick(), v.requestFocus(),
+            v.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null),
+            v.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null),
+            v.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)),
+            v.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)),
+        )
+        Log.i("CarSurvey", "clicked ${v.text}: $said")
     }
 
     private fun choose(activity: Activity, items: List<String>, on: (Int) -> Unit) {
