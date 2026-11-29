@@ -329,8 +329,9 @@ Order as listed. Each is offered once and can be repeated.
   process was killed), the release alone is sent as soon as there is a connection
   whose id equals the journal's. It skips the confirmation, motion and spacing
   checks and never expires, because a release of a button that is not held does
-  nothing we know of, and a held button is worse. The service is sticky while a
-  press is open, so a killed process restarts by itself to do this.
+  nothing we know of, and a held button is worse. The service is sticky:
+  a killed process restarts by itself to do this, and stops again when nothing is open.
+  While a press is open, the app never shuts its sender down in a live process.
 - **Lockout.** If the id differs, or 10 s after connecting the release has not gone
   out, nothing more is sent, touch tests are locked, and the screen says "switch
   the car off and on before continuing". Any of these clears it: the release goes
