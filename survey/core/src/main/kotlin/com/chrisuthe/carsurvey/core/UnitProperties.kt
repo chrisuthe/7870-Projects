@@ -13,9 +13,15 @@ class UnitProperties private constructor(val values: Map<String, String>, val ma
         /** Anywhere in a name: run together with others the filter does not see them. */
         private val WORDS = listOf("wifi", "ssid", "blue", "phone", "contact", "imei", "serial", "account", "vin", "passw")
 
-        /** Where the unit keeps what was set on it. */
+        /** What was set on the unit, and what its maker put there: both may be of one unit, or of somebody. */
         private val SET = listOf("persist.", "sys.")
-        private val SET_WORDS = listOf("bt", "name", "user", "mail", "addr", "plate", "owner", "loc", "gps")
+        private const val MAKERS = "ro.fyt."
+        private val OWN_WORDS = listOf(
+            "bt", "user", "mail", "addr", "owner", "loc", "gps", "mac", "token", "uuid", "androidid", "device_id", "deviceid",
+        )
+        private val SET_WORDS = OWN_WORDS + listOf("name", "plate")
+        private val RUN = Regex("[A-Za-z0-9]{10,}")
+        private const val DIGITS = 4
         private val PLAIN = Regex("""[A-Za-z0-9._:,/+\-]{0,64}""")
 
         /** [lines] are as getprop prints them. One of several lines is left out. */
@@ -40,12 +46,17 @@ class UnitProperties private constructor(val values: Map<String, String>, val ma
         internal fun mayBeNamed(name: String): Boolean {
             val lower = name.lowercase()
             return lower !in BUILDER && !lower.endsWith(".fingerprint") && WORDS.none { it in lower } &&
-                !(isSet(lower) && SET_WORDS.any { it in lower }) && filter.propertyValue(name) == name
+                (if (isSet(lower)) SET_WORDS else if (isMakers(lower)) OWN_WORDS else emptyList()).none { it in lower } &&
+                !(isOwn(lower) && lower.split('.', '_').any { it.startsWith("sn") || it.endsWith("sn") }) && filter.propertyValue(name) == name
         }
 
-        internal fun value(name: String, value: String): String =
-            if (isSet(name.lowercase()) && !PLAIN.matches(value)) MASKED else filter.propertyValue(value)
+        internal fun value(name: String, value: String): String {
+            val number = RUN.findAll(value).any { run -> run.value.count { it in '0'..'9' } >= DIGITS }
+            return if (isOwn(name.lowercase()) && (number || !PLAIN.matches(value))) MASKED else filter.propertyValue(value)
+        }
 
         private fun isSet(lower: String) = SET.any { lower.startsWith(it) }
+        private fun isMakers(lower: String) = lower.startsWith(MAKERS)
+        private fun isOwn(lower: String) = isSet(lower) || isMakers(lower)
     }
 }

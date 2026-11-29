@@ -10,7 +10,7 @@ internal interface Exports {
     /** Where the files go: Downloads, or the folder of this name on the unit's storage. */
     val folder: String?
     fun list(work: Work, onDone: (Contents?) -> Unit)
-    fun save(device: DeviceReading, vendor: Set<String>, work: Work, onDone: (SaveResult) -> Unit)
+    fun save(page: Contents, vendor: Set<String>, work: Work, onDone: (SaveResult) -> Unit)
     fun saveVendor(device: DeviceReading, main: SavedFile, names: Set<String>, work: Work, onDone: (VendorResult) -> Unit)
     fun copy(file: SavedFile, to: String, work: Work, onDone: (CopyResult) -> Unit)
     fun isThere(file: SavedFile, onDone: (Boolean) -> Unit)
@@ -18,20 +18,21 @@ internal interface Exports {
 }
 
 /** Why EXPORT is not for now. */
-internal enum class NotNow { HELD, WATCHED, ENDING }
+internal enum class NotNow { HELD, WATCHED, ENDING, READING }
 
 internal object ExportGate {
-    /** [busy] is whether a section is recorded, or was until just now. */
-    fun why(s: EngineState?, busy: Boolean): NotNow? = when {
+    /** [busy] is whether a section is recorded, or was until just now; [reading] whether it is being read which apps were used. */
+    fun why(s: EngineState?, busy: Boolean, reading: Boolean): NotNow? = when {
         s?.lockedOut == true || s?.run { open && !touching } == true -> NotNow.HELD
         s?.touching == true -> NotNow.WATCHED
         busy -> NotNow.ENDING
+        reading -> NotNow.READING
         else -> null
     }
 }
 
 /** What is to be said of the last thing that was done with a saved file. */
-internal enum class ExportNote { NO_APP, GONE, COPIED, COPY_FAILED }
+internal enum class ExportNote { NO_APP, COPIED, COPY_FAILED }
 
 /** The page of EXPORT. It ends nothing and records nothing. */
 internal class ExportFlow(private val flow: Flow, private val exports: Exports) {
@@ -54,6 +55,18 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
     var work = Work()
         private set
 
+    /** Why SAVE is not for now. */
+    var refused: NotNow? = null
+        private set
+
+    /** What was shown is not so any more: the list was made anew. */
+    var changed = false
+        private set
+
+    /** Saved files that are not there any more. */
+    var gone: Set<SavedFile> = emptySet()
+        private set
+
     /** It comes after the page that asks for the setting to be put back. */
     var afterPutBack = false
 
@@ -63,7 +76,7 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
 
     /** Whether [again] has something to do on the page of what was saved. */
     val mayTryAgain: Boolean
-        get() = page == Page.DONE && when (done?.vendor) {
+        get() = page == Page.DONE && done?.main !in gone && when (done?.vendor) {
             is VendorResult.NoSpace, VendorResult.Failed, VendorResult.Stopped -> true
             else -> false
         }
@@ -71,8 +84,11 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
     /** What ends after the page was left says nothing on another visit. */
     private var visit = 0
 
-    /** It is being looked whether a file is there. */
-    private var asking = false
+    /** Moves on with everything that is begun: an answer to what was asked before that says nothing. */
+    private var turn = 0
+
+    /** The turn in which it was asked whether a file is there. */
+    private var askedIn: Int? = null
 
     /** A place for a copy of it is being chosen. */
     private var toCopy: SavedFile? = null
@@ -83,20 +99,26 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
         visit++
         ticked = emptySet()
         noSpace = null
+        changed = false
+        startAnew()
+    }
+
+    private fun startAnew() {
         done = null
-        note = null
-        asking = false
+        gone = emptySet()
         toCopy = null
         look()
     }
 
     private fun look() {
         contents = null
+        refused = null
         page = Page.LOOKING
         begin { mine ->
             exports.list(work) { c ->
                 if (mine == visit) {
                     contents = c
+                    ticked = ticked.filter { t -> c?.offered.orEmpty().any { it.name == t } }.toSet()
                     page = if (c == null) Page.FAILED else Page.LIST
                 }
             }
@@ -105,6 +127,8 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
 
     private inline fun begin(what: (visit: Int) -> Unit) {
         work = Work()
+        turn++
+        askedIn = null
         note = null
         what(visit)
     }
@@ -113,6 +137,7 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
     fun leave() {
         if (!here || working) return
         visit++
+        askedIn = null
         work.stopped = true
         flow.leaveExport()
     }
@@ -126,16 +151,21 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
     fun save() {
         val c = contents ?: return
         if (!here || (page != Page.LIST && page != Page.FAILED)) return
+        refused = flow.notNow
+        if (refused != null) return
         noSpace = null
+        changed = false
         page = Page.WORKING
         begin {
-            exports.save(c.device, ticked, work) { r ->
+            exports.save(c, ticked, work) { r ->
                 done = r as? SaveResult.Done
                 noSpace = r as? SaveResult.NoSpace
-                page = when (r) {
-                    is SaveResult.Done -> Page.DONE
-                    is SaveResult.NoSpace, SaveResult.Stopped -> Page.LIST
-                    SaveResult.Failed -> Page.FAILED
+                changed = r is SaveResult.Changed
+                when (r) {
+                    is SaveResult.Done -> page = Page.DONE
+                    is SaveResult.NoSpace, SaveResult.Stopped -> page = Page.LIST
+                    SaveResult.Failed -> page = Page.FAILED
+                    SaveResult.Changed -> look()
                 }
             }
         }
@@ -161,13 +191,22 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
         }
     }
 
+    /** SAVE AGAIN, for a file that is not there any more. */
+    fun saveAgain() {
+        if (!here || page != Page.DONE || gone.isEmpty()) return
+        ticked = emptySet()
+        startAnew()
+    }
+
     /** CANCEL. */
     fun cancel() {
         if (working) work.stopped = true
     }
 
     /** SHARE: [show] is for a file that is there. */
-    fun share(file: SavedFile, show: (SavedFile) -> Unit) = ifThere(file) { show(file) }
+    fun share(file: SavedFile, show: (SavedFile) -> Unit) {
+        if (file.shareable) ifThere(file) { show(file) }
+    }
 
     /** SAVE A COPY: [ask] lets the tester choose a place for a file that is there, and [placed] is told. */
     fun copy(file: SavedFile, ask: (SavedFile) -> Unit) = ifThere(file) {
@@ -176,14 +215,14 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
     }
 
     private fun ifThere(file: SavedFile, then: () -> Unit) {
-        if (!here || page != Page.DONE || asking) return
-        asking = true
+        if (!here || page != Page.DONE || file in gone || askedIn != null) return
         note = null
-        val mine = visit
+        val mine = ++turn
+        askedIn = mine
         exports.isThere(file) { there ->
-            if (mine == visit) {
-                asking = false
-                if (there) then() else note = ExportNote.GONE
+            if (askedIn == mine && here && page == Page.DONE) {
+                askedIn = null
+                if (there) then() else gone = gone + file
             }
         }
     }
@@ -197,9 +236,10 @@ internal class ExportFlow(private val flow: Flow, private val exports: Exports) 
         page = Page.WORKING
         begin {
             exports.copy(file, uri, work) { r ->
+                if (r == CopyResult.GONE) gone = gone + file
                 note = when (r) {
                     CopyResult.COPIED -> ExportNote.COPIED
-                    CopyResult.GONE -> ExportNote.GONE
+                    CopyResult.GONE -> null // That is said as long as it is so.
                     CopyResult.FAILED -> ExportNote.COPY_FAILED
                     CopyResult.STOPPED -> null
                 }

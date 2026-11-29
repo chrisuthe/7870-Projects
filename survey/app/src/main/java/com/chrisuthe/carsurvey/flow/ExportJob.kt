@@ -52,12 +52,18 @@ internal interface ExportUnit {
     fun vendorFiles(name: String): List<File>
     fun input(uri: String): InputStream
     fun output(uri: String): OutputStream
+
+    /** How long what is there is now. Null if that is not known. */
+    fun length(uri: String): Long?
     fun delete(uri: String)
+
+    /** Whether a file can only be given to another app if it was written down that it is the last export's. */
+    val sharesRemembered: Boolean
 }
 
-/** What there is to save. */
+/** What there is to save. [usage] is null if there is no file of it. */
 internal class Contents(
-    val parts: List<Pair<Part, Long>>, val lacks: List<Lack>, val usage: UsageNamed, val offered: List<Offer>, val device: DeviceReading,
+    val parts: List<Pair<Part, Long>>, val lacks: List<Lack>, val usage: UsageNamed?, val offered: List<Offer>, val device: DeviceReading,
 ) {
     /** A package that the tester may add. */
     data class Offer(val name: String, val bytes: Long)
@@ -73,8 +79,13 @@ internal sealed interface VendorResult {
 }
 
 internal sealed interface SaveResult {
-    /** [early] could not be read to their end. */
-    data class Done(val main: SavedFile, val lacks: List<Lack>, val early: List<Part>, val vendor: VendorResult) : SaveResult
+    /** [early] could not be read to their end. [usage] is what the file of it that is inside says. */
+    data class Done(
+        val main: SavedFile, val lacks: List<Lack>, val early: List<Part>, val usage: UsageNamed?, val vendor: VendorResult,
+    ) : SaveResult
+
+    /** What the page said of the app names is not so any more. Nothing was written. */
+    data object Changed : SaveResult
     data class NoSpace(val needed: Long, val free: Long) : SaveResult
     data object Failed : SaveResult
     data object Stopped : SaveResult
@@ -93,18 +104,18 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         val flushed = flush()
         Recorded.open(dir).use { r ->
             val texts = texts(device, r, RecordedVersions(null, null), flushed, work)
-            val usage = r[Part.USAGE]?.let { f -> runCatching { f.usageNamed() }.getOrNull() } ?: UsageNamed.UNKNOWN
             val parts = texts.parts.map { it.first to it.second.size.toLong() } + r.files.map { it.part to it.size }
-            Contents(parts, r.lacks, usage, offers(device), device).takeIf { !work.stopped }
+            Contents(parts, r.lacks, named(r), offers(device), device).takeIf { !work.stopped }
         }
     } catch (_: Throwable) {
         null
     }
 
-    fun save(device: DeviceReading, vendor: Set<String>, work: Work): SaveResult = try {
+    /** [page] is what the tester saw. */
+    fun save(page: Contents, vendor: Set<String>, work: Work): SaveResult = try {
         work.enter(Work.Phase.PREPARING)
         val flushed = flush()
-        Recorded.open(dir).use { save(device, it, flushed, offers(device).filter { o -> o.name in vendor }, work) }
+        Recorded.open(dir).use { save(page, it, flushed, offers(page.device).filter { o -> o.name in vendor }, work) }
     } catch (_: Stopped) {
         SaveResult.Stopped
     } catch (_: Throwable) {
@@ -140,10 +151,14 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         false
     }
 
-    /** A place for a copy that nobody wants any more. */
+    /** A place for a copy that nobody wants any more. Only an empty one goes: it may have been there before. */
     fun discard(uri: String) {
-        runCatching { unit.delete(uri) }
+        runCatching { if (unit.length(uri) == 0L) unit.delete(uri) }
     }
+
+    /** What the file of the used apps that is copied says of their names. */
+    private fun named(r: Recorded): UsageNamed? =
+        r[Part.USAGE]?.let { f -> runCatching { f.usageNamed() }.getOrDefault(UsageNamed.UNKNOWN) }
 
     /** What went wrong, if not all that was recorded is on the disk. */
     private fun flush(): String? = try {
@@ -156,7 +171,10 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         runCatching { unit.removeLeftovers() }
     }
 
-    private fun save(device: DeviceReading, r: Recorded, flushed: String?, wanted: List<Contents.Offer>, work: Work): SaveResult {
+    private fun save(page: Contents, r: Recorded, flushed: String?, wanted: List<Contents.Offer>, work: Work): SaveResult {
+        val device = page.device
+        val usage = named(r)
+        if (usage != page.usage) return SaveResult.Changed
         work.enter(Work.Phase.READING)
         var unread: String? = null
         val versions = try {
@@ -179,10 +197,10 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         val now = unit.wallMs
         work.enter(Work.Phase.SAVING, bytes)
         val target = unit.target(ExportNames.main(now, ZoneId.systemDefault()))
-        val (main, early) = ExportFiles.write(target, parts, now, compress = true, whole = false, work)
-        remember(LastExport.Info(now, main.name, null))
+        val (file, early) = ExportFiles.write(target, parts, now, compress = true, whole = false, work)
+        val main = file.remembered(LastExport.Info(now, file.name, null))
         val vendor = if (wanted.isEmpty()) VendorResult.NotAsked else vendorFile(main, now, now, wanted, work)
-        return SaveResult.Done(main, r.lacks, Part.entries.filter { it.file in early }, vendor)
+        return SaveResult.Done(main, r.lacks, Part.entries.filter { it.file in early }, usage, vendor)
     }
 
     private fun vendorFile(main: SavedFile, mainMs: Long, now: Long, wanted: List<Contents.Offer>, work: Work): VendorResult = try {
@@ -191,17 +209,17 @@ internal class ExportJob(private val unit: ExportUnit, private val store: Progre
         if (work.stopped) throw Stopped()
         val target = unit.target(ExportNames.vendor(now, ZoneId.systemDefault()))
         val file = ExportFiles.write(target, parts, now, compress = false, whole = true, work).first
-        remember(LastExport.Info(mainMs, main.name, file.name))
-        VendorResult.Saved(file)
+        VendorResult.Saved(file.remembered(LastExport.Info(mainMs, main.name, file.name)))
     } catch (_: Stopped) {
         VendorResult.Stopped
     } catch (_: Throwable) {
         VendorResult.Failed
     }
 
-    /** It is saved all the same if this fails. */
-    private fun remember(info: LastExport.Info) {
-        runCatching { last.write(info) }
+    /** It is saved all the same if this fails, but perhaps it cannot be shared then. */
+    private fun SavedFile.remembered(info: LastExport.Info): SavedFile {
+        val written = runCatching { last.write(info) }.isSuccess
+        return copy(shareable = written || !unit.sharesRemembered)
     }
 
     /** Those that may be added and whose files are there. */

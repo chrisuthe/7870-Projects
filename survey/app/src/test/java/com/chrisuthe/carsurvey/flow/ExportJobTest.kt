@@ -5,6 +5,7 @@ import com.chrisuthe.carsurvey.core.ExportSpace
 import com.chrisuthe.carsurvey.core.Lack
 import com.chrisuthe.carsurvey.core.Outcome
 import com.chrisuthe.carsurvey.core.Part
+import com.chrisuthe.carsurvey.core.Recorded
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.UsageLines
 import com.chrisuthe.carsurvey.core.UsageNamed
@@ -58,6 +59,9 @@ class ExportJobTest {
         override fun vendorFiles(name: String) = File(apks, name).listFiles()!!.sorted()
         override fun input(uri: String): InputStream = File(out, uri.substringAfterLast('/')).inputStream()
         override fun output(uri: String): OutputStream = File(tmp.root, uri).outputStream()
+        var lengthOf: (String) -> Long? = { File(tmp.root, it).length() }
+        override fun length(uri: String): Long? = lengthOf(uri).also { said += "length $uri" }
+        override var sharesRemembered = false
         override fun delete(uri: String) { said += "delete $uri"; delete.invoke(uri) }
     }
 
@@ -84,7 +88,11 @@ class ExportJobTest {
         put("events.jsonl", "{\"t\":1,\"w\":2,\"m\":0,\"c\":34,\"s\":[\"MCU 1\"]}\n{\"t\":1,\"w\":2,\"m\":7,\"c\":1005,\"s\":[\"BOX 1\"]}\n")
     }
 
-    private fun save(vararg vendor: String) = job.save(unit.deviceOf(), vendor.toSet(), work)
+    /** What the page said, if nothing has changed since. */
+    private fun page(d: DeviceReading, usage: UsageNamed? = Recorded.open(dir).use { it[Part.USAGE]?.usageNamed() }) =
+        Contents(emptyList(), emptyList(), usage, emptyList(), d)
+
+    private fun save(vararg vendor: String) = job.save(page(unit.deviceOf()), vendor.toSet(), work)
     private fun saved(vararg vendor: String) = save(*vendor) as SaveResult.Done
     private val main = "carsurvey-${java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmm").format(java.time.Instant.ofEpochMilli(1_795_961_159_000).atZone(java.time.ZoneId.systemDefault()))}.zip"
     private val vendorName = main.replace("carsurvey-", "carsurvey-vendor-")
@@ -313,7 +321,7 @@ class ExportJobTest {
         some()
         val bad = object : File(dir.path) { override fun mkdirs(): Boolean = throw SecurityException("com.private.app") }
         val st = ProgressStore(bad, Executor { it.run() }).also { it.load() }
-        assertTrue(ExportJob(unit, st, dir, last).save(unit.deviceOf(), emptySet(), work) is SaveResult.Done)
+        assertTrue(ExportJob(unit, st, dir, last).save(page(unit.deviceOf()), emptySet(), work) is SaveResult.Done)
         val r = zip()["report.txt"]!!
         assertTrue(r, "The saved answers could not be read." in problems(r))
         assertTrue(r, "Build: Android 13 X" in r && "MCU: MCU 1" in r)
@@ -349,7 +357,7 @@ class ExportJobTest {
             override fun flushLog(timeoutMs: Long): Boolean = throw SecurityException()
             override fun removeLeftovers(): Unit = throw SecurityException("com.private.app")
         }
-        assertTrue(ExportJob(broken, store, dir, last).save(reading(), emptySet(), work) is SaveResult.Done)
+        assertTrue(ExportJob(broken, store, dir, last).save(page(reading()), emptySet(), work) is SaveResult.Done)
         assertTrue(problems(zip()["report.txt"]!!).toString(), problems(zip()["report.txt"]!!).any { "SecurityException" in it })
         assertFalse("com.private" in zip()["report.txt"]!!)
     }
@@ -371,6 +379,54 @@ class ExportJobTest {
         assertFalse(unit.said.toString(), unit.said.any { it.startsWith("target") || it == "leftovers" })
         put("usage.jsonl", "{}\n")
         assertEquals(UsageNamed.UNKNOWN, job.list(work)!!.usage)
+    }
+
+    private fun used(all: Boolean, n: Int = 2) = UsageLines(all, "own").apply { repeat(n) { event(1L + it, 1, "private.app") } }
+        .lines(1, 2, 3, true).joinToString("") { it + "\n" }
+
+    @Test fun `what the page said of the app names must be so of the file that is copied`() {
+        some()
+        val torn = used(false).dropLast(1) // Its last line is dropped, and with it what it says.
+        val versions = listOf(null, used(false), used(true), torn, "{}\n")
+        for (before in versions) for (after in versions) {
+            fun put(t: String?) { if (t == null) File(dir, "usage.jsonl").delete() else put("usage.jsonl", t) }
+            put(before)
+            val page = job.list(work)!!
+            put(after)
+            unit.said.clear()
+            val named = Recorded.open(dir).use { it[Part.USAGE]?.usageNamed() }
+            val r = job.save(page, emptySet(), work)
+            if (page.usage == named) {
+                assertEquals("$before $after", named, (r as SaveResult.Done).usage)
+                assertEquals(after != null, "usage.jsonl" in zip().keys)
+                File(out, main).delete()
+                File(dir, "export").delete()
+            } else {
+                assertEquals("$before\n$after", SaveResult.Changed, r)
+                assertEquals(emptyList<String>(), out.list()!!.toList())
+                assertFalse(unit.said.toString(), unit.said.any { it.startsWith("target") || it == "leftovers" })
+                assertNull(last.read())
+            }
+        }
+    }
+
+    @Test fun `the list says of a file that is not there that there is none`() {
+        some()
+        assertNull(job.list(work)!!.usage)
+        File(dir, "usage.jsonl").mkdir()
+        assertNull("nor of one that cannot be read", job.list(work)!!.usage)
+    }
+
+    @Test fun `what is put in its place after it was compared is not what is copied`() {
+        some()
+        put("usage.jsonl", used(false))
+        unit.targetOf = { n ->
+            put("new", used(true))
+            java.nio.file.Files.move(File(dir, "new").toPath(), File(dir, "usage.jsonl").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            FileTarget(out, n) { it }
+        }
+        assertEquals(UsageNamed.REPLACED, saved().usage)
+        assertFalse("private.app" in zip()["usage.jsonl"]!!)
     }
 
     @Test fun `no file of a package that could be measured, no offer`() {
@@ -464,7 +520,7 @@ class ExportJobTest {
                 object : File(f.path) { override fun length() = 6_000L }
             }
         }
-        val r = ExportJob(shorter, store, dir, last).save(unit.deviceOf(), setOf("com.syu.ms"), work) as SaveResult.Done
+        val r = ExportJob(shorter, store, dir, last).save(page(unit.deviceOf()), setOf("com.syu.ms"), work) as SaveResult.Done
         assertEquals(VendorResult.Failed, r.vendor)
         assertEquals(listOf(main), out.list()!!.toList())
     }
@@ -515,7 +571,7 @@ class ExportJobTest {
         val stops = object : ExportUnit by unit {
             override fun flushLog(timeoutMs: Long) = true.also { work.stopped = true }
         }
-        assertEquals(SaveResult.Stopped, ExportJob(stops, store, dir, last).save(reading(), emptySet(), work))
+        assertEquals(SaveResult.Stopped, ExportJob(stops, store, dir, last).save(page(reading()), emptySet(), work))
         assertEquals(emptyList<String>(), out.list()!!.toList())
         assertNull(last.read())
     }
@@ -565,13 +621,58 @@ class ExportJobTest {
         assertTrue(job.isThere(f))
         assertEquals(CopyResult.COPIED, job.copy(f, "copy", work))
         assertEquals(File(out, main).readBytes().toList(), File(tmp.root, "copy").readBytes().toList())
+        File(tmp.root, "copy").writeText("somebody's")
         File(out, main).delete()
         assertFalse(job.isThere(f))
         assertEquals(CopyResult.GONE, job.copy(f, "copy", work))
+        assertFalse("it was not touched", "delete copy" in unit.said)
+        assertEquals("somebody's", File(tmp.root, "copy").readText())
+    }
+
+    @Test fun `a copy that failed after it was begun is taken away, whatever was there before`() {
+        some()
+        val f = saved().main
+        File(tmp.root, "copy").writeText("somebody's")
+        assertEquals(CopyResult.FAILED, job.copy(f.copy(bytes = f.bytes + 1), "copy", work))
         assertTrue("delete copy" in unit.said)
+        work.stopped = true
+        unit.said.clear()
+        assertEquals(CopyResult.STOPPED, job.copy(f, "other", work))
+        assertFalse("one that was not begun is not", "delete other" in unit.said)
+    }
+
+    @Test fun `a place that nobody waits for goes only if it is known to be empty`() {
+        val place = File(tmp.root, "place")
+        place.writeText("somebody's")
+        job.discard("place")
+        assertEquals(listOf("length place"), unit.said)
+        place.writeText("")
+        job.discard("place")
+        assertEquals("asked right before", listOf("length place", "length place", "delete place"), unit.said)
+        for (l in listOf<(String) -> Long?>({ null }, { -1 }, { throw SecurityException() })) {
+            unit.said.clear()
+            unit.lengthOf = l
+            job.discard("place")
+            assertFalse(unit.said.toString(), "delete place" in unit.said)
+        }
+        unit.lengthOf = { 0 }
         unit.delete = { throw SecurityException() }
-        job.discard("x")
-        assertTrue("delete x" in unit.said)
+        job.discard("place")
+        assertTrue("delete place" in unit.said)
+    }
+
+    @Test fun `where sharing needs it written down, and that fails, it cannot be shared`() {
+        some()
+        unit.deviceOf = { reading(vendor("com.syu.ms", "ab", "base.apk" to 5_000)) }
+        fun both() = saved("com.syu.ms").let { listOf(it.main, (it.vendor as VendorResult.Saved).file).map { f -> f.shareable } }
+        assertEquals(listOf(true, true), both())
+        unit.sharesRemembered = true
+        assertEquals(listOf(true, true), both())
+        File(dir, "export").delete()
+        File(dir, "export.tmp").mkdir()
+        assertEquals(listOf(false, false), both())
+        unit.sharesRemembered = false
+        assertEquals("Downloads do not need it", listOf(true, true), both())
     }
 
     @Test fun `what it is doing is seen`() {
@@ -587,7 +688,7 @@ class ExportJobTest {
         val flushing = object : ExportUnit by unit {
             override fun flushLog(timeoutMs: Long) = true.also { phases += work.phase to work.total }
         }
-        val r = ExportJob(flushing, store, dir, last).save(unit.deviceOf(), setOf("com.syu.ms"), work)
+        val r = ExportJob(flushing, store, dir, last).save(page(unit.deviceOf()), setOf("com.syu.ms"), work)
         val bytes = zip().values.sumOf { it.toByteArray().size }.toLong()
         assertTrue(r is SaveResult.Done)
         assertEquals(listOf(Work.Phase.PREPARING to 0L, Work.Phase.SAVING to bytes, Work.Phase.SAVING_VENDOR to 5_000L), phases)

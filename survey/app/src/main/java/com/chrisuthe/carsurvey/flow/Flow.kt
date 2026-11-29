@@ -601,16 +601,20 @@ internal class Flow(
     // ---- export ----
 
     /** Why EXPORT is not for now, if it is not. */
-    val notNow: NotNow? get() = ExportGate.why(state, busy)
+    val notNow: NotNow? get() = ExportGate.why(state, busy, apps.reading)
 
     /** EXPORT, on Home. It ends nothing. */
     fun openExport() {
-        if (place != Place.Home) return
-        val no = notNow
-        message = no?.let { Words.notNow(it) }
-        if (no != null) return
+        if (place != Place.Home || refusesExport()) return
         export.afterPutBack = Restore.needed(original, live, sectionActive = false)
         if (export.afterPutBack) place = Place.PutBack else toExport()
+    }
+
+    /** Says why on Home, if it does. */
+    private fun refusesExport(): Boolean {
+        val no = notNow
+        message = no?.let { Words.notNow(it) }
+        return no != null
     }
 
     private fun toExport() {
@@ -1250,7 +1254,7 @@ internal class Flow(
     private fun leavePutBack(goOn: Boolean) {
         val next = goOn && export.afterPutBack
         export.afterPutBack = false
-        if (next) toExport() else place = Place.Home
+        if (next && !refusesExport()) toExport() else place = Place.Home
     }
 
     companion object {

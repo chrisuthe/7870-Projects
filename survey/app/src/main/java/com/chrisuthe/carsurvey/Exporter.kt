@@ -45,8 +45,8 @@ internal class Exporter(private val app: Context) : Exports, ExportUnit {
 
     override fun list(work: Work, onDone: (Contents?) -> Unit) = run(onDone) { job.list(work) }
 
-    override fun save(device: DeviceReading, vendor: Set<String>, work: Work, onDone: (SaveResult) -> Unit) =
-        run(onDone) { job.save(device, vendor, work).also { look() } }
+    override fun save(page: Contents, vendor: Set<String>, work: Work, onDone: (SaveResult) -> Unit) =
+        run(onDone) { job.save(page, vendor, work).also { look() } }
 
     override fun saveVendor(device: DeviceReading, main: SavedFile, names: Set<String>, work: Work, onDone: (VendorResult) -> Unit) =
         run(onDone) { job.saveVendor(device, main, names, work) }
@@ -94,7 +94,10 @@ internal class Exporter(private val app: Context) : Exports, ExportUnit {
     override fun vendorFiles(name: String): List<File> =
         app.packageManager.getApplicationInfo(name, 0).run { listOf(sourceDir) + splitSourceDirs.orEmpty() }.map { File(it) }
 
-    override fun input(uri: String): InputStream = resolver.openInputStream(Uri.parse(uri)) ?: throw IOException("no file")
+    /** The files in the own folder not through the provider, which may not know them. */
+    override fun input(uri: String): InputStream =
+        if (hasDownloads) resolver.openInputStream(Uri.parse(uri)) ?: throw IOException("no file")
+        else File(ownFolder(), Uri.parse(uri).lastPathSegment ?: throw IOException("no name")).inputStream()
 
     /** On a stick it must be there when it is pulled out. Another app may give a pipe, for which there is no such thing. */
     override fun output(uri: String): OutputStream {
@@ -102,6 +105,12 @@ internal class Exporter(private val app: Context) : Exports, ExportUnit {
         val isFile = file.statSize >= 0
         return ParcelFileDescriptor.AutoCloseOutputStream(file).let { if (isFile) SyncedStream(it) else it }
     }
+
+    /** Asked of the file itself: what its app says of it can be old, or 0 for not known. */
+    override fun length(uri: String): Long? = resolver.openFileDescriptor(Uri.parse(uri), "r")?.use { it.statSize }?.takeIf { it >= 0 }
+
+    /** The provider only gives what was written down. Downloads need neither. */
+    override val sharesRemembered: Boolean get() = !hasDownloads
 
     override fun delete(uri: String) {
         DocumentsContract.deleteDocument(resolver, Uri.parse(uri))

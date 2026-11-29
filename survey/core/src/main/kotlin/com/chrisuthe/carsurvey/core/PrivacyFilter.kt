@@ -98,8 +98,9 @@ class PrivacyFilter {
 
     /** [value] as it may be written: one that can be a person's, a phone's or a car's is masked. */
     fun propertyValue(value: String): String {
-        val car = CAR_CHARACTERS.findAll(value).any { run -> run.value.any { it in '0'..'9' } && run.value.any { it !in '0'..'9' } }
-        return if (car || ADDRESS in value || MANY_DIGITS in value) MASKED else value
+        fun mixed(run: MatchResult) = run.value.any { it in '0'..'9' } && run.value.any { it !in '0'..'9' }
+        val number = listOf(CAR_CHARACTERS, HEX_ADDRESS).any { it.findAll(value).any(::mixed) }
+        return if (number || ADDRESS in value || MANY_DIGITS in value) MASKED else value
     }
 
     private fun string(module: Int, code: Int, s: String?): String = when {
@@ -181,6 +182,7 @@ class PrivacyFilter {
 
     private companion object {
         val ADDRESS = Regex("([0-9A-Fa-f]{2}(:|-)){5}[0-9A-Fa-f]{2}")
+        val HEX_ADDRESS = Regex("[0-9A-Fa-f]{12,}")
         val MANY_DIGITS = Regex("[0-9]{15}")
 
         /** What a car's number (VIN) is written with, at least as many as it has. */

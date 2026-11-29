@@ -170,7 +170,7 @@ class ExportFilesTest {
         for (e in listOf(IOException(), FileNotFoundException())) {
             removed = 0
             assertEquals(CopyResult.FAILED, ExportFiles.copy(5, { content.inputStream() }, { throw e }, { removed++ }, work))
-            assertEquals("it was made for this", 1, removed)
+            assertEquals("nothing was written to it", 0, removed)
         }
         assertEquals(CopyResult.FAILED, ExportFiles.copy(5, { content.inputStream() }, { Full(0) }, { throw IOException() }, work))
     }
@@ -183,13 +183,19 @@ class ExportFilesTest {
 
     @Test fun `a file that is not there any more`() {
         assertEquals(CopyResult.GONE, copy(from = { throw FileNotFoundException("/private/x") }))
-        assertEquals(1, removed)
+        assertEquals(CopyResult.FAILED, copy(from = { throw IOException() }))
+        assertEquals("nothing was written to the place", 0, removed)
     }
 
     @Test fun `a copy that is stopped leaves nothing`() {
-        work.stopped = true
-        assertEquals(CopyResult.STOPPED, copy())
+        val stops = object : InputStream() {
+            override fun read(): Int = 1.also { work.stopped = true }
+        }
+        assertEquals(CopyResult.STOPPED, copy(from = { stops }))
         assertEquals(1, removed)
+        var opened = 0
+        assertEquals(CopyResult.STOPPED, ExportFiles.copy(5, { content.inputStream() }, { opened++; Full(0) }, { removed++ }, work))
+        assertEquals("one that was not begun touches nothing", listOf(0, 1), listOf(opened, removed))
     }
 
     // When it was last saved

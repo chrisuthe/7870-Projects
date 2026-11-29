@@ -5,6 +5,7 @@ import com.chrisuthe.carsurvey.core.DeviceParts
 import com.chrisuthe.carsurvey.core.Lack
 import com.chrisuthe.carsurvey.core.Part
 import com.chrisuthe.carsurvey.core.Restored
+import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.UsageNamed
 import com.chrisuthe.carsurvey.flow.ExportFlow.Page
 import org.junit.Assert.assertEquals
@@ -24,7 +25,7 @@ class ExportFlowTest : FlowRig() {
     private val maker = SavedFile("carsurvey-vendor-20261129-1405.zip", "content://x/2", 90 * mb)
     private val ms = Contents.Offer("com.syu.ms", 101 * mb + mb / 5)
 
-    private fun contents(usage: UsageNamed = UsageNamed.REPLACED, lacks: List<Lack> = emptyList(), vararg offers: Contents.Offer) = Contents(
+    private fun contents(usage: UsageNamed? = UsageNamed.REPLACED, lacks: List<Lack> = emptyList(), vararg offers: Contents.Offer) = Contents(
         listOf(
             Part.REPORT to 2_048L, Part.DEVICE to 900L, Part.STEPS to 40_000L, Part.EVENTS to 12 * mb + 400 * 1024, Part.USAGE to 10_240L,
         ),
@@ -32,7 +33,7 @@ class ExportFlowTest : FlowRig() {
     )
 
     private fun done(vendor: VendorResult = VendorResult.NotAsked, lacks: List<Lack> = emptyList(), early: List<Part> = emptyList()) =
-        SaveResult.Done(main, lacks, early, vendor)
+        SaveResult.Done(main, lacks, early, UsageNamed.REPLACED, vendor)
 
     private fun atList(c: Contents = contents()) {
         atHome()
@@ -53,25 +54,30 @@ class ExportFlowTest : FlowRig() {
     @Test fun `when it is not for now`() {
         atHome()
         val s = car.state!!
-        assertNull(ExportGate.why(s, busy = false))
-        assertNull("no engine, and it still saves what there is", ExportGate.why(null, busy = false))
-        assertNull("not connected", ExportGate.why(s.copy(connected = false, id = null), busy = false))
-        assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true), busy = false))
-        assertEquals(NotNow.HELD, ExportGate.why(s.copy(lockedOut = true), busy = false))
-        assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true, lockedOut = true, touching = true), busy = true))
-        assertEquals("a press is being made", NotNow.WATCHED, ExportGate.why(s.copy(open = true, touching = true), busy = false))
-        assertEquals(NotNow.WATCHED, ExportGate.why(s.copy(touching = true), busy = false))
-        assertEquals("what it waits for first", NotNow.WATCHED, ExportGate.why(s.copy(touching = true), busy = true))
-        assertEquals(NotNow.ENDING, ExportGate.why(s, busy = true))
-        assertEquals(NotNow.ENDING, ExportGate.why(null, busy = true))
+        assertNull(ExportGate.why(s, busy = false, reading = false))
+        assertNull("no engine, and it still saves what there is", ExportGate.why(null, busy = false, reading = false))
+        assertNull("not connected", ExportGate.why(s.copy(connected = false, id = null), busy = false, reading = false))
+        assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true), busy = false, reading = false))
+        assertEquals(NotNow.HELD, ExportGate.why(s.copy(lockedOut = true), busy = false, reading = false))
+        assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true, lockedOut = true, touching = true), busy = true, reading = false))
+        assertEquals("a press is being made", NotNow.WATCHED, ExportGate.why(s.copy(open = true, touching = true), busy = false, reading = false))
+        assertEquals(NotNow.WATCHED, ExportGate.why(s.copy(touching = true), busy = false, reading = false))
+        assertEquals("what it waits for first", NotNow.WATCHED, ExportGate.why(s.copy(touching = true), busy = true, reading = false))
+        assertEquals(NotNow.ENDING, ExportGate.why(s, busy = true, reading = false))
+        assertEquals(NotNow.ENDING, ExportGate.why(null, busy = true, reading = false))
+        assertEquals(NotNow.READING, ExportGate.why(s, busy = false, reading = true))
+        assertEquals(NotNow.READING, ExportGate.why(null, busy = false, reading = true))
+        assertEquals(NotNow.ENDING, ExportGate.why(s, busy = true, reading = true))
+        assertEquals(NotNow.WATCHED, ExportGate.why(s.copy(touching = true), busy = false, reading = true))
+        assertEquals(NotNow.HELD, ExportGate.why(s.copy(open = true), busy = false, reading = true))
     }
 
     @Test fun `then a tap says why, on Home`() {
         atHome()
         for ((change, words) in listOf<Pair<() -> Unit, String>>(
             { car.set(open = true) } to Words.HELD,
-            { car.state = car.state!!.copy(open = false, touching = true) } to "The last press is still being watched. Wait a moment, then tap EXPORT again.",
-            { car.set(section = cur) } to "The recording is still ending. Wait a moment, then tap EXPORT again.",
+            { car.state = car.state!!.copy(open = false, touching = true) } to "The last press is still being watched. Wait a moment, then tap again.",
+            { car.set(section = cur) } to "The recording is still ending. Wait a moment, then tap again.",
         )) {
             change()
             flow.openExport()
@@ -83,6 +89,107 @@ class ExportFlowTest : FlowRig() {
         flow.openExport()
         assertEquals(Place.Export, flow.place)
         assertNull(flow.message)
+    }
+
+    @Test fun `not while it is read which apps were used`() {
+        usage.allowed = true
+        atHome()
+        flow.open(SectionId.APPS); flow.apps.read(); flow.home()
+        flow.openExport()
+        assertEquals(Place.Home, flow.place)
+        assertEquals("It is still being read which apps were used. Wait a moment, then tap again.", flow.message)
+        assertEquals(0, exports.lists)
+        usage.done!!(UsageResult.Saved(1, cut = false))
+        flow.openExport()
+        assertEquals(Place.Export, flow.place)
+    }
+
+    @Test fun `after the page that asks for the setting it is asked again`() {
+        for (goOn in listOf({ flow.goOnWithout() }, { flow.saidSo() })) {
+            atHome()
+            chosen(h)
+            flow.openExport()
+            assertEquals(Place.PutBack, flow.place)
+            car.set(open = true)
+            val lists = exports.lists
+            goOn()
+            assertEquals(Place.Home, flow.place)
+            assertEquals(Words.HELD, flow.message)
+            assertEquals("nothing is begun", lists, exports.lists)
+            assertFalse(e.afterPutBack)
+            car.set(open = false)
+            flow.update()
+            id(l)
+        }
+    }
+
+    @Test fun `and before anything is saved, also when it is tried again`() {
+        atList()
+        car.set(open = true)
+        e.save()
+        assertEquals(0, exports.saves.size)
+        assertEquals(Page.LIST, e.page)
+        assertTrue(text(), Words.HELD in text())
+        car.set(open = false)
+        e.save()
+        assertEquals(1, exports.saves.size)
+        exports.saved!!(SaveResult.Failed)
+        car.state = car.state!!.copy(touching = true)
+        e.again()
+        assertEquals(1, exports.saves.size)
+        assertEquals(Page.FAILED, e.page)
+        assertTrue(text(), "The last press is still being watched. Wait a moment, then tap again." in text())
+        car.state = car.state!!.copy(touching = false)
+        e.again()
+        assertEquals(2, exports.saves.size)
+        assertFalse(text(), "watched" in text())
+        exports.saved!!(SaveResult.Stopped)
+        assertFalse("it is said once", "watched" in text())
+    }
+
+    // What was shown has changed
+
+    @Test fun `if what the page said of the app names is not so any more, it looks anew`() {
+        val shown = contents(UsageNamed.REPLACED, emptyList(), ms)
+        atList(shown)
+        e.tick("com.syu.ms")
+        e.save()
+        assertEquals("what they saw is what is compared", listOf(shown), exports.pages)
+        exports.saved!!(SaveResult.Changed)
+        assertEquals(Page.LOOKING, e.page)
+        assertEquals(2, exports.lists)
+        assertFalse(exports.work!!.stopped)
+        exports.listed!!(contents(UsageNamed.ALL, emptyList(), ms))
+        assertEquals(Page.LIST, e.page)
+        assertTrue(text(), "Something changed. Look at the list again, then tap SAVE." in text())
+        assertTrue(text(), "(with all app names)" in text())
+        assertEquals("what they ticked stays", setOf("com.syu.ms"), e.ticked)
+        e.save()
+        assertEquals(UsageNamed.ALL, exports.pages.last().usage)
+        assertFalse(text(), "Something changed" in text())
+        exports.saved!!(SaveResult.Stopped)
+        assertFalse("it was said", "Something changed" in text())
+    }
+
+    @Test fun `a tick for what is not offered any more is gone`() {
+        atList(contents(offers = arrayOf(ms)))
+        e.tick("com.syu.ms")
+        e.save()
+        exports.saved!!(SaveResult.Changed)
+        exports.listed!!(contents(UsageNamed.ALL))
+        assertEquals(emptySet<String>(), e.ticked)
+    }
+
+    @Test fun `what was saved says of the app names what is inside`() {
+        for ((u, words) in listOf(UsageNamed.ALL to "Which apps were used (with all app names)", UsageNamed.UNKNOWN to "Which apps were used (may have app names)")) {
+            atHome(); flow.openExport(); exports.listed!!(contents()); e.save()
+            exports.saved!!(done().copy(usage = u))
+            assertTrue(text(), "Inside: $words." in text())
+            flow.back()
+        }
+        atHome(); flow.openExport(); exports.listed!!(contents(usage = null)); e.save()
+        exports.saved!!(done().copy(usage = null))
+        assertFalse(text(), "Which apps" in text())
     }
 
     @Test fun `not while a section is being started, and from nowhere else`() {
@@ -334,6 +441,7 @@ class ExportFlowTest : FlowRig() {
         exports.saved!!(SaveResult.Failed)
         assertEquals(Page.FAILED, e.page)
         assertTrue(text(), "It could not be saved. Storage may be full." in text())
+        assertFalse("nothing is claimed of what is left", "left" in text())
         e.again()
         assertEquals(Page.WORKING, e.page)
         assertEquals(listOf(setOf("com.syu.ms"), setOf("com.syu.ms")), exports.saves)
@@ -426,14 +534,116 @@ class ExportFlowTest : FlowRig() {
         assertEquals(listOf(main), shown)
         assertNull(e.note)
         e.share(main) { shown += it }
-        exports.there!!(false)
-        assertEquals(1, shown.size)
-        assertTrue(text(), "That file is not there any more. Save it again." in text())
-        e.share(main) { shown += it }
         assertNull("said until the next thing is done", e.note)
         exports.there!!(true)
         e.noApp()
         assertTrue(text(), "This unit has no app for that." in text())
+    }
+
+    private fun saysSaved() = listOf("Saved:", "Downloads folder", "Upload this", "Inside:").filter { it in text() }
+
+    @Test fun `of a file that is not there any more nothing is said but that, and it can be saved again`() {
+        atDone(done(lacks = listOf(Lack(Part.STEPS, null))))
+        assertEquals(listOf("Saved:", "Downloads folder", "Upload this", "Inside:"), saysSaved())
+        assertEquals(emptySet<SavedFile>(), e.gone)
+        e.saveAgain()
+        assertEquals("not while it is there", Page.DONE, e.page)
+        e.share(main) { shown += it }
+        exports.there!!(false)
+        assertEquals(0, shown.size)
+        assertTrue(text(), "That file is not there any more. Save it again." in text())
+        assertEquals(emptyList<String>(), saysSaved())
+        assertFalse("nor what it lacked", "What you did" in text())
+        assertEquals(setOf(main), e.gone)
+        e.share(main) { shown += it }; e.copy(main) { shown += it }
+        assertEquals("there is nothing to share", 1, exports.asked)
+        assertTrue(text(), "That file is not there any more." in text())
+        e.saveAgain()
+        assertEquals(Page.LOOKING, e.page)
+        assertEquals(2, exports.lists)
+        assertEquals(emptySet<SavedFile>(), e.gone)
+        assertNull(e.done)
+        assertEquals(emptySet<String>(), e.ticked)
+        exports.listed!!(contents())
+        assertEquals(Page.LIST, e.page)
+        assertFalse(text(), "not there any more" in text())
+    }
+
+    @Test fun `the unit maker's file beside it keeps its own`() {
+        atDone(done(VendorResult.Saved(maker)))
+        e.copy(main) { shown += it }
+        exports.there!!(false)
+        assertTrue(text(), "The unit maker's files are still there: ${maker.name}, 90.0 MB" in text())
+        assertFalse(text(), main.name in text() || "Saved" in text() || "Downloads" in text())
+        assertTrue(text(), "Do not post them publicly." in text())
+        e.share(maker) { shown += it }
+        exports.there!!(true)
+        assertEquals(listOf(maker), shown)
+        assertEquals("that the other is gone is still so", setOf(main), e.gone)
+        assertTrue(text(), "That file is not there any more." in text())
+    }
+
+    @Test fun `and the other way round`() {
+        atDone(done(VendorResult.Saved(maker)))
+        e.share(maker) { shown += it }
+        exports.there!!(false)
+        assertTrue(text(), "The unit maker's file is not there any more. Save it again." in text())
+        assertTrue(text(), "Saved: ${main.name}" in text() && maker.name !in text())
+        e.share(main) { shown += it }
+        exports.there!!(true)
+        assertEquals(listOf(main), shown)
+        e.saveAgain()
+        assertEquals(Page.LOOKING, e.page)
+    }
+
+    @Test fun `a copy whose file is gone says the same`() {
+        atDone()
+        e.copy(main) {}
+        exports.there!!(true)
+        e.placed("content://usb/1")
+        exports.copied!!(CopyResult.GONE)
+        assertEquals(setOf(main), e.gone)
+        assertEquals(emptyList<String>(), saysSaved())
+    }
+
+    @Test fun `the unit maker's files that failed are not tried alone without the first file`() {
+        atDone(done(VendorResult.Failed))
+        assertTrue(e.mayTryAgain)
+        e.share(main) {}
+        exports.there!!(false)
+        assertFalse(e.mayTryAgain)
+        assertFalse(text(), "could not be saved" in text())
+    }
+
+    @Test fun `the answer counts only while that file's page is shown`() {
+        atDone(done(VendorResult.Failed))
+        for (there in listOf(true, false)) {
+            e.share(main) { shown += it }
+            val late = exports.there!!
+            e.again()
+            assertEquals(Page.WORKING, e.page)
+            late(there)
+            assertEquals(0, shown.size)
+            assertEquals(Page.WORKING, e.page)
+            exports.vendorSaved!!(VendorResult.Failed)
+            late(there)
+            assertEquals("nor after that", 0, shown.size)
+            assertEquals(emptySet<SavedFile>(), e.gone)
+        }
+        e.share(main) { shown += it }
+        exports.there!!(true)
+        assertEquals("and the next one is asked", listOf(main), shown)
+    }
+
+    @Test fun `one that cannot be shared is named with its folder, and can be copied`() {
+        exports.folder = "Android/data/com.chrisuthe.carsurvey/files/Download"
+        atDone(done().copy(main = main.copy(shareable = false)))
+        assertTrue(text(), "Saved: ${main.name}" in text())
+        assertTrue(text(), "It is in the folder Android/data/com.chrisuthe.carsurvey/files/Download of the unit's storage. Copy it from there with a file app." in text())
+        e.share(main.copy(shareable = false)) { shown += it }
+        assertEquals("no SHARE", 0, exports.asked)
+        e.copy(main.copy(shareable = false)) { shown += it }
+        assertEquals(1, exports.asked)
     }
 
     @Test fun `an answer that comes after the page was left shows nothing`() {
@@ -489,6 +699,7 @@ class ExportFlowTest : FlowRig() {
             assertEquals(r == CopyResult.STOPPED, exports.work!!.stopped)
             exports.copied!!(r)
             assertEquals(Page.DONE, e.page)
+            assertEquals(r == CopyResult.GONE, e.gone.isNotEmpty())
             if (words != null) assertTrue("$words\n${text()}", words in text()) else assertNull(e.note)
             flow.back()
         }

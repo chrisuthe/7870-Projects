@@ -14,8 +14,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.concurrent.atomic.AtomicLong
 
-/** A file that the tester has now. */
-internal data class SavedFile(val name: String, val uri: String, val bytes: Long)
+/** A file that the tester has now. One that is not [shareable] cannot be given to another app from here. */
+internal data class SavedFile(val name: String, val uri: String, val bytes: Long, val shareable: Boolean = true)
 
 /** Something long that is done on the export's thread, as the screen sees it. */
 internal class Work {
@@ -119,15 +119,21 @@ internal object ExportFiles {
         }
     }
 
-    /** The same for a copy, whose place was made by somebody else: [remove] is asked to take away what was written. */
+    /**
+     * The same for a copy, whose place the tester chose: it may have been there before, so that [remove] is only asked
+     * to take it away once it was begun to be written to.
+     */
     fun copy(bytes: Long, from: () -> InputStream, to: () -> OutputStream, remove: () -> Unit, work: Work): CopyResult {
+        var begun = false
         val result = try {
             val input = try { from() } catch (_: FileNotFoundException) { null }
-            if (input == null) CopyResult.GONE else input.use { to().use { out -> copied(it, out, bytes, work) } }
+            if (input == null) CopyResult.GONE else input.use {
+                if (work.stopped) CopyResult.STOPPED else to().also { begun = true }.use { out -> copied(it, out, bytes, work) }
+            }
         } catch (_: Throwable) {
             CopyResult.FAILED
         }
-        if (result != CopyResult.COPIED) runCatching { remove() }
+        if (begun && result != CopyResult.COPIED) runCatching { remove() }
         return result
     }
 

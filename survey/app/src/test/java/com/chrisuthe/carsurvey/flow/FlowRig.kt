@@ -149,6 +149,7 @@ abstract class FlowRig {
         var lists = 0
         var asked = 0
         val saves = ArrayList<Set<String>>()
+        val pages = ArrayList<Contents>()
         val vendors = ArrayList<Pair<SavedFile, Set<String>>>()
         val copies = ArrayList<Pair<SavedFile, String>>()
         val discarded = ArrayList<String>()
@@ -161,8 +162,9 @@ abstract class FlowRig {
 
         override fun list(work: Work, onDone: (Contents?) -> Unit) { lists++; this.work = work; listed = onDone }
 
-        override fun save(device: DeviceReading, vendor: Set<String>, work: Work, onDone: (SaveResult) -> Unit) {
+        override fun save(page: Contents, vendor: Set<String>, work: Work, onDone: (SaveResult) -> Unit) {
             saves += vendor
+            pages += page
             this.work = work
             saved = onDone
         }

@@ -10,6 +10,7 @@ import android.os.Build
 import android.util.DisplayMetrics
 import android.view.Display
 import com.chrisuthe.carsurvey.core.DeviceParts
+import com.chrisuthe.carsurvey.core.Masks
 import com.chrisuthe.carsurvey.core.PrivacyFilter
 import com.chrisuthe.carsurvey.core.Stopped
 import com.chrisuthe.carsurvey.core.UnitProperties
@@ -28,15 +29,22 @@ internal class DeviceInfo(private val app: Context) {
 
     fun read(stopped: () -> Boolean): DeviceReading {
         val parts = DeviceParts()
+        val masks = Masks()
         var packages = emptyList<VendorPackage>()
         parts.part("app") { own().let { mapOf("version" to it.versionName, "code" to codeOf(it)) } }
-        parts.part("build") { build() }
+        parts.part("build") { build(masks) }
         parts.part("display") { display() }
         parts.part("packages") {
             packages = packages(stopped)
             packages.map { it.facts() }
         }
-        parts.part("properties") { properties().let { mapOf("masked" to it.masked, "leftOut" to it.leftOut, "values" to it.values) } }
+        var properties = 0
+        parts.part("properties") {
+            val p = properties()
+            properties = p.masked
+            mapOf("leftOut" to p.leftOut, "values" to p.values)
+        }
+        parts.part("masked") { masks.count + packages.count { it.masked } + properties }
         parts.part("cameras") { cameras() }
         parts.part("audioOutputs") { audio().getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type } }
         parts.part("volumes") { STREAMS.mapValues { (_, s) -> mapOf("now" to audio().getStreamVolume(s), "max" to audio().getStreamMaxVolume(s)) } }
@@ -52,12 +60,12 @@ internal class DeviceInfo(private val app: Context) {
 
     private fun said(s: String?): String? = s?.let { filter.propertyValue(it) }
 
-    private fun build(): Map<String, Any?> = linkedMapOf(
-        "MODEL" to said(Build.MODEL), "BRAND" to said(Build.BRAND), "MANUFACTURER" to said(Build.MANUFACTURER), "DEVICE" to said(Build.DEVICE),
-        "PRODUCT" to said(Build.PRODUCT), "BOARD" to said(Build.BOARD), "HARDWARE" to said(Build.HARDWARE), "DISPLAY" to said(Build.DISPLAY),
-        "ID" to said(Build.ID), "TYPE" to said(Build.TYPE), "TAGS" to said(Build.TAGS), "TIME" to Build.TIME,
-        "SUPPORTED_ABIS" to Build.SUPPORTED_ABIS.map { said(it) }, "RELEASE" to said(Build.VERSION.RELEASE), "SDK_INT" to Build.VERSION.SDK_INT,
-        "INCREMENTAL" to said(Build.VERSION.INCREMENTAL), "SECURITY_PATCH" to said(Build.VERSION.SECURITY_PATCH),
+    private fun build(masks: Masks): Map<String, Any?> = linkedMapOf(
+        "MODEL" to masks.of(Build.MODEL), "BRAND" to masks.of(Build.BRAND), "MANUFACTURER" to masks.of(Build.MANUFACTURER), "DEVICE" to masks.of(Build.DEVICE),
+        "PRODUCT" to masks.of(Build.PRODUCT), "BOARD" to masks.of(Build.BOARD), "HARDWARE" to masks.of(Build.HARDWARE), "DISPLAY" to masks.of(Build.DISPLAY),
+        "ID" to masks.of(Build.ID), "TYPE" to masks.of(Build.TYPE), "TAGS" to masks.of(Build.TAGS), "TIME" to Build.TIME,
+        "SUPPORTED_ABIS" to Build.SUPPORTED_ABIS.map { masks.of(it) }, "RELEASE" to masks.of(Build.VERSION.RELEASE), "SDK_INT" to Build.VERSION.SDK_INT,
+        "INCREMENTAL" to masks.of(Build.VERSION.INCREMENTAL), "SECURITY_PATCH" to masks.of(Build.VERSION.SECURITY_PATCH),
     )
 
     private fun buildLine() =

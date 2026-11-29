@@ -112,6 +112,23 @@ class ExportRulesTest {
         assertFalse(none.toString(), "sha256" in none || "same" in none)
     }
 
+    @Test fun `a version that can be one unit's number is masked, there and in the report`() {
+        val p = VendorPackage("com.syu.ms", "1G6DV57P090123456", 12, 34, ours, null, 5, 6)
+        assertEquals("<masked>", p.facts()["version"])
+        assertEquals("<masked>", p.apk()!!.version)
+        assertEquals(true, p.masked)
+        assertEquals(false, pkg("com.syu.ms").masked)
+        assertEquals("1.2.20230815", VendorPackage("com.syu.ms", "1.2.20230815", 1, 1, ours, null, 5, 6).facts()["version"])
+    }
+
+    @Test fun `what is masked is counted`() {
+        val m = Masks()
+        assertEquals(listOf("a", null, "<masked>", "<masked>"), listOf("a", null, "00:1a:2b:3c:4d:5e", "123456789012345").map { m.of(it) })
+        assertEquals(2, m.count)
+        assertEquals("once more for each time", "<masked>", m.of("123456789012345"))
+        assertEquals(3, m.count)
+    }
+
     @Test fun `the report compares only what there is a hash of`() {
         assertEquals(VendorApk("com.syu.ms", "1.2", ours), pkg("com.syu.ms", ours).apk())
         assertNull(pkg("com.syu.ms", null, "IOException").apk())

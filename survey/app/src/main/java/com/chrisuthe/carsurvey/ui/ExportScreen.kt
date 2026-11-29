@@ -28,17 +28,20 @@ internal class ExportScreen(host: MainActivity) : PageScreen(host) {
             ExportFlow.Page.DONE -> Page(
                 TITLE, body,
                 list = (export.done?.vendor as? VendorResult.Saved)?.let { v ->
-                    listOf(share("SHARE THE UNIT MAKER'S FILES", v.file)) + copy("COPY THE UNIT MAKER'S FILES", v.file)
+                    share("SHARE THE UNIT MAKER'S FILES", v.file) + copy("COPY THE UNIT MAKER'S FILES", v.file)
                 }.orEmpty() + listOfNotNull(btn("TRY AGAIN") { export.again() }.takeIf { export.mayTryAgain }),
-                primary = export.done?.main?.let { listOf(share("SHARE", it, Look.PRIMARY)) + copy("SAVE A COPY", it) }.orEmpty(),
+                primary = listOfNotNull(primary("SAVE AGAIN") { export.saveAgain() }.takeIf { export.gone.isNotEmpty() }) +
+                    export.done?.main?.let { share("SHARE", it, if (export.gone.isEmpty()) Look.PRIMARY else Look.PLAIN) + copy("SAVE A COPY", it) }.orEmpty(),
                 others = listOf(home),
             )
         }
     }
 
-    private fun share(label: String, file: SavedFile, look: Look = Look.PLAIN) = btn(label, look) { export.share(file) { host.share(it) } }
+    private fun share(label: String, file: SavedFile, look: Look = Look.PLAIN) =
+        listOf(btn(label, look) { export.share(file) { host.share(it) } }).filter { file.shareable && file !in export.gone }
 
-    private fun copy(label: String, file: SavedFile) = listOf(btn(label) { export.copy(file) { host.choosePlace(it) } }).filter { host.canChoosePlace }
+    private fun copy(label: String, file: SavedFile) =
+        listOf(btn(label) { export.copy(file) { host.choosePlace(it) } }).filter { host.canChoosePlace && file !in export.gone }
 
     private companion object {
         const val TITLE = "Export"

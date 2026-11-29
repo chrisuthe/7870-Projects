@@ -26,15 +26,28 @@ class DeviceParts private constructor(private val parts: LinkedHashMap<String, S
     fun copy() = DeviceParts(LinkedHashMap(parts), ArrayList(failed))
 }
 
+/** Masks what is read of the unit, and counts it. */
+class Masks {
+    var count = 0
+        private set
+
+    private val filter = PrivacyFilter()
+
+    fun of(value: String?): String? = value?.let { v -> filter.propertyValue(v).also { if (it != v) count++ } }
+}
+
 /** One package of the unit's own software. [sha256] is null if it could not be made, and then there is an [error]. */
 class VendorPackage(
     val name: String, private val version: String, private val code: Long, private val bytes: Long, private val sha256: String?,
     val error: String?, private val firstMs: Long, private val lastMs: Long,
 ) {
+    /** Whether its version is. */
+    val masked: Boolean get() = shown != version
+    private val shown = PrivacyFilter().propertyValue(version)
     private val same: Boolean? get() = sha256?.let { VendorHashes.same(name, it) }
 
     /** For device.json. */
-    fun facts(): Map<String, Any?> = linkedMapOf<String, Any?>("name" to name, "version" to version, "code" to code, "bytes" to bytes).also { f ->
+    fun facts(): Map<String, Any?> = linkedMapOf<String, Any?>("name" to name, "version" to shown, "code" to code, "bytes" to bytes).also { f ->
         if (sha256 != null) {
             f["sha256"] = sha256
             f["same"] = same
@@ -46,7 +59,7 @@ class VendorPackage(
     }
 
     /** For the report, if there is a hash to compare. */
-    fun apk(): VendorApk? = sha256?.let { VendorApk(name, version, it) }
+    fun apk(): VendorApk? = sha256?.let { VendorApk(name, shown, it) }
 
     companion object {
         private val VENDOR = listOf("com.syu.", "com.fyt.")
