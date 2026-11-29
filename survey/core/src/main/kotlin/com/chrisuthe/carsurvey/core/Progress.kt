@@ -61,6 +61,11 @@ class Progress(private val file: File) {
         }
     }
 
+    /** Whether the last save worked. Never waits for the disk. */
+    @Volatile
+    var saving = true
+        private set
+
     val problems: List<String> get() = synchronized(lock) { problemSet.toList() }
 
     fun mark(section: SectionId, stepId: String, outcome: Outcome, answers: Map<String, String>) = changed {
@@ -148,8 +153,10 @@ class Progress(private val file: File) {
                 problemSet.add("progress: ${t.javaClass.simpleName}")
             }
             moveIn(part)
+            saving = true
             (if (part == tmp1) tmp2 else tmp1).delete() // a leftover that was the only good copy until now
         } catch (t: Throwable) {
+            saving = false
             problemSet.add("progress: ${t.javaClass.simpleName}")
         }
     }

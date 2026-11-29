@@ -56,6 +56,25 @@ class ProgressTest {
         assertEquals(emptyList<String>(), q.problems)
     }
 
+    @Test fun `saving says whether the last save worked`() {
+        val dir = File(tmp.root, "later")
+        val p = Progress(File(dir, "progress"))
+        assertTrue(p.saving)
+        p.mark(run, "a", Outcome.DONE, emptyMap())
+        assertFalse(p.saving)
+        dir.mkdirs()
+        assertFalse("nothing was saved yet", p.saving)
+        p.mark(run, "b", Outcome.DONE, emptyMap())
+        assertTrue(p.saving)
+        assertEquals(1, p.problems.size)
+        dir.deleteRecursively()
+        p.seenId(run, 5)
+        assertFalse("a second time", p.saving)
+        dir.mkdirs()
+        p.originalId = 5
+        assertTrue(p.saving)
+    }
+
     @Test fun `a lost original is never replaced, also on disk`() {
         val p = Progress(file)
         assertFalse(p.originalLost)

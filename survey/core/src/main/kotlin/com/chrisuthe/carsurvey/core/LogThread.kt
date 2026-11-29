@@ -5,6 +5,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+/** What is wrong with the recording now. */
+enum class Trouble {
+    /** Values or steps do not reach the disk, or did not just now. */
+    NOT_WRITTEN,
+
+    /** Raw frames are left out, or were just now. */
+    DETAILS_LOST,
+}
+
 /**
  * The one thread that touches [log], behind a bounded queue. Only [close] and [drained] wait for anything: the
  * lock is only ever held for moving something in or out of the queue, never across the disk. Lines carry
@@ -29,6 +38,12 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
     @Volatile
     private var logProblems: List<String> = emptyList()
 
+    @Volatile
+    private var droppedMs: Long? = null
+
+    @Volatile
+    private var droppedRawMs: Long? = null
+
     // Only used on the thread.
     private var lastMs = 0L
     private var newSinceMs: Long? = null
@@ -42,6 +57,17 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         get() = lock.withLock {
             own + dropped.map { (kind, n) -> "dropped $n ${kind.label}: storage too slow" } + logProblems
         }.toList()
+
+    /** What is wrong now. Waits for nothing. */
+    val trouble: Set<Trouble>
+        get() {
+            val now = clock.elapsedMs()
+            fun recent(at: Long?) = at != null && now - at < RECENT_MS
+            return setOfNotNull(
+                Trouble.NOT_WRITTEN.takeIf { log.failing || recent(droppedMs) },
+                Trouble.DETAILS_LOST.takeIf { log.rawStopped || recent(droppedRawMs) },
+            )
+        }
 
     fun event(r: Record) {
         val kind = when (r) {
@@ -99,6 +125,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         }
         if (queue.size >= room) {
             dropped.merge(kind, 1L, Long::plus)
+            if (kind == Kind.RAW) droppedRawMs = clock.elapsedMs() else droppedMs = clock.elapsedMs()
             return false
         }
         queue.addLast(Item(clock.elapsedMs(), clock.wallMs(), write))
@@ -155,6 +182,9 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         /** A kill may cost 2 s of what was recorded: this leaves time for the polling and for the disk. */
         const val FLUSH_MS = 1_500L
         const val POLL_MS = 50L
+
+        /** How long something that was dropped is trouble. */
+        const val RECENT_MS = 10_000L
     }
 }
 

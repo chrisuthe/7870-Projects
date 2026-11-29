@@ -99,6 +99,111 @@ class LogThreadTest {
         assertEquals(2, lines("events.jsonl").size)
     }
 
+    /** Open, but nothing can be written to it, as on a full disk. */
+    private class Full(file: File, private val full: () -> Boolean) : FileOutputStream(file, true) {
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (full()) throw IOException("no space")
+            super.write(b, off, len)
+        }
+    }
+
+    @Volatile private var full = false
+    @Volatile private var free = Long.MAX_VALUE
+
+    private fun fullable(cap: Long = 1L shl 40, min: Long = 0L): LogThread {
+        val events = EventLog(dir, { free }, cap, min) { Full(it) { full } }
+        return LogThread(events, clock).also { made = it }
+    }
+
+    private fun LogThread.settle() { assertTrue(drained(5_000)) }
+
+    @Test fun `trouble is there while a step or a value cannot be written, and gone once it can`() {
+        var n = 0
+        for (write in listOf<LogThread.() -> Unit>({ step("s", StepKind.TAP, "") }, { event(value(v = n++)) })) {
+            val l = fullable()
+            assertEquals(emptySet<Trouble>(), l.trouble)
+            l.write(); l.settle()
+            assertEquals(emptySet<Trouble>(), l.trouble)
+            full = true
+            l.write(); l.settle()
+            assertEquals(setOf(Trouble.NOT_WRITTEN), l.trouble)
+            clock.advance(60_000)
+            assertEquals("nothing was written since", setOf(Trouble.NOT_WRITTEN), l.trouble)
+            l.settle() // opened again or not, nothing reached the disk
+            assertEquals(setOf(Trouble.NOT_WRITTEN), l.trouble)
+            l.write(); l.settle()
+            assertEquals("still full, though it can be opened", setOf(Trouble.NOT_WRITTEN), l.trouble)
+            clock.advance(1_000)
+            full = false
+            l.write(); l.settle()
+            assertEquals(emptySet<Trouble>(), l.trouble)
+            full = true
+            clock.advance(1_000)
+            l.write(); l.settle()
+            assertEquals("a second time", setOf(Trouble.NOT_WRITTEN), l.trouble)
+            full = false
+            clock.advance(1_000)
+            l.write(); l.settle()
+            assertTrue(l.close(5_000))
+        }
+    }
+
+    @Test fun `one file that fails is trouble, though the other is written`() {
+        val events = EventLog(dir, { Long.MAX_VALUE }, 1L shl 40, 0L) { f -> Full(f) { f.name == "events.jsonl" } }
+        val l = LogThread(events, clock).also { made = it }
+        l.event(value()); l.settle()
+        l.step("s", StepKind.TAP, ""); l.settle()
+        assertEquals(setOf(Trouble.NOT_WRITTEN), l.trouble)
+    }
+
+    @Test fun `dropped values and steps are trouble for 10 s`() {
+        val l = stuck(2)
+        repeat(3) { l.event(value(v = it)) }
+        assertEquals(setOf(Trouble.NOT_WRITTEN), l.trouble)
+        clock.advance(9_999)
+        assertEquals(setOf(Trouble.NOT_WRITTEN), l.trouble)
+        clock.advance(1)
+        assertEquals(emptySet<Trouble>(), l.trouble)
+        repeat(3_000) { l.step("s", StepKind.TAP, "") }
+        assertEquals(setOf(Trouble.NOT_WRITTEN), l.trouble)
+    }
+
+    @Test fun `dropped raw frames are lost details for 10 s`() {
+        val l = stuck(5)
+        repeat(5) { l.event(raw()) }
+        assertEquals(setOf(Trouble.DETAILS_LOST), l.trouble)
+        clock.advance(10_000)
+        assertEquals(emptySet<Trouble>(), l.trouble)
+    }
+
+    @Test fun `raw frames that the limits stop are lost details, as long as they are`() {
+        val l = fullable(min = 100)
+        l.event(raw()); l.settle()
+        assertEquals(emptySet<Trouble>(), l.trouble)
+        free = 99
+        clock.advance(1_000)
+        l.event(raw()); l.settle()
+        assertEquals(setOf(Trouble.DETAILS_LOST), l.trouble)
+        clock.advance(60_000)
+        assertEquals(setOf(Trouble.DETAILS_LOST), l.trouble)
+        free = 100
+        l.event(raw()); l.settle()
+        assertEquals(emptySet<Trouble>(), l.trouble)
+        assertTrue(l.close(5_000))
+        val m = fullable(cap = 1)
+        repeat(2) { m.event(raw()) }
+        m.settle()
+        clock.advance(60_000)
+        assertEquals(setOf(Trouble.DETAILS_LOST), m.trouble)
+    }
+
+    @Test fun `trouble is told without waiting for a stuck disk`() {
+        val l = stuck(100)
+        val done = thread(isDaemon = true) { l.trouble }
+        done.join(5_000)
+        assertFalse("a caller waited for the disk", done.isAlive)
+    }
+
     @Test fun `no call waits for a stuck disk`() {
         val l = stuck(100)
         val done = thread(isDaemon = true) {

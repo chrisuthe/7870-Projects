@@ -72,6 +72,8 @@ object Report {
 
     private fun SectionId.isRun() = value.startsWith("run:")
 
+    private fun unknown(progress: Progress) = if (progress.originalLost) "lost" else "not seen"
+
     private fun idText(id: Int): String {
         val name = Profiles.forId(id)?.let { " [${it.name}]" } ?: ""
         return "$id (base ${id and 0xFFFF}, type ${id ushr 16})$name"
@@ -99,7 +101,7 @@ object Report {
         val mayNot = "WARNING: the original CAN setting may not have been put back."
         val head: String
         if (orig == null) {
-            if (runs.none { progress.idsSeen(it).isNotEmpty() }) return
+            if (!progress.originalLost && runs.none { progress.idsSeen(it).isNotEmpty() }) return
             head = mayNot
         } else if (now != null) {
             if (now == orig) return
@@ -115,7 +117,7 @@ object Report {
             } else mayNot
         }
         line(head)
-        line("Original id: " + (orig?.let { idText(it) } ?: "not seen"))
+        line("Original id: " + (orig?.let { idText(it) } ?: unknown(progress)))
         if (orig != null && now != null) line("Current id: " + idText(now))
         line("")
     }
@@ -143,7 +145,7 @@ object Report {
     private fun Doc.canSettings(
         progress: Progress, survey: Survey, device: DeviceFacts, sections: List<SectionId>, hasOutcome: (SectionId) -> Boolean,
     ) {
-        line("Original: " + (progress.originalId?.let { idText(it) } ?: "not seen"))
+        line("Original: " + (progress.originalId?.let { idText(it) } ?: unknown(progress)))
         if (device.ids.isNotEmpty()) line("Reported by the box now: " + device.ids.joinToString(", ") { idText(it) })
         val raw = progress.rawIncluded
         for (s in sections.filter { it.isRun() }) {

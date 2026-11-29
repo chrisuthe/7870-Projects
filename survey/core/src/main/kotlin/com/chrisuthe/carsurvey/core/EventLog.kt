@@ -42,13 +42,19 @@ class EventLog internal constructor(
     private val steps = Sink("steps.jsonl", "steps")
     private val lastValues = HashMap<Long, Record.Value>()
     private var closed = false
-    private var rawCapped = false
+    @Volatile private var rawCapped = false
     private var lowStorageReported = false
-    private var lowStorage = false
+    @Volatile private var lowStorage = false
     private var lastFreeAskMs: Long? = null
 
     /** A snapshot: one line per problem, never a path or an exception message. */
     val problems: List<String> get() = synchronized(lock) { problemLines.toList() }
+
+    /** What could not be written since it last could, in either file. Never waits for the disk. */
+    internal val failing: Boolean get() = events.failing || steps.failing
+
+    /** Whether the limits stop raw frames. Never waits for the disk. */
+    internal val rawStopped: Boolean get() = rawCapped || lowStorage
 
     fun event(record: Record, elapsedMs: Long, wallMs: Long) = guarded(events) {
         when (record) {
@@ -169,6 +175,11 @@ class EventLog internal constructor(
         private var size = -1L
         private var reported = false
 
+        /** Set by a failure, until something that was written after it is on the disk. */
+        @Volatile var failing = false
+            private set
+        private var unsynced = false
+
         fun currentSize(): Long {
             if (size < 0) size = file.length()
             return size
@@ -181,6 +192,7 @@ class EventLog internal constructor(
                 o.write(bytes)
                 if (flushNow) o.flush()
                 size += bytes.size
+                unsynced = true
                 true
             } catch (e: Throwable) {
                 fail(e, elapsedMs)
@@ -193,6 +205,8 @@ class EventLog internal constructor(
             try {
                 o.flush()
                 fos?.fd?.sync()
+                if (unsynced) failing = false
+                unsynced = false
             } catch (e: Throwable) {
                 fail(e, elapsedMs)
             }
@@ -217,6 +231,8 @@ class EventLog internal constructor(
         private fun fail(e: Throwable, elapsedMs: Long) {
             report(e)
             closeQuietly()
+            failing = true
+            unsynced = false
             failedAtMs = elapsedMs
             // What was buffered is gone: the size is what the file really holds (0 when it cannot be read).
             size = try {

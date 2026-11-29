@@ -29,7 +29,22 @@ class ReportTest {
         val d = DeviceFacts("b", "d", null, null, listOf(1507707), emptyList())
         val text = Report.text(p, Survey(null, emptyList()), d, emptyList())
         assertTrue(text, "the original CAN setting may not have been put back" in text)
-        assertTrue(text, "Original id: not seen" in text)
+        assertTrue(text, "Original id: lost" in text)
+    }
+
+    @Test fun `with the original lost it warns whether or not an id was seen or is reported`() {
+        for (ids in listOf(emptyList(), listOf(1507707))) {
+            for (how in listOf(null, Restored.SAID_SO, Restored.VERIFIED)) {
+                val p = progress()
+                p.loseOriginal()
+                how?.let { p.mark(SectionId.run("cts_h"), "x", Outcome.DONE, emptyMap()); p.setRestored(SectionId.run("cts_h"), it) }
+                val d = DeviceFacts("b", "d", null, null, ids, emptyList())
+                val text = Report.text(p, Survey(null, emptyList()), d, emptyList())
+                assertTrue(text, "WARNING: the original CAN setting may not have been put back." in text)
+                assertTrue(text, "Original id: lost" in text)
+                assertTrue(text, "Original: lost" in text)
+            }
+        }
     }
 
     private fun progress() = Progress(File(tmp.root, "p-${System.nanoTime()}"))
