@@ -205,6 +205,18 @@ class LogThreadTest {
         assertTrue(l.close(5_000))
     }
 
+    @Test fun `drained on a closing log waits for the close`() {
+        val l = stuck(100)
+        l.step("later", StepKind.TAP, "")
+        assertFalse(l.close(50))
+        assertFalse(l.drained(50))
+        disk.open()
+        assertTrue(l.drained(5_000))
+        assertEquals(2, lines("steps.jsonl").size)
+        assertTrue(l.close(0) || l.close(5_000))
+        assertTrue(l.drained(5_000))
+    }
+
     @Test fun `an interrupted close still drains`() {
         val l = stuck(100)
         l.step("later", StepKind.TAP, "")

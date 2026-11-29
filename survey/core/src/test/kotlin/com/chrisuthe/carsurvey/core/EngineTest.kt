@@ -41,6 +41,7 @@ class EngineTest {
     @After fun tearDown() {
         blocks.forEach { it.open() }
         clock.onWall = {}
+        clock.onElapsed = {}
         rigs.forEach { it.bus.onSend = {}; it.bus.onStop = {} }
         rigs.forEach { r ->
             r.engine.tick()
@@ -945,6 +946,63 @@ class EngineTest {
         assertTrue(r.next() is TouchEvent.Finished)
     }
 
+    /** Posting the watch fails, in the sender, after the press was counted as handed over. */
+    private fun noWatch() {
+        clock.onElapsed = {
+            val by = Throwable().stackTrace.map { it.methodName }
+            val post = by.indexOf("post")
+            if (post >= 0 && by[post + 1].contains("handOver")) throw IllegalStateException()
+        }
+    }
+
+    @Test fun `a press without a watch ends 5 s after it was handed over, as a stop without an undo`() {
+        val r = Rig().ready()
+        val b = r.heldAtTheJournal()
+        noWatch()
+        r.tick(1_500)
+        b.open()
+        r.closed()
+        clock.onElapsed = {}
+        assertEquals(listOf(press, release), r.bus.sent())
+        r.tick(4_999)
+        assertTrue(r.state.touching)
+        assertFalse(r.state.stopped)
+        r.tick(1)
+        assertFalse(r.state.touching)
+        assertTrue(r.state.stopped)
+        assertNull(r.state.undoAllowed)
+        assertEquals(emptyList<TouchEvent>(), r.touches.toList())
+        r.tick(2_000)
+        assertEquals(r.refused(Refusal.STOPPED), r.touch())
+        assertEquals(r.refused(Refusal.NOT_ON_LIST, undo = true), r.undo())
+        r.down()
+        assertTrue("touch:temp_up SIGNAL sent, not watched" in r.steps())
+    }
+
+    @Test fun `an undo without a watch ends the same way, and a press that still blocks holds nothing up`() {
+        val r = Rig().ready()
+        r.pressed()
+        r.finish()
+        val b = block()
+        r.bus.onSend = { if (it.value == 1) b() }
+        noWatch()
+        assertEquals(TouchEvent.Accepted(tempUp, true), r.undo())
+        b.awaitEntered()
+        clock.onElapsed = {}
+        r.engine.endSection()
+        r.tick(5_000)
+        assertFalse(r.state.touching)
+        assertTrue(r.state.open)
+        r.section()
+        assertTrue(r.state.stopped)
+        assertNull(r.state.undoAllowed)
+        assertEquals(0, r.touches.size)
+        b.open()
+        r.closed()
+        r.down()
+        assertTrue("touch:temp_up SIGNAL undo, sent, not watched" in r.steps())
+    }
+
     @Test fun `a value that came inside the 5 s counts, even if it is handled after them`() {
         val r = Rig().ready()
         r.value(10, 1)
@@ -1275,7 +1333,7 @@ class EngineTest {
         r.tick(10_000)
         assertTrue(r.state.lockedOut) // ticks go on
         assertEquals(r.refused(Refusal.LOCKED_OUT), r.touch())
-        assertEquals(listOf("press SENT shutdown did not wait any longer"), r.steps().filter { "wait any" in it })
+        eventually("written") { r.steps().filter { "wait any" in it } == listOf("press SENT shutdown did not wait any longer") }
         b.open()
         eventually("released") { !r.engine.sequencer.open }
         r.down()
@@ -1705,7 +1763,8 @@ class EngineTest {
         val bus = FakeBus()
         bus.onStart = { throw IllegalStateException() }
         val log = LogThread(EventLog(File(tmp.root, "log"), { Long.MAX_VALUE }), clock)
-        val e = Engine(bus, PressJournal(File(tmp.root, "press")), log, Progress(File(tmp.root, "progress")), clock, CALM)
+        val progress = Progress(File(tmp.root, "progress"))
+        val e = Engine(bus, PressJournal(File(tmp.root, "press")), log, progress, clock, CALM, tickEveryMs = null)
         e.start()
         assertTrue(e.sync())
         assertEquals(listOf("engine: IllegalStateException"), log.problems)

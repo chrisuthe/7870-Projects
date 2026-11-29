@@ -8,7 +8,7 @@ import kotlin.concurrent.withLock
 /**
  * The one thread that touches [log], behind a bounded queue. Only [close] and [drained] wait for anything: the
  * lock is only ever held for moving something in or out of the queue, never across the disk. Lines carry
- * the time at which they were given.
+ * the time at which they were given. Only the engine that has it closes it.
  */
 class LogThread(private val log: EventLog, private val clock: Clock, private val capacity: Int = 20_000) {
     private enum class Kind(val label: String) { RAW("raw frames"), VALUE("values"), STEP("steps"), ORDER("") }
@@ -52,19 +52,24 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         give(kind) { event(r, it.elapsedMs, it.wallMs) }
     }
 
-    fun step(stepId: String, kind: StepKind, text: String) =
+    fun step(stepId: String, kind: StepKind, text: String) {
         give(Kind.STEP) { step(stepId, kind, text, it.elapsedMs, it.wallMs) }
+    }
 
-    fun newSection() = give(Kind.ORDER) { newSection() }
+    fun newSection() {
+        give(Kind.ORDER) { newSection() }
+    }
 
     /** Asks for a flush now; without it there is one every 2 s while there is something new. */
-    internal fun flush() = give(Kind.ORDER) { sync(this) }
+    internal fun flush() {
+        give(Kind.ORDER) { sync(this) }
+    }
 
-    /** Whether everything given so far has been written and flushed in time. */
+    /** Whether everything given so far has been written and flushed in time; when closing, whether it is closed. */
     internal fun drained(timeoutMs: Long): Boolean {
         val done = CountDownLatch(1)
-        give(Kind.ORDER) { sync(this); done.countDown() }
-        return waitFully(timeoutMs) { done.await(it, TimeUnit.MILLISECONDS) }
+        val given = give(Kind.ORDER) { sync(this); done.countDown() }
+        return (if (given) done else closed).within(timeoutMs)
     }
 
     fun problem(text: String) {
@@ -83,8 +88,9 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         return waitFully(timeoutMs) { closed.await(it, TimeUnit.MILLISECONDS) }
     }
 
-    private fun give(kind: Kind, write: EventLog.(Item) -> Unit): Unit = lock.withLock {
-        if (closing) return
+    /** False if it was not taken. */
+    private fun give(kind: Kind, write: EventLog.(Item) -> Unit): Boolean = lock.withLock {
+        if (closing) return false
         val room = when (kind) {
             Kind.RAW -> capacity * 4 / 5
             Kind.VALUE -> capacity
@@ -93,10 +99,11 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
         }
         if (queue.size >= room) {
             dropped.merge(kind, 1L, Long::plus)
-            return
+            return false
         }
         queue.addLast(Item(clock.elapsedMs(), clock.wallMs(), write))
         changed.signalAll()
+        true
     }
 
     // On the thread.

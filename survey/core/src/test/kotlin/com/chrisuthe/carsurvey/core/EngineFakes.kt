@@ -35,9 +35,10 @@ internal class HandClock(start: Long = 1_000_000) : Clock {
     @Volatile var wall = 1_790_000_000_000
     @Volatile var boot = 41
     @Volatile var onWall: () -> Unit = {}
+    @Volatile var onElapsed: () -> Unit = {}
 
     fun advance(ms: Long) { now.addAndGet(ms) }
-    override fun elapsedMs() = now.get()
+    override fun elapsedMs(): Long { onElapsed(); return now.get() }
     override fun wallMs(): Long { onWall(); return wall }
     override fun bootCount() = boot
 }

@@ -55,6 +55,10 @@ internal class Touches(
         /** Set before the press is handed to the bus, on the sender thread. */
         @Volatile
         var handedOver = false
+
+        /** When that was, set before [handedOver] is. */
+        @Volatile
+        var sentMs = submittedMs
         var watch: TouchWatch? = null
         var handedOverMs = 0L
         var finishing = false
@@ -159,7 +163,11 @@ internal class Touches(
     /** Posted before the send, so that whatever the car answers comes behind it. */
     private fun handOver() {
         val p = pending ?: return
-        p.handedOver = true
+        try {
+            p.sentMs = clock.elapsedMs()
+        } finally {
+            p.handedOver = true
+        }
         thread.post { now ->
             p.handedOverMs = now
             p.watch = TouchWatch(p.allowed.profile, p.test, p.isUndo, values(), now)
@@ -211,11 +219,21 @@ internal class Touches(
             if (now - p.handedOverMs < WINDOW_MS || p.finishing) return
             p.finishing = true
             thread.post { finish(p, it) } // Behind the values that came inside the window and still wait.
-        } else if (now - p.submittedMs >= WINDOW_MS && !sequencer.open && !p.handedOver) {
+        } else if (p.handedOver) {
+            if (now - p.sentMs >= WINDOW_MS) endUnwatched(p)
+        } else if (now - p.submittedMs >= WINDOW_MS && !sequencer.open) {
             pending = null
             step(p.test, StepKind.SIGNAL, if (p.isUndo) "undo not sent" else "not sent")
             emit(TouchEvent.NotSent(p.test, p.isUndo))
         }
+    }
+
+    /** It was sent, but nothing looked at what the car did: that counts as a stop, and is not undone. */
+    private fun endUnwatched(p: Pending) {
+        pending = null
+        memory.stopped.add(p.section)
+        undoAllowed = null
+        step(p.test, StepKind.SIGNAL, if (p.isUndo) "undo, sent, not watched" else "sent, not watched")
     }
 
     private fun finish(p: Pending, now: Long) {
