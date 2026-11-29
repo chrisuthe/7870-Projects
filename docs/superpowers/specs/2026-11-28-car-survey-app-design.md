@@ -221,7 +221,7 @@ the unit sleeps: Home offers RESUME. Ordinary driving is never recorded.
   is treated as another id, and the tick below has no effect.
 - **Any other id:** only frame type, length, count and whether the payload changed
   are written, and value codes with more than 4 ints have their values masked. A
-  tick on the run's first screen, off by default, says "include full raw data for this
+  tick shown before a run's first step (and again after a resume), off by default, says "include full raw data for this
   setting; it could contain phone or media text" and writes frames whole except
   `0x08`.
 - In every other case, a payload with 8 or more consecutive printable ASCII or UTF-16
