@@ -389,6 +389,23 @@ class TouchFlowTest : TouchRig() {
         assertFalse("and not on another test's page", Finger.No.PAGE_CHANGED.text in text())
     }
 
+    @Test fun `a second tap that finds the page changed by the first one is not told to tap again`() {
+        atTest()
+        val drawn = flow.drawn()
+        t.send()
+        for (step in 0..1) {
+            t.notTaken("SEND", Finger.No.PAGE_CHANGED, drawn)
+            assertEquals("touch:temp_up TAP SEND (refused: the page changed)", said.last())
+            assertFalse(text(), "Tap again" in text())
+            accepted()
+        }
+        finish(220, 225)
+        assertFalse(text(), "Tap again" in text())
+        t.notTaken("SEND", Finger.No.PAGE_CHANGED, drawn)
+        assertFalse("there is no SEND: " + text(), "Tap again" in text())
+        assertEquals(1, car.sent.size)
+    }
+
     // Whether it arrived
 
     @Test fun `a press that may not have arrived is asked about, with a line before it`() {

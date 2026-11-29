@@ -337,8 +337,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     fun notTaken(label: String, why: Finger.No, drawn: Flow.Drawn) {
         val on = drawn.test ?: return
         car.step(on.step.id, StepKind.TAP, "$label (refused: ${why.log})")
-        // That the page is another one by now is what one of them says.
-        if (drawn == flow.drawn() || (why == Finger.No.PAGE_CHANGED && on === visit)) on.notTaken = why
+        // One of them says that the page is another one by now. It says to tap again, so not if a tap was taken since.
+        val still = if (drawn.page == TestPage.TEST) on.phase == TouchRun.Phase.READY else on.result != null && !on.undone && !otherPress
+        if (drawn == flow.drawn() || (why == Finger.No.PAGE_CHANGED && on === visit && still)) on.notTaken = why
     }
 
     /** YES, NO or NOT SURE. */
