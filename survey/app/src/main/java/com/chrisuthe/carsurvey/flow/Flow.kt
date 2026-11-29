@@ -88,6 +88,8 @@ internal sealed interface Place {
     ) : Place
     data object AddRun : Place
     data class Rename(val section: SectionId) : Place
+    data object Apps : Place
+    data object Notes : Place
     data class NotYet(val title: String) : Place
 
     /**
@@ -196,6 +198,10 @@ internal class Flow(
 
     val drive = DriveFlow(this, car, nowMs)
 
+    val apps = AppsFlow(this, device.usage)
+
+    val notes = NotesFlow(this)
+
     /** What the tester is typing, by field. */
     val drafts = HashMap<String, String>()
 
@@ -267,8 +273,10 @@ internal class Flow(
             tests.onLeft()
             audio.stop()
             drive.onLeft()
+            notes.save()
         } else if (shownMs == null) {
             shownMs = nowMs()
+            apps.look()
         }
         updateGps()
     }
@@ -518,6 +526,8 @@ internal class Flow(
         val steps = stepsOf(s)
         place = when {
             steps.isEmpty() -> Place.NotYet(title(s))
+            s == SectionId.APPS -> Place.Apps.also { apps.open() }
+            s == SectionId.NOTES -> Place.Notes.also { notes.open() }
             firstLeft(s) == null -> Place.FinishedRun(s)
             else -> startOfSection(s)
         }
@@ -1126,6 +1136,7 @@ internal class Flow(
             }
             is Place.Begin -> home()
             is Place.Drove -> Unit
+            Place.Apps, Place.Notes -> home()
             Place.AddRun, is Place.NotYet, is Place.Finished, is Place.FinishedRun, is Place.Resume -> place = Place.Home
             is Place.Rename -> place = Place.Start(p.section)
             is Place.Sure -> place = p.start
@@ -1148,6 +1159,7 @@ internal class Flow(
 
     /** HOME: a run ends with that. */
     fun home() {
+        notes.save()
         if (recording && !moved) (place as? Place.AtStep)?.let { car.step(it.step.id, StepKind.END, "left") }
         starting = null
         editing = false

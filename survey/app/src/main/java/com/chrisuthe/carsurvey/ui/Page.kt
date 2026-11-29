@@ -9,8 +9,8 @@ internal enum class Style { BODY, STRONG, WARN, RED }
 
 internal data class Para(val text: String, val style: Style = Style.BODY)
 
-/** A field to type into. What is typed is kept in the drafts under [key]. */
-internal data class Field(val key: String, val label: String)
+/** A field to type into. What is typed is kept in the drafts under [key]. A [big] one has several lines. */
+internal data class Field(val key: String, val label: String, val big: Boolean = false)
 
 /** [on] is what is in force; a tap on it only asks for a change. */
 internal class Tick(val label: String, val on: Boolean, val enabled: Boolean, val onTap: () -> Unit)

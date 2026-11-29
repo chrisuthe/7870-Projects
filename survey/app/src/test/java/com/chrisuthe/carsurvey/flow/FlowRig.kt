@@ -127,9 +127,22 @@ abstract class FlowRig {
         override fun stop() { did += "stop"; sounds = null }
     }
 
+    /** Reads nothing, and is done when it is told to be. */
+    internal class FakeUsage : Usage {
+        override var allowed = false
+        val reads = ArrayList<String>()
+        var done: ((UsageResult?) -> Unit)? = null
+
+        override fun read(events: Boolean, showAll: Boolean, onDone: (UsageResult?) -> Unit) {
+            reads += if (events) "read all names: $showAll" else "own only"
+            done = onDone
+        }
+    }
+
+    internal val usage = FakeUsage()
     internal val gps = FakeGps()
     internal val speaker = FakeSpeaker()
-    internal val device by lazy { Device(gps, speaker) }
+    internal val device by lazy { Device(gps, speaker, usage) }
     internal val car = FakeCar()
     internal var missing = emptySet<String>()
     internal val permissions = object : Permissions {

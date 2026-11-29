@@ -1,7 +1,7 @@
 package com.chrisuthe.carsurvey.flow
 
 /** What the unit has, as far as a rule here depends on it. */
-internal class Device(val speed: SpeedSource, val speaker: Speaker)
+internal class Device(val speed: SpeedSource, val speaker: Speaker, val usage: Usage)
 
 /** Says how fast it goes, and nothing else. */
 internal interface SpeedSource {

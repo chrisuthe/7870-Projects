@@ -245,11 +245,17 @@ internal class PageView(
         val edit = EditText(context).apply {
             textSize = 20f
             setTextColor(Color.WHITE)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                if (f.big) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
             minimumHeight = dp(BUTTON) // Being one line takes its own minimum height away.
-            filters = arrayOf(InputFilter.LengthFilter(TYPED_MAX))
+            filters = arrayOf(InputFilter.LengthFilter(if (f.big) BIG_MAX else TYPED_MAX))
             background = box(FIELD)
             setPadding(dp(16), 0, dp(16), 0)
+            if (f.big) {
+                minLines = BIG_LINES
+                gravity = Gravity.TOP
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            }
             contentDescription = f.label
             setText(drafts[f.key].orEmpty())
             addTextChangedListener(object : TextWatcher {
@@ -351,6 +357,8 @@ internal class PageView(
         const val SETTLE_MS = 400L
         const val HIDDEN_MS = 1_000L
         const val TYPED_MAX = 200
+        const val BIG_MAX = 4_000
+        const val BIG_LINES = 6
         val BACK = Color.rgb(8, 12, 16)
         val SOFT = Color.rgb(222, 230, 238)
         val ACCENT = Color.rgb(255, 196, 0)

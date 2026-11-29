@@ -1,9 +1,11 @@
 package com.chrisuthe.carsurvey
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.InputMethodManager
@@ -11,6 +13,7 @@ import com.chrisuthe.carsurvey.core.Step
 import com.chrisuthe.carsurvey.flow.Contacts
 import com.chrisuthe.carsurvey.flow.Place
 import com.chrisuthe.carsurvey.ui.AgainScreen
+import com.chrisuthe.carsurvey.ui.AppsScreen
 import com.chrisuthe.carsurvey.ui.BeginScreen
 import com.chrisuthe.carsurvey.ui.CarScreen
 import com.chrisuthe.carsurvey.ui.DetailsScreen
@@ -26,6 +29,7 @@ import com.chrisuthe.carsurvey.ui.MoreScreen
 import com.chrisuthe.carsurvey.ui.NameScreen
 import com.chrisuthe.carsurvey.ui.NoIdScreen
 import com.chrisuthe.carsurvey.ui.NotYetScreen
+import com.chrisuthe.carsurvey.ui.NotesScreen
 import com.chrisuthe.carsurvey.ui.NotificationsScreen
 import com.chrisuthe.carsurvey.ui.RawScreen
 import com.chrisuthe.carsurvey.ui.RestoreScreen
@@ -95,6 +99,13 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(event)
     }
 
+    /** Where the tester can give this app access to which apps were used. */
+    internal fun openUsageAccess() = try {
+        startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    } catch (_: Exception) { // There is none, or it may not be opened.
+        flow.apps.noScreen()
+    }
+
     /** Asks Android for what the screen gave the reason for. Whatever the answer is, it goes on. */
     internal fun ask(permissions: Array<String>) = requestPermissions(permissions, PERMISSIONS)
 
@@ -148,6 +159,8 @@ class MainActivity : Activity() {
         Place.More -> MoreScreen(this)
         Place.AddRun -> NameScreen(this, Place.AddRun)
         is Place.Rename -> NameScreen(this, place)
+        Place.Apps -> AppsScreen(this)
+        Place.Notes -> NotesScreen(this)
         is Place.NotYet -> NotYetScreen(this, place.title)
         is Place.Start -> RunStartScreen(this, place)
         is Place.Sure -> SureScreen(this, place)

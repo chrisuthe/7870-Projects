@@ -9,9 +9,9 @@ import com.chrisuthe.carsurvey.flow.Words
 internal class HomeScreen(host: MainActivity) : PageScreen(host) {
     override fun page(): Page {
         val survey = flow.snap.survey
-        val (there, rest) = survey.sections().partition { flow.stepsOf(it).isNotEmpty() }
-        val (runs, others) = there.partition { it.isRun }
-        val open = there.filter { r -> flow.count(r).let { it.done < it.all || it.testsDone < it.tests } }
+        val sections = survey.sections()
+        val (runs, others) = sections.partition { it.isRun }
+        val open = sections.filter { r -> flow.count(r).let { it.done < it.all || it.testsDone < it.tests } }
         val resume = flow.resumable()
         val notBack = Restore.needed(flow.original, flow.live, flow.state?.section != null)
         return Page(
@@ -28,7 +28,6 @@ internal class HomeScreen(host: MainActivity) : PageScreen(host) {
                 for (s in runs) add(btn(flow.title(s) + "\n" + Words.progress(flow.count(s))) { flow.open(s) })
                 add(btn("ADD ANOTHER CAN SETTING") { flow.addRun() })
                 for (s in others) add(btn(flow.title(s) + "\n" + Words.progress(flow.count(s))) { flow.open(s) })
-                for (s in rest) add(btn(survey.title(s), Look.GREY) { flow.open(s) })
                 add(btn("EXPORT", Look.GREY) { flow.notYet("Export") })
                 add(btn("MORE") { flow.more() })
             },

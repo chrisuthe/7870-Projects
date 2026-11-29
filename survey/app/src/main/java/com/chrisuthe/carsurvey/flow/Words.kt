@@ -13,6 +13,7 @@ import com.chrisuthe.carsurvey.core.Tone
 import com.chrisuthe.carsurvey.core.TouchWatch
 import com.chrisuthe.carsurvey.core.Trouble
 import com.chrisuthe.carsurvey.core.Unseen
+import com.chrisuthe.carsurvey.core.UsageLines
 
 /** One thing that is wrong. [red] is for what makes a recording useless. */
 internal data class Line(val text: String, val red: Boolean = false)
@@ -219,7 +220,7 @@ internal object Words {
         is Step.Wiring -> listOf(wiring(step.name))
         is Step.Sound -> sound(step.balance, step.tone)
         is Step.Radio -> listOf(radio())
-        is Step.Drive -> emptyList() // It has a screen of its own.
+        is Step.Drive, is Step.Apps, is Step.Notes -> emptyList() // They have screens of their own.
         is Step.Touch -> emptyList() // The touch tests have a screen of their own.
     }
 
@@ -256,6 +257,32 @@ internal object Words {
                 .takeIf { d.blocked },
         )
     }
+
+    /** The page of Apps and restarts. */
+    fun apps(a: AppsFlow): List<Said> = listOfNotNull(
+        Said(
+            "This asks Android for the last 7 days: which apps came and went, when the screen went on and off, and when the unit " +
+                "started and shut down. With that we can see when an app closed or the unit restarted.",
+        ),
+        Said(
+            "Only the app's name and the time are kept. Names are replaced by app1, app2 and so on, except those of the unit's own " +
+                "software and of this app.",
+        ),
+        when {
+            a.reading -> Said("Reading...", strong = true)
+            a.screenMissing && !a.allowed -> Said("This unit has no such screen. Skip this one.", strong = true)
+            !a.allowed -> Said("First tap OPEN USAGE ACCESS, choose Car Survey there, switch it on, and come back.", strong = true)
+            else -> null
+        },
+        Said("It could not be saved. Storage may be full. Tap READ IT NOW to try again.", warn = true).takeIf { a.failed },
+        a.result?.let { Said("Saved: ${it.events} events.", strong = true) },
+        Said("There were more than that. The newest ${UsageLines.MAX} are kept.").takeIf { a.result?.cut == true },
+        a.before?.takeIf { a.result == null && !a.reading }?.let { Said("Done before: $it events. READ IT NOW reads it again.") },
+    )
+
+    const val ALL_NAMES = "Show all app names"
+    const val NOTES =
+        "Write what would help. What do you want to control? What does not work, and when? What did another app or another unit do better?"
 
     const val PASSENGER = "I am a passenger."
 
