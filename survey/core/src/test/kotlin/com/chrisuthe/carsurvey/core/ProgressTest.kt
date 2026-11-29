@@ -56,6 +56,30 @@ class ProgressTest {
         assertEquals(emptyList<String>(), q.problems)
     }
 
+    @Test fun `a lost original is never replaced, also on disk`() {
+        val p = Progress(file)
+        assertFalse(p.originalLost)
+        p.loseOriginal()
+        p.originalId = 1573243
+        for (q in listOf(p, loaded())) {
+            assertTrue(q.originalLost)
+            q.originalId = 25
+            assertNull(q.originalId)
+        }
+        p.mark(run, "x", Outcome.DONE, emptyMap())
+        assertTrue(loaded().originalLost)
+    }
+
+    @Test fun `an original that is known is not lost`() {
+        val p = Progress(file)
+        p.originalId = 1507707
+        p.loseOriginal()
+        for (q in listOf(p, loaded())) {
+            assertFalse(q.originalLost)
+            assertEquals(1507707, q.originalId)
+        }
+    }
+
     @Test fun `clearRestored forgets one section, also on disk`() {
         val p = Progress(file)
         p.setRestored(run, Restored.VERIFIED); p.setRestored(SectionId.run("xp"), Restored.SAID_SO)

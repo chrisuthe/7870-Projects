@@ -16,6 +16,12 @@ class ProfilesTest {
         assertEquals(listOf("temp_up", "temp_down", "fan_up", "fan_down", "ac", "recirc"), cts.touches.map { it.key })
     }
 
+    @Test fun `every suggested run says how its entry is found`() {
+        for (r in cts.runs) assertTrue(r.key, r.hint.startsWith("In the list, look for the maker ") && r.hint.endsWith("."))
+        assertTrue("low version (L)" in cts.runs.first { it.key == "cts_l" }.hint)
+        assertTrue("high version (H)" in cts.runs.first { it.key == "cts_h" }.hint)
+    }
+
     @Test fun `no profile for any other id`() {
         for (id in listOf(2687350, 379, 25, 1507706, 852347, 0, -1)) assertNull(Profiles.forId(id))
     }

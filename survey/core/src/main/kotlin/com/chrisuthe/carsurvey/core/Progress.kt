@@ -50,6 +50,7 @@ class Progress(private val file: File) {
     private val restoredBy = LinkedHashMap<String, Restored>()
     private val problemSet = LinkedHashSet<String>()
     private var original: Int? = null
+    private var lost = false
     private var profile: String? = null
     private var raw: Set<SectionId> = emptySet()
     private var added: List<String> = emptyList()
@@ -84,12 +85,20 @@ class Progress(private val file: File) {
     fun next(section: SectionId, steps: List<Step>): Step? =
         synchronized(lock) { steps.firstOrNull { entries[section.value to it.id] == null } }
 
-    /** The id first reported, set once; later values and values of 0 or less are ignored. */
+    /** There was an original id, and nobody knows it any more. Then no id ever becomes it. */
+    val originalLost: Boolean get() = synchronized(lock) { lost }
+
+    /** For good. Does nothing if the original id is known. */
+    fun loseOriginal() = synchronized(lock) {
+        if (original == null && !lost) { lost = true; save() }
+    }
+
+    /** The id first reported, set once; later values and values of 0 or less are ignored, and all of them once it is lost. */
     var originalId: Int?
         get() = synchronized(lock) { original }
         set(value) {
             synchronized(lock) {
-                if (original == null && value != null && value > 0) { original = value; save() }
+                if (original == null && !lost && value != null && value > 0) { original = value; save() }
             }
         }
 
@@ -160,6 +169,7 @@ class Progress(private val file: File) {
             line("m", key.first, key.second, e.outcome.name, *e.answers.flatMap { listOf(it.key, it.value) }.toTypedArray())
         }
         original?.let { line("orig", it.toString()) }
+        if (lost) line("lost")
         profile?.let { line("profile", it) }
         raw.forEach { line("raw", it.value) }
         added.forEach { line("added", it) }
@@ -224,6 +234,7 @@ class Progress(private val file: File) {
                     }
                 }
                 "orig" -> f.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }?.let { original = it }
+                "lost" -> lost = true
                 "profile" -> f.getOrNull(1)?.let { profile = it }
                 "raw" -> f.getOrNull(1)?.let { rawSet.add(SectionId(it)) }
                 "added" -> f.getOrNull(1)?.let { addedList.add(it) }

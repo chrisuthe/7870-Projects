@@ -29,7 +29,7 @@ class Engine internal constructor(
 
     private val thread = EngineThread("survey-engine", clock, ::problem)
     private val saver = EngineThread("survey-progress", clock, ::problem)
-    internal val vehicle = VehicleState(progress.originalId)
+    internal val vehicle = VehicleState(progress.originalId, progress.originalLost)
     internal val memory = PressMemory.of(journal).also {
         check(it.owned.compareAndSet(false, true)) { "another engine has the journal" }
     }

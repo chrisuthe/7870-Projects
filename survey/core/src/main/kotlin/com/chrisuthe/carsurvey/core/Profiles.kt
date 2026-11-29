@@ -15,9 +15,9 @@ enum class Confirm { PARKED, ENGINE_RUNNING, CLIMATE_ON, AUTO_OFF, FAN_MIDDLE, T
 /**
  * A set of CAN settings the tester is asked to capture. A run expects an id if it is in [ids], or if
  * [base] is set and the id carries it in the low 16 bits (a FYT CAN id is the base in the low 16 bits
- * and the variant in the high 16, on every car).
+ * and the variant in the high 16, on every car). [hint] helps to find its entry on the head unit.
  */
-data class SuggestedRun(val key: String, val title: String, val ids: Set<Int>, val base: Int?) {
+data class SuggestedRun(val key: String, val title: String, val ids: Set<Int>, val base: Int?, val hint: String = "") {
     fun expects(id: Int): Boolean = id in ids || (base != null && (id and 0xFFFF) == base)
 }
 
@@ -78,9 +78,18 @@ object Profiles {
         sentinels = setOf(-1, -2, -3),
         confirms = Confirm.entries.toSet(),
         runs = listOf(
-            SuggestedRun("cts_l", "CTS_L (BNR)", setOf(1507707), null),
-            SuggestedRun("cts_h", "CTS_H (BNR)", setOf(1573243), null),
-            SuggestedRun("xp", "XP", emptySet(), 25),
+            SuggestedRun(
+                "cts_l", "CTS_L (BNR)", setOf(1507707), null,
+                "In the list, look for the maker BNR and a Cadillac CTS entry, the low version (L). Names differ between units.",
+            ),
+            SuggestedRun(
+                "cts_h", "CTS_H (BNR)", setOf(1573243), null,
+                "In the list, look for the maker BNR and a Cadillac CTS entry, the high version (H). Names differ between units.",
+            ),
+            SuggestedRun(
+                "xp", "XP", emptySet(), 25,
+                "In the list, look for the maker XP and the GM entry you used before.",
+            ),
         ),
     )
 

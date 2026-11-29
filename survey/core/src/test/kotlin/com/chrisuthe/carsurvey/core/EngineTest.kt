@@ -615,6 +615,19 @@ class EngineTest {
         assertEquals(emptySet<SectionId>(), r.progress.rawIncluded)
     }
 
+    @Test fun `with the original lost, no id ever becomes it`() {
+        Progress(File(tmp.root, "progress")).loseOriginal()
+        val s = Rig()
+        s.connect(L)
+        s.section()
+        s.connect(OTHER)
+        s.settled()
+        assertNull(s.state.originalId)
+        assertNull(s.progress.originalId)
+        assertEquals(listOf(L, OTHER), s.progress.idsSeen(SectionId.CURRENT))
+        s.down()
+    }
+
     @Test fun `the state says whether the full raw tick is in force`() {
         val r = Rig()
         r.connect(OTHER)

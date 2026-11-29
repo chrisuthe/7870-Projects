@@ -22,6 +22,16 @@ class ReportTest {
     private val cur = SectionId.CURRENT
     private val l = SectionId.run("cts_l")
 
+    @Test fun `with the original lost, ids that were seen are warned about`() {
+        val p = progress()
+        p.loseOriginal()
+        p.seenId(SectionId.CURRENT, 1507707)
+        val d = DeviceFacts("b", "d", null, null, listOf(1507707), emptyList())
+        val text = Report.text(p, Survey(null, emptyList()), d, emptyList())
+        assertTrue(text, "the original CAN setting may not have been put back" in text)
+        assertTrue(text, "Original id: not seen" in text)
+    }
+
     private fun progress() = Progress(File(tmp.root, "p-${System.nanoTime()}"))
     private fun survey(added: List<String> = emptyList()) = Survey(Profiles.forId(1507707), added)
 

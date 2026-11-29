@@ -61,6 +61,8 @@ class VehicleStateTest {
     }
 
     @Test fun `a constructor original id is kept, and ignored if not above zero`() {
+        val lost = VehicleState(null, originalLost = true); lost.onConnected(); lost.v(1000, 1507707); lost.v(1000, 25)
+        assertNull("a lost original is not made up", lost.originalId); assertEquals(25, lost.id)
         val a = VehicleState(25); a.onConnected(); a.v(1000, 1507707); assertEquals(25, a.originalId)
         assertNull(VehicleState(0).originalId); assertNull(VehicleState(-5).originalId)
         val b = VehicleState(0); b.onConnected(); b.v(1000, 1507707); assertEquals(1507707, b.originalId)

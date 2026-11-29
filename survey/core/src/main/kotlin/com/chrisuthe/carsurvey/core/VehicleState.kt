@@ -8,7 +8,7 @@ package com.chrisuthe.carsurvey.core
  * connection, and stays live until the next one. A zero straight after an id change is the vendor
  * service zeroing its values, not the car reporting, so it is not live.
  */
-class VehicleState(originalId: Int? = null) {
+class VehicleState(originalId: Int? = null, private val originalLost: Boolean = false) {
     private val lock = Any()
     private var _connected = false
     private var _id: Int? = null
@@ -49,7 +49,7 @@ class VehicleState(originalId: Int? = null) {
             if (v <= 0) return@synchronized
             if (v != _id) {
                 _id = v
-                if (_originalId == null) _originalId = v
+                if (_originalId == null && !originalLost) _originalId = v
                 forgetAll()
                 _epoch++
             }
