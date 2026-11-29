@@ -19,7 +19,7 @@ internal class Tick(val label: String, val on: Boolean, val enabled: Boolean, va
  * One screen: a title, short text, fields and the [list] of buttons that scroll with it. Under them, always in
  * view, the [primary] buttons, and then the [others]. [status] is the line at the bottom. With [slow] there is no
  * button for a second whenever one of them is another one than before. With [shortTicks] the ticks are in rows, as
- * the buttons are.
+ * the buttons are. With [stayOn] the screen does not go off.
  */
 internal class Page(
     val title: String,
@@ -32,4 +32,5 @@ internal class Page(
     val status: String? = null,
     val slow: Boolean = false,
     val shortTicks: Boolean = false,
+    val stayOn: Boolean = false,
 )

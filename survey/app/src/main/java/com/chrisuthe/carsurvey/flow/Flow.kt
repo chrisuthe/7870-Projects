@@ -122,6 +122,9 @@ internal sealed interface Place {
     data class Raw(val section: SectionId, val step: Step, val redo: Boolean = false) : Place
     data class AtStep(val section: SectionId, val step: Step) : Place
     data class Finished(val section: SectionId) : Place
+
+    /** The drive was stopped. [seconds] is all that there is of it. */
+    data class Drove(val seconds: Int) : Place
     data object PutBack : Place
 }
 
@@ -190,6 +193,8 @@ internal class Flow(
     val gps = GpsSwitch(device.speed, nowMs, car::speed)
 
     val audio = AudioFlow(device.speaker)
+
+    val drive = DriveFlow(this, car, nowMs)
 
     /** What the tester is typing, by field. */
     val drafts = HashMap<String, String>()
@@ -261,6 +266,7 @@ internal class Flow(
             shownMs = null
             tests.onLeft()
             audio.stop()
+            drive.onLeft()
         } else if (shownMs == null) {
             shownMs = nowMs()
         }
@@ -313,6 +319,7 @@ internal class Flow(
         noticeId(id)
         updateGps()
         if (!recording) audio.stop()
+        drive.update()
         // What a process before this one left, before any page can show or count it. It is asked of the store whether
         // this process did it already: what is watched in this one was not killed.
         if (snap.read && SETTLED.add(store)) tests.settleKills()
@@ -609,6 +616,7 @@ internal class Flow(
 
     /** RESUME, there or on a screen that says that the recording has stopped. */
     fun resumeNow() {
+        if (drive.driving) return
         when (val p = place) {
             is Place.Resume -> resumeAt(p.section, p.step)
             is Place.AtStep -> if (!recording) resumeAt(p.section, p.step.id)
@@ -942,6 +950,10 @@ internal class Flow(
             step = null
             return tests.enter(s, next, fresh, has(s, next.id) && saved(s, next.id)?.outcome == Outcome.DONE)
         }
+        if (next is Step.Drive) {
+            step = null
+            return drive.enter()
+        }
         if (!fresh && has(s, next.id) && saved(s, next.id)?.outcome == Outcome.DONE) {
             step = null
             car.step(next.id, StepKind.START, next.label)
@@ -989,6 +1001,9 @@ internal class Flow(
     fun touched() {
         if (onRunScreen) car.touched()
     }
+
+    /** Nobody who drives is asked anything. */
+    val noticeButtons: Boolean get() = !drive.driving
 
     fun go() = act { s, id -> if (id != null && steady(id)) s.go(nowMs(), id) }
     fun done() = act { s, id -> s.done(nowMs(), steady(id)) }
@@ -1038,8 +1053,10 @@ internal class Flow(
 
     /** NEXT, on what was answered before. It marks nothing. */
     fun next() {
+        if (drive.driving) return
         when (val p = place) {
             is Place.Look -> look(p, 1)
+            is Place.Drove -> place = Place.Finished(SectionId.DRIVE)
             is Place.AtStep -> if (p.step is Step.Touch) tests.next() else if (!canSkip && mayAct()) {
                 car.step(p.step.id, StepKind.END, "kept")
                 after(p)
@@ -1050,6 +1067,7 @@ internal class Flow(
 
     /** DO IT AGAIN, on what was done before. The old answers stay until there are new ones. */
     fun redo() {
+        if (drive.driving) return
         when (val p = place) {
             is Place.Look -> place = startOfSection(p.section, resume = p.step.id, redo = true)
             is Place.AtStep -> if (p.step is Step.Touch) tests.again() else if (step == null && mayAct()) goTo(p.section, p.step, fresh = true)
@@ -1078,6 +1096,11 @@ internal class Flow(
 
     fun afterTest(v: TouchRun) = after(Place.AtStep(v.section, v.step))
 
+    fun drove(seconds: Int) {
+        endRun()
+        place = Place.Drove(seconds)
+    }
+
     fun endOfRun(s: SectionId) {
         endRun()
         place = if (s == SectionId.CURRENT || !s.isRun) Place.Finished(s) else Place.PutBack
@@ -1087,6 +1110,7 @@ internal class Flow(
 
     /** BACK, on the screen or the unit's own. False if the app is to be left. */
     fun back(): Boolean {
+        if (drive.driving) return true
         if (starting != null) {
             cancelStart()
             return true
@@ -1101,6 +1125,7 @@ internal class Flow(
                 place = Place.Home
             }
             is Place.Begin -> home()
+            is Place.Drove -> Unit
             Place.AddRun, is Place.NotYet, is Place.Finished, is Place.FinishedRun, is Place.Resume -> place = Place.Home
             is Place.Rename -> place = Place.Start(p.section)
             is Place.Sure -> place = p.start
@@ -1133,6 +1158,7 @@ internal class Flow(
     private fun endRun() {
         tests.end()
         audio.stop()
+        drive.reset()
         car.end()
         run = null
         step = null

@@ -87,6 +87,7 @@ internal class PageView(
 
     fun show(p: Page, n: Notice?) {
         page = p
+        keepScreenOn = p.stayOn
         notice = n
         fun looks(b: List<Btn>) = b.map { it.label to it.look }
         val now = Shape(

@@ -14,6 +14,8 @@ import com.chrisuthe.carsurvey.ui.AgainScreen
 import com.chrisuthe.carsurvey.ui.BeginScreen
 import com.chrisuthe.carsurvey.ui.CarScreen
 import com.chrisuthe.carsurvey.ui.DetailsScreen
+import com.chrisuthe.carsurvey.ui.DriveScreen
+import com.chrisuthe.carsurvey.ui.DroveScreen
 import com.chrisuthe.carsurvey.ui.FinishedRunScreen
 import com.chrisuthe.carsurvey.ui.FinishedScreen
 import com.chrisuthe.carsurvey.ui.HomeScreen
@@ -159,8 +161,10 @@ class MainActivity : Activity() {
         is Place.AtStep -> when (place.step) {
             is Step.Touch -> TouchScreen(this, place)
             is Step.Sound -> SoundScreen(this, place)
+            is Step.Drive -> DriveScreen(this, place)
             else -> StepScreen(this, place)
         }
+        is Place.Drove -> DroveScreen(this, place)
         is Place.Finished -> FinishedScreen(this, place.section)
         Place.PutBack -> RestoreScreen(this)
         else -> LoadingScreen(this)

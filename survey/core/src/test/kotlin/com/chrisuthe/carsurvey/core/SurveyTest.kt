@@ -102,6 +102,9 @@ class SurveyTest {
     @Test fun `radio has FM and AM`() =
         assertEquals(listOf("radio:fm" to "FM radio", "radio:am" to "AM radio"), Survey(null, emptyList()).steps(SectionId.RADIO, null).map { it.id to it.label })
 
+    @Test fun `drive is one step`() =
+        assertEquals(listOf("drive"), Survey(null, emptyList()).steps(SectionId.DRIVE, null).map { it.id })
+
     @Test fun `the fixed sections have no touch tests whatever the id, and unknown ones have no steps`() {
         val survey = Survey(cts, emptyList())
         for (s in fixed) {

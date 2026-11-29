@@ -165,6 +165,7 @@ internal object Words {
             AudioFlow.LEVEL -> listOf("Level: ${value.substringAfter('.')} of ${AudioFlow.MAX_LEVEL}")
             AudioFlow.SOUND -> listOf("It could not be played")
             "amp", "rca", "sub_lead", "sub_source" -> listOf(Step.Wiring(key).label + ": " + if (key == "sub_lead") written(value) else several(value))
+            DriveFlow.SECONDS -> listOf(drove(value.toIntOrNull() ?: 0).trimEnd('.'))
             RECEPTION -> listOf("Reception: $value")
             AnswerKeys.NOTE -> listOf("Your note: $value")
             AnswerKeys.SENT -> listOf(arrived(answers).trimEnd('.'))
@@ -218,6 +219,7 @@ internal object Words {
         is Step.Wiring -> listOf(wiring(step.name))
         is Step.Sound -> sound(step.balance, step.tone)
         is Step.Radio -> listOf(radio())
+        is Step.Drive -> emptyList() // It has a screen of its own.
         is Step.Touch -> emptyList() // The touch tests have a screen of their own.
     }
 
@@ -232,8 +234,39 @@ internal object Words {
             Said("Park first.", strong = true),
             Said("You listen to one FM and one AM station on the unit's own radio, and say how well they come in. You can leave this app for that and come back."),
         )
+        SectionId.DRIVE -> listOf(
+            Said("A passenger records about 5 minutes of ordinary driving. The driver does not touch the unit.", strong = true),
+            Said("Nothing is asked while you drive, and no button is pressed."),
+        )
         else -> emptyList()
     }
+
+    /** The two pages of the drive. */
+    fun drive(d: DriveFlow, recording: Boolean): List<Said> = if (d.driving) {
+        listOfNotNull(
+            Said("Recording.", strong = true).takeIf { recording },
+            Said(STOPPED, warn = true).takeIf { !recording },
+            Said("Tap STOP when you are done."),
+        )
+    } else {
+        listOfNotNull(
+            Said("For a passenger. The driver does not touch the unit.", strong = true),
+            Said("Drive as usual for about 5 minutes: some stops, some faster road. After START there is nothing but STOP."),
+            Said("A button press from before may not have been let go, so the drive is not started. Switch the car off and on.", warn = true)
+                .takeIf { d.blocked },
+        )
+    }
+
+    const val PASSENGER = "I am a passenger."
+
+    /** Minutes and seconds. */
+    fun clock(seconds: Int): String {
+        val minutes = "${seconds / 60 % 60}"
+        val rest = "${seconds % 60}".padStart(2, '0')
+        return if (seconds < 3_600) "$minutes:$rest" else "${seconds / 3_600}:${minutes.padStart(2, '0')}:$rest"
+    }
+
+    fun drove(seconds: Int): String = "Recorded for ${clock(seconds)}."
 
     fun level(level: Int): String = "Level $level of ${AudioFlow.MAX_LEVEL}"
 

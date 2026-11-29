@@ -114,6 +114,7 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
 
     private fun notice(): PageView.Notice? {
         if (!flow.held || !notices) return null
+        if (!flow.noticeButtons) return PageView.Notice(Words.HELD, emptyList())
         val tests = flow.tests
         return when {
             tests.asksCycled -> PageView.Notice(

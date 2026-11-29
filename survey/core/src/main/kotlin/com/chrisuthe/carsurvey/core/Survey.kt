@@ -66,6 +66,11 @@ sealed interface Step {
         override val label get() = "${band.uppercase()} radio"
     }
 
+    data object Drive : Step {
+        override val id = "drive"
+        override val label = "Drive"
+    }
+
     data class Touch(val test: TouchTest) : Step {
         override val id get() = "touch:${test.key}"
         override val label get() = test.label
@@ -162,8 +167,9 @@ class Survey(private val profile: CarProfile?, private val added: List<String>) 
         if (s == SectionId.AUDIO) return WIRING_LABELS.keys.map { Step.Wiring(it) } +
             Balance.entries.flatMap { b -> Tone.entries.map { Step.Sound(b, it) } }
         if (s == SectionId.RADIO) return listOf(Step.Radio("fm"), Step.Radio("am"))
+        if (s == SectionId.DRIVE) return listOf(Step.Drive)
         val isRun = s == SectionId.CURRENT || addedIndex(s) != null || suggested().any { SectionId.run(it.key) == s }
-        if (!isRun) return emptyList() // drive, apps and notes get their steps later
+        if (!isRun) return emptyList() // apps and notes get their steps later
         return listOf(Step.Snapshot) + BUTTON_LABELS.keys.map { Step.PhysicalButton(it) } +
             Step.Units + Step.ClimateOffOn + BODY_LABELS.keys.map { Step.Body(it) } +
             (live?.touches ?: emptyList()).map { Step.Touch(it) }

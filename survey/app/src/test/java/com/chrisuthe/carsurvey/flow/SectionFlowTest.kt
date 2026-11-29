@@ -16,7 +16,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.Executor
 
 /** The sections that are recorded and are not runs: what they have in common, Audio and Radio. */
 class SectionFlowTest : FlowRig() {
@@ -159,7 +158,7 @@ class SectionFlowTest : FlowRig() {
         atHome()
         inSection(audio)
         flow.answer("BOSE")
-        val store2 = ProgressStore(tmp.root, Executor { it.run() }).also { it.load() }
+        val store2 = ProgressStore(tmp.root, { it.run() }).also { it.load() }
         val car2 = FakeCar().also { it.set(id = l, section = null) }
         val again = Flow(car2, store2, permissions, device) { now }
         again.isHeadUnit = true
