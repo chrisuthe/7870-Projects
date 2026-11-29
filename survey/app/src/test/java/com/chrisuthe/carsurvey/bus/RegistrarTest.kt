@@ -27,13 +27,15 @@ class RegistrarTest {
         { log += "pause" },
     )
 
-    private fun end() {
+    private fun end(with: String = live) {
         val done = CountDownLatch(1)
-        registrar.end { done.countDown() }
+        onAsk = onAsk.let { before -> { if (it == LAST) done.countDown() else before(it) } }
+        registrar.register(with, listOf(LAST.second))
         assertTrue(done.await(10, TimeUnit.SECONDS))
+        registrar.end()
     }
 
-    private val asked get() = log.filterIsInstance<Pair<Int, Int>>()
+    private val asked get() = log.filterIsInstance<Pair<Int, Int>>() - LAST
     private val table = Registration.MODULES.flatMap { (m, codes) -> codes.map { m to it } }
     private val raw = setOf(7 to 1019, 7 to 1052)
 
@@ -126,19 +128,87 @@ class RegistrarTest {
         registrar.registerAll("a")
         registrar.register("a", listOf(21))
         registrar.register("b", listOf(22))
-        end()
+        end("b")
         assertEquals(listOf(7 to 1000, 7 to 22), asked)
         assertFalse(problems.any { it.isNotEmpty() })
     }
 
     @Test fun `by default it takes 100 ms for each 100 codes`() {
         val done = CountDownLatch(1)
-        val real = Registrar<String>({ _, _, _ -> }, { true }, {})
+        val real = Registrar<String>({ _, _, code -> if (code == LAST.second) done.countDown() }, { true }, {})
         val start = System.nanoTime()
         real.connected("a")
-        real.end { done.countDown() }
+        real.register("a", listOf(LAST.second))
         assertTrue(done.await(10, TimeUnit.SECONDS))
         val ms = (System.nanoTime() - start) / 1_000_000
         assertTrue("$ms ms", ms >= (table.size - 1) / 100 * 100 - 20)
+        real.end()
+    }
+
+    // Taking it back
+
+    private val undone = CopyOnWriteArrayList<Any>()
+    private val undoThreads = CopyOnWriteArrayList<Thread>()
+
+    private fun undo(modules: Set<Int> = Registration.MODULES.keys, then: (Pair<Int, Int>) -> Unit = {}) =
+        registrar.undo(modules) { module, code ->
+            undoThreads += Thread.currentThread()
+            undone += module to code
+            then(module to code)
+        }
+
+    private fun undoneAll() {
+        while (undoThreads.isEmpty()) Thread.sleep(1)
+        undoThreads.first().join(10_000)
+    }
+
+    @Test fun `all of it is taken back, the raw codes first, paced, on a thread that then ends`() {
+        registrar.end()
+        undo()
+        undoneAll()
+        assertEquals(raw, undone.take(2).toSet())
+        assertEquals(table.toSet(), undone.toSet())
+        assertEquals(table.size, undone.size)
+        assertEquals((table.size - 1) / 100, log.count { it == "pause" })
+        val t = undoThreads.distinct().single()
+        assertEquals("survey-unregister", t.name)
+        assertTrue(t.isDaemon && !t.isAlive)
+    }
+
+    @Test fun `only of the modules it is asked for`() {
+        registrar.end()
+        undo(setOf(8))
+        undoneAll()
+        assertEquals(Registration.MODULES.getValue(8).map { 8 to it }, undone)
+    }
+
+    @Test fun `it waits for what is being asked, the caller does not, and what is queued is left out`() {
+        val entered = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        onAsk = { entered.countDown(); gate.await(); live = "gone" }
+        registrar.connected("a")
+        registrar.register("gone", listOf(21))
+        entered.await()
+        registrar.end()
+        undo()
+        Thread.sleep(50)
+        assertEquals(0, undone.size)
+        gate.countDown()
+        undoneAll()
+        assertEquals(table.size, undone.size)
+        assertEquals(listOf(7 to 1000), asked)
+    }
+
+    @Test fun `a failure ends it`() {
+        registrar.end()
+        undo { if (it == 7 to 1052) throw IllegalStateException() }
+        undoneAll()
+        assertTrue(undone.size <= 2)
+        assertTrue(!undoThreads.first().isAlive)
+    }
+
+    private companion object {
+        /** Not in the table: tells that all before it has been asked. */
+        val LAST = 7 to 5_000
     }
 }

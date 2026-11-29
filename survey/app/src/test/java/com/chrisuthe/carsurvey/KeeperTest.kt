@@ -46,7 +46,7 @@ class KeeperTest {
         Thread.sleep(50)
         assertNull(keeper.current) // neither waits for the one that is being made
         assertNull(keeper.live)
-        keeper.release()
+        keeper.release { true }
         gate.countDown()
         askers.forEach { it.join() }
         assertEquals(setOf("e1"), got.toSet())
@@ -67,7 +67,7 @@ class KeeperTest {
     @Test fun `another one is made only when the shutdown was true, which is tried until then`() {
         keeper.get()
         down = { false }
-        keeper.release()
+        keeper.release { true }
         eventually("first try") { pauses.get() == 1 }
         assertEquals("e1", keeper.current) // it is still there
         assertNull(keeper.live) // but not for anything new
@@ -91,15 +91,25 @@ class KeeperTest {
         keeper.get()
         val gate = CountDownLatch(1)
         down = { gate.await(); true }
-        repeat(3) { keeper.release() }
+        repeat(3) { keeper.release { true } }
         eventually("started") { shutdowns.size == 1 }
         gate.countDown()
         eventually("gone") { keeper.current == null }
         assertTrue(shutdowns.single() !== Thread.currentThread())
     }
 
+    @Test fun `what may not go stays, and can go later`() {
+        keeper.get()
+        keeper.release { assertEquals("e1", it); false }
+        assertEquals(Keeper.Stage.LIVE to "e1", keeper.view)
+        Thread.sleep(50)
+        assertEquals(0, shutdowns.size)
+        keeper.release { true }
+        eventually("gone") { keeper.view == Keeper.Stage.NONE to null }
+    }
+
     @Test fun `release without anything does nothing`() {
-        keeper.release()
+        keeper.release { true }
         assertEquals(0, shutdowns.size)
         assertSame(keeper.get(), keeper.get())
     }
@@ -108,7 +118,7 @@ class KeeperTest {
         keeper.get()
         val gate = CountDownLatch(1)
         down = { gate.await(); true }
-        keeper.release()
+        keeper.release { true }
         val got = CopyOnWriteArrayList<String>()
         val asker = thread(isDaemon = true) { got += keeper.get()!! }
         Thread.sleep(20)

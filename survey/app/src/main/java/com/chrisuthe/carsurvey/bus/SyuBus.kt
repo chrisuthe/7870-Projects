@@ -67,11 +67,19 @@ class SyuBus(private val context: Context, private val problem: (String) -> Unit
         current = null
         attempt = null
         retry?.cancel(false)
-        registrar.end { if (last != null) unregisterAll(last) }
+        registrar.end()
+        if (last != null) unregisterAll(last)
         binding.execute {
             bound?.let(::unbind)
             binding.shutdown()
         }
+    }
+
+    /** Otherwise the vendor would go on calling callbacks that nobody listens to, for as long as we live. */
+    private fun unregisterAll(c: Connection) = registrar.undo(Registration.MODULES.keys) { module, code ->
+        val binder = c.modules[module]
+        val callback = c.callbacks[module]
+        if (binder != null && callback != null) unregister(binder, callback, code)
     }
 
     // Binding, on the thread "survey-bind".
@@ -178,20 +186,6 @@ class SyuBus(private val context: Context, private val problem: (String) -> Unit
         taken(toolkit.transact(TXN_GET_MODULE, data, reply, 0))
         reply.readException()
         reply.readStrongBinder() ?: throw RemoteException("no module")
-    }
-
-    /** Otherwise the vendor would go on calling callbacks that nobody listens to, for as long as we live. */
-    private fun unregisterAll(c: Connection) {
-        for ((module, callback) in c.callbacks) {
-            val binder = c.modules[module] ?: continue
-            for (code in Registration.MODULES[module].orEmpty()) {
-                if (!c.isAlive) return
-                try {
-                    unregister(binder, callback, code)
-                } catch (_: Throwable) {
-                }
-            }
-        }
     }
 
     private fun unregister(binder: IBinder, callback: ModuleCallback, code: Int) = call { data, reply ->

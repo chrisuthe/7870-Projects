@@ -2,6 +2,7 @@ package com.chrisuthe.carsurvey
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.chrisuthe.carsurvey.bus.FakeBus
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.Engine
@@ -13,13 +14,14 @@ import com.chrisuthe.carsurvey.core.SectionId
  */
 object DebugExtras {
     fun handle(context: Context, intent: Intent) {
-        intent.getStringExtra("section")?.let { Recorder.startSection(context, SectionId(it)) }
+        intent.getStringExtra("section")?.let { Recorder.startSection(SectionId(it)) { o -> Log.i("CarSurvey", "$it: $o") } }
+        if (intent.hasExtra("cancel")) Recorder.cancelStart()
+        if (intent.hasExtra("end")) Recorder.endSection()
         val engine = Recorder.current // Even one that is shutting down, for which getAsync would wait.
         if (engine != null) apply(engine, intent) else Recorder.getAsync(context) { if (it != null) apply(it, intent) }
     }
 
     private fun apply(engine: Engine, intent: Intent) {
-        if (intent.hasExtra("end")) engine.endSection()
         val fake = FakeBus.latest ?: return
         intent.getStringExtra("fake")?.let { fake.press = FakeBus.Press.valueOf(it) }
         intent.getIntExtra("id", 0).takeIf { it != 0 }?.let(fake::setId)

@@ -12,7 +12,7 @@ internal class Keeper<E : Any>(
     private val shutdown: (E) -> Boolean,
     private val pause: () -> Unit,
 ) {
-    private enum class Stage { NONE, BUILDING, LIVE, CLOSING }
+    enum class Stage { NONE, BUILDING, LIVE, CLOSING }
 
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -23,6 +23,9 @@ internal class Keeper<E : Any>(
 
     /** What there is, even if it is being shut down. */
     val current: E? get() = lock.withLock { held }
+
+    /** Both at once. */
+    val view: Pair<Stage, E?> get() = lock.withLock { stage to held }
 
     /** What there is, if it is not being shut down. */
     val live: E? get() = lock.withLock { held.takeIf { stage == Stage.LIVE } }
@@ -47,12 +50,13 @@ internal class Keeper<E : Any>(
         return made
     }
 
-    /** Shuts down what there is, on a thread of its own, however often it takes. */
-    fun release() {
+    /** Shuts down what there is if it [mayGo], on a thread of its own, however often it takes. */
+    fun release(mayGo: (E) -> Boolean) {
         val e = lock.withLock {
-            if (stage != Stage.LIVE) return
+            val e = held
+            if (stage != Stage.LIVE || e == null || !mayGo(e)) return
             stage = Stage.CLOSING
-            held ?: return
+            e
         }
         Thread({ close(e) }, "survey-shutdown").apply { isDaemon = true }.start()
     }

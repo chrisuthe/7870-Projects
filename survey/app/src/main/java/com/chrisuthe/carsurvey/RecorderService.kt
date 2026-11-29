@@ -14,80 +14,27 @@ import com.chrisuthe.carsurvey.core.EngineObserver
 import com.chrisuthe.carsurvey.core.EngineState
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.TouchEvent
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Keeps the process alive while a section is recorded, a press is open or a touch is watched. It is
  * always sticky, so that a process that was killed comes back by itself to release a press, whenever the kill
  * came. What comes back resumes no section: it makes the engine and stops as soon as nothing is open or watched.
- * It has nothing of its own: the engine is [Recorder]'s. Everything here runs on the main thread.
+ * It decides nothing: that is [ServicePolicy]'s. Everything here runs on the main thread.
  */
 class RecorderService : Service() {
-    /** Somebody asked for a section, and it has not ended. */
-    private var wanted = false
-    private var sectionSeen = false
-
-    private var lastStart = 0
-
-    /** The engine has been made, or it is known that there is none. */
-    private var ready = false
-
-    private val noSection: Runnable = Runnable {
-        if (ready && !sectionSeen) wanted = false
-        if (ready) evaluate() else expectSection()
-    }
-
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        instance = this
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        goForeground()
-        lastStart = startId
-        // A start that this process did not ask for was given again after a kill: it counts like a restart.
-        if (intent?.action == START && pendingStarts.get() > 0) {
-            pendingStarts.decrementAndGet()
-            wanted = true
-            sectionSeen = false
-            expectSection()
-        }
-        Recorder.getAsync(this) { engine ->
-            if (instance !== this) return@getAsync
-            ready = true
-            if (engine == null) wanted = false
-            evaluate()
-        }
+        instance = this
+        Recorder.policy.onStartCommand(startId)
         return START_STICKY
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (instance !== this) return
         instance = null
-        main.removeCallbacks(noSection)
-        // With a start on its way, the instance that comes uses the same engine.
-        if (pendingStarts.get() == 0) Recorder.release()
-    }
-
-    private fun expectSection() {
-        main.removeCallbacks(noSection)
-        main.postDelayed(noSection, SECTION_WITHIN_MS)
-    }
-
-    private fun evaluate() {
-        val s = Recorder.current?.state
-        if (s?.section != null) {
-            sectionSeen = true
-        } else if (sectionSeen) {
-            sectionSeen = false
-            wanted = false
-        }
-        if (!ready) return
-        if (!wanted && s?.open != true && s?.touching != true) {
-            stopSelfResult(lastStart) // Not if another start is on its way.
-        }
+        Recorder.policy.onServiceDestroyed()
     }
 
     private fun goForeground() {
@@ -112,7 +59,7 @@ class RecorderService : Service() {
     }
 
     /** Tells the main thread when something changed that decides about the service. */
-    internal class Watcher(private val app: Context) : EngineObserver {
+    internal class Watcher : EngineObserver {
         private data class Seen(val section: SectionId?, val open: Boolean, val touching: Boolean)
 
         private var last: Seen? = null
@@ -121,7 +68,7 @@ class RecorderService : Service() {
             val seen = Seen(s.section, s.open, s.touching)
             if (seen == last) return
             last = seen
-            main.post { update(app) }
+            main.post { Recorder.policy.onChange() }
         }
 
         override fun onValue(code: Int, before: Int?, after: Int) = Unit
@@ -130,58 +77,40 @@ class RecorderService : Service() {
     }
 
     companion object {
-        private const val START = "start"
-        private const val HOLD = "hold"
         private const val CHANNEL = "recording"
         private const val NOTIFICATION = 1
 
-        /** After that long, a service that was started for a section that did not come stops. */
-        private const val SECTION_WITHIN_MS = 10_000L
-
         private val main = Handler(Looper.getMainLooper())
-
-        /** How many starts have been asked for and not arrived. */
-        private val pendingStarts = AtomicInteger()
 
         /** Only used on the main thread. */
         private var instance: RecorderService? = null
 
-        /** Call it while the app is on the screen. */
+        /** For a section that the caller starts itself, within 10 s. Call it while the app is on the screen. */
         fun start(context: Context) {
-            pendingStarts.incrementAndGet()
-            try {
-                context.startForegroundService(Intent(context, RecorderService::class.java).setAction(START))
-            } catch (t: Throwable) {
-                pendingStarts.decrementAndGet()
-                Recorder.problem("service: start ${t.javaClass.simpleName}")
-            }
+            Recorder.onMain { Recorder.policy.startService() }
         }
 
-        /** It stops once no press is open and no touch is watched. */
+        /** Ends the section. The service stops once no press is open and no touch is watched. */
         fun stop(context: Context) {
-            val app = context.applicationContext
-            main.post {
-                instance?.wanted = false
-                update(app)
-            }
+            Recorder.endSection()
         }
 
-        /** On the main thread. An open press has the service even if nobody started it. */
-        internal fun update(app: Context) {
-            val service = instance
-            if (service != null) {
-                service.evaluate()
-            } else if (Recorder.current?.state?.open == true) {
-                hold(app)
-            }
+        /** False if Android refuses it. */
+        internal fun startNow(app: Context): Boolean = try {
+            app.startForegroundService(Intent(app, RecorderService::class.java))
+            true
+        } catch (t: Throwable) {
+            Recorder.problem("service: start ${t.javaClass.simpleName}")
+            false
         }
 
-        private fun hold(context: Context) {
-            try {
-                context.startForegroundService(Intent(context, RecorderService::class.java).setAction(HOLD))
-            } catch (t: Throwable) {
-                Recorder.problem("service: hold ${t.javaClass.simpleName}")
-            }
+        internal fun foreground() {
+            instance?.goForeground()
+        }
+
+        /** Not if another start is on its way. */
+        internal fun stopSelf(startId: Int) {
+            instance?.stopSelfResult(startId)
         }
     }
 }

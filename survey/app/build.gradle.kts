@@ -93,9 +93,78 @@ val checkManifest by tasks.registering {
     }
 }
 
-/** Kotlin source without its comments. */
-fun code(file: File): String =
-    file.readText().replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "").replace(Regex("""//.*"""), "")
+/** Kotlin source without its comments and without what is in its literals, but with the code in templates. */
+fun code(file: File): String {
+    val s = file.readText()
+    val out = StringBuilder()
+    var i = 0
+    fun at(t: String) = s.startsWith(t, i)
+
+    fun comment() {
+        var depth = 0
+        do {
+            if (at("/*")) { depth++; i += 2 } else if (at("*/")) { depth--; i += 2 } else i++
+        } while (depth > 0 && i < s.length)
+        out.append(' ')
+    }
+
+    /** Up to the end, or in a template to the brace that closes it. */
+    fun source(template: Boolean) {
+        fun string(raw: Boolean) {
+            val quotes = if (raw) "\"\"\"" else "\""
+            i += quotes.length
+            out.append('"')
+            while (i < s.length) {
+                if (!raw && s[i] == '\\') {
+                    i += 2
+                } else if (at("\${")) {
+                    i += 2
+                    out.append(" {")
+                    source(template = true)
+                    out.append("} ")
+                } else if (at(quotes)) {
+                    i += quotes.length
+                    while (raw && at("\"")) i++ // The last three close it; any before belong to the text.
+                    break
+                } else {
+                    i++
+                }
+            }
+            out.append('"')
+        }
+
+        var depth = 0
+        while (i < s.length) {
+            if (at("//")) {
+                while (i < s.length && s[i] != '\n') i++
+            } else if (at("/*")) {
+                comment()
+            } else if (at("\"\"\"")) {
+                string(raw = true)
+            } else if (at("\"")) {
+                string(raw = false)
+            } else if (at("'")) {
+                i++
+                while (i < s.length && s[i] != '\'') i += if (s[i] == '\\') 2 else 1
+                i++
+                out.append("''")
+            } else if (at("`")) {
+                val end = s.indexOf('`', i + 1).let { if (it < 0) s.length - 1 else it }
+                out.append(s, i, end + 1)
+                i = end + 1
+            } else {
+                if (template && s[i] == '{') depth++
+                if (template && s[i] == '}' && depth-- == 0) {
+                    i++
+                    return
+                }
+                out.append(s[i++])
+            }
+        }
+    }
+    source(template = false)
+    return out.toString()
+}
 
 val checkSendSite by tasks.registering {
     group = "verification"
@@ -146,17 +215,22 @@ val checkInternal by tasks.registering {
     group = "verification"
     description = "Fails unless only core can make a GatedCommand or a GateResult.Allowed."
     val core = rootProject.layout.projectDirectory.dir("core/src/main/kotlin/com/chrisuthe/carsurvey/core")
-    val classes = mapOf("GatedCommand.kt" to "class GatedCommand", "SendGate.kt" to "class Allowed")
+    val classes = mapOf("GatedCommand.kt" to "GatedCommand", "SendGate.kt" to "Allowed")
     inputs.files(classes.keys.map { core.file(it) })
     doLast {
         val problems = mutableListOf<String>()
-        for ((name, declaration) in classes) {
+        for ((name, declared) in classes) {
             val text = code(core.file(name).asFile)
-            val head = Regex("""(\w+ )?""" + declaration + """\b *([\w ]*)\(""").findAll(text).toList()
-            val good = head.size == 1 && head[0].groupValues[1] != "data " &&
-                head[0].groupValues[2] == "internal constructor" &&
-                Regex("""\bconstructor\b""").findAll(text).count() == 1
-            if (!good) problems += "$name: the only constructor of $declaration must be internal, and it no data class"
+            val declarations = Regex("""\bclass\s+`?$declared\b""").findAll(text).count()
+            val constructors = Regex("""\bconstructor\b""").findAll(text).count()
+            val head = Regex("""\b(?:(?:public|internal|final)\s+)*class\s+$declared\s+internal\s+constructor\s*\(""").find(text)
+            // A modifier or an annotation that the pattern did not take would stand between these and the class.
+            val before = head?.let { text.substring(0, it.range.first).trimEnd() }.orEmpty()
+            val starts = before.isEmpty() || before.last() in "{}" ||
+                Regex("""\s*(package|import)\s+[\w.]+""").matches(before.lines().last())
+            if (declarations != 1 || constructors != 1 || head == null || !starts) {
+                problems += "$name: class $declared must be declared once, plainly, with one constructor, which is internal"
+            }
         }
         if (problems.isNotEmpty()) throw GradleException("checkInternal failed:\n  " + problems.joinToString("\n  "))
     }

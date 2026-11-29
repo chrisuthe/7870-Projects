@@ -40,10 +40,28 @@ internal class Registrar<C : Any>(
         all = Runnable { run(c, WITHOUT_RAW) }.also(executor::execute)
     }
 
-    /** Takes nothing more. [last] runs behind what is still queued. */
-    fun end(last: () -> Unit) {
-        executor.execute(last)
+    /** Takes nothing more, and leaves out what is queued. Does not wait for what is running. */
+    fun end() {
+        executor.queue.clear()
         executor.shutdown()
+    }
+
+    /**
+     * For after [end]: takes back what was asked of [modules], the raw codes first, paced, on a thread of its own
+     * that then ends. It begins once nothing is being asked any more, and the first failure ends it.
+     */
+    fun undo(modules: Set<Int>, undo: (module: Int, code: Int) -> Unit) {
+        val work = Runnable {
+            try {
+                if (!executor.awaitTermination(UNDO_WITHIN_MS, TimeUnit.MILLISECONDS)) return@Runnable
+                RAW_FIRST.filter { it.first in modules }.forEachIndexed { i, (module, code) ->
+                    if (i > 0 && i % BATCH == 0) pause()
+                    undo(module, code)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        Thread(work, "survey-unregister").apply { isDaemon = true }.start()
     }
 
     private fun run(c: C, codes: List<Pair<Int, Int>>) {
@@ -67,6 +85,7 @@ internal class Registrar<C : Any>(
     companion object {
         private const val BATCH = 100
         private const val PAUSE_MS = 100L
+        private const val UNDO_WITHIN_MS = 30_000L
         private val ID = GatedCommand.MODULE to 1000
 
         /** Everything, as module and code, the id first. */
@@ -77,5 +96,7 @@ internal class Registrar<C : Any>(
         val WITHOUT_RAW: List<Pair<Int, Int>> = Registration.onIdChange().toSet().let { again ->
             WHOLE_TABLE.filter { it == ID || it.first != GatedCommand.MODULE || it.second in again }
         }
+
+        val RAW_FIRST: List<Pair<Int, Int>> = (WHOLE_TABLE - WITHOUT_RAW.toSet()) + WITHOUT_RAW
     }
 }
