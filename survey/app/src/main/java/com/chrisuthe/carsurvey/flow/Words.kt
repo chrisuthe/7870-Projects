@@ -277,7 +277,11 @@ internal object Words {
             else -> null
         },
         Said("It could not be saved. Storage may be full. Tap READ IT NOW to try again.", warn = true).takeIf { a.failed == UsageResult.NotSaved },
-        Said("Nothing could be read. Tap READ IT NOW again, or skip this one.", warn = true).takeIf { a.failed == UsageResult.Nothing },
+        Said(
+            "Nothing could be read. Tap READ IT NOW again" +
+                if (a.canSkip) ", or skip this one." else ". What was saved before is still there.",
+            warn = true,
+        ).takeIf { a.failed == UsageResult.Nothing },
         Said("What could be written without it was not saved. Storage may be full.", warn = true).takeIf { a.skipFailed },
         a.result?.let { Said("Saved: ${it.events} events.", strong = true) },
         Said("There were more than that. The newest ${UsageLines.MAX} are kept.").takeIf { a.result?.cut == true },

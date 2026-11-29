@@ -46,6 +46,21 @@ class ShapeTest {
         assertEquals("not a text alone", before, page(steady = false, text = "other"))
     }
 
+    @Test fun `with a field, lines that change move the buttons below them, and nothing else does`() {
+        fun page(vararg lines: String, fields: Int = 1, next: Look = Look.GREY, tick: Boolean = false) = Page(
+            "t", lines.map { Para(it) }, fields = List(fields) { Field("f$it", "l") }, ticks = listOf(Tick("a", tick, true) {}),
+            primary = listOf(b("NEXT", next)), others = listOf(b("SKIP"), b("BACK")), steady = true,
+        )
+        val before = page("q")
+        assertEquals("a line that appears", true, page("warning", "q").movesButtons(before))
+        assertEquals("one that goes", true, before.movesButtons(page("warning", "q")))
+        assertEquals("another text, which may be longer", true, page("q, and more").movesButtons(before))
+        assertEquals("nothing", false, page("q").movesButtons(before))
+        assertEquals("NEXT is live, something is ticked", false, page("q", next = Look.PRIMARY, tick = true).movesButtons(before))
+        assertEquals("no field: the buttons are in the foot", false, page("warning", "q", fields = 0).movesButtons(page("q", fields = 0)))
+        assertEquals("the first page", false, before.movesButtons(null))
+    }
+
     @Test fun `a button of a steady page is still itself in another look, elsewhere it is not`() {
         val grey = b("NEXT", Look.GREY)
         val live = b("NEXT", Look.PRIMARY)

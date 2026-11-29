@@ -102,17 +102,19 @@ internal class AppsFlow(private val flow: Flow, private val usage: Usage) {
     fun read() {
         if (!here || reading || !allowed) return
         val all = showAll
+        val mine = visit
         reading = true
         failed = null
         skipFailed = false
         result = null
         usage.read(events = true, showAll = all) { r ->
             reading = false
+            val same = mine == visit
             when {
-                r is UsageResult.Nothing || r is UsageResult.NotSaved -> failed = r
-                r is UsageResult.NoAccess -> allowed = false
+                r is UsageResult.Nothing || r is UsageResult.NotSaved -> if (same) failed = r
+                r is UsageResult.NoAccess -> if (same) allowed = false
                 r is UsageResult.Saved -> {
-                    result = r
+                    if (same) result = r
                     val answers = mapOf(EVENTS to r.events.toString(), "cut" to r.cut.toString(), "allNames" to all.toString())
                     flow.mark(SectionId.APPS, Step.Apps.id, Outcome.DONE, answers)
                 }

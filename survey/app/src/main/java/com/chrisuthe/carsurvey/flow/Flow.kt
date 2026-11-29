@@ -1110,10 +1110,11 @@ internal class Flow(
         after(p)
     }
 
-    /** What is typed beside a question that is skipped, or what was when it was skipped before. */
+    /** What is typed beside a question that is skipped. If nothing was touched, what was when it was skipped before in this round. */
     private fun keptNote(p: Place.AtStep): String? {
-        val typed = drafts["step"].orEmpty().trim()
-        if (typed.isEmpty()) return saved(p.section, p.step.id)?.answers?.get(AnswerKeys.NOTE)
+        val typed = drafts["step"]?.trim()
+            ?: return saved(p.section, p.step.id)?.answers?.get(AnswerKeys.NOTE)?.takeIf { has(p.section, p.step.id) }
+        if (typed.isEmpty()) return null
         car.step(p.step.id, StepKind.ANSWER, "${AnswerKeys.NOTE}=$typed")
         return typed
     }

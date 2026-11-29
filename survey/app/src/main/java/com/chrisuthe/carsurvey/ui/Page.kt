@@ -38,7 +38,10 @@ internal class Page(
     val shortTicks: Boolean = false,
     val stayOn: Boolean = false,
     val steady: Boolean = false,
-)
+) {
+    /** Where there is a field the [others] scroll with the text, so that a line that comes or goes moves them. */
+    fun movesButtons(before: Page?): Boolean = before != null && fields.isNotEmpty() && body != before.body
+}
 
 /** What a page is built of. As long as it is the same, its views stay. [notice] is its text and its buttons. */
 internal data class Shape(

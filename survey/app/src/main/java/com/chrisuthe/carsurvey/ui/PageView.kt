@@ -85,6 +85,7 @@ internal class PageView(
     }
 
     fun show(p: Page, n: Notice?) {
+        val last = page
         page = p
         keepScreenOn = p.stayOn
         notice = n
@@ -98,6 +99,8 @@ internal class PageView(
             val other = before != null && now.labels != before.labels
             val asks = before != null && now.notice?.second.orEmpty() != before.notice?.second.orEmpty()
             if ((p.slow && other) || asks) hide() else hideOrShow()
+        } else if (p.movesButtons(last)) {
+            builtMs = SystemClock.elapsedRealtime()
         }
         set(title, p.title)
         fillTexts(p)

@@ -214,6 +214,26 @@ class AppsNotesTest : FlowRig() {
         usage.done!!(some)
         a.read(); usage.done!!(UsageResult.Nothing)
         assertEquals("what there was stays", "12", answers("apps", apps)["events"])
+        assertFalse(a.canSkip)
+        assertTrue(text(), "Nothing could be read. Tap READ IT NOW again. What was saved before is still there." in text())
+        assertFalse(text(), "skip this one" in text())
+    }
+
+    @Test fun `a reading that was begun on an earlier visit says nothing, and its result stays`() {
+        for (r in listOf(some, UsageResult.Nothing, UsageResult.NotSaved, UsageResult.NoAccess)) {
+            ready()
+            a.read()
+            flow.home(); flow.open(apps)
+            usage.done!!(r)
+            assertFalse(a.reading)
+            assertNull("$r", a.result)
+            assertNull("$r", a.failed)
+            assertTrue("$r", a.allowed)
+            assertEquals("what was read is read", "12", answers("apps", apps)["events"])
+            flow.home()
+        }
+        flow.open(apps)
+        assertTrue(text(), "Done before: 12 events." in text())
     }
 
     @Test fun `what a kill left of a write is taken away when the page is opened`() {

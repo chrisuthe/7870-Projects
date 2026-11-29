@@ -536,6 +536,32 @@ class SectionFlowTest : FlowRig() {
         assertEquals(emptyMap<String, String>(), answers("radio:am", radio))
     }
 
+    @Test fun `a note that was typed at a SKIP is gone once it is deleted`() {
+        atHome()
+        inSection(radio)
+        flow.drafts["step"] = "no antenna"
+        flow.skip(); flow.back()
+        flow.drafts["step"] = "another"
+        flow.drafts["step"] = ""
+        flow.skip()
+        assertEquals(emptyMap<String, String>(), answers("radio:fm", radio))
+    }
+
+    @Test fun `and it is of its own round only`() {
+        atHome()
+        inSection(radio)
+        flow.drafts["step"] = "no antenna"
+        flow.skip(); flow.skip(); flow.back()
+        flow.open(radio); flow.allAgain(); flow.beginSection()
+        onStep("radio:fm")
+        flow.skip()
+        assertEquals(mapOf("again" to "1"), answers("radio:fm", radio))
+        flow.back()
+        flow.drafts["step"] = "still none"
+        flow.skip(); flow.back(); flow.skip()
+        assertEquals("in that round it stays", mapOf("note" to "still none", "again" to "1"), answers("radio:fm", radio))
+    }
+
     @Test fun `a tap on PLAY plays the page's tone, and nothing else does`() {
         atTones()
         flow.update(); later(5_000)
