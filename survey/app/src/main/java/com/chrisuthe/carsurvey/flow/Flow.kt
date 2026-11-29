@@ -66,9 +66,9 @@ internal sealed interface News {
 
 /**
  * How much of a run there is, in its latest round. [all] and [done] are without the tests, [skipped] is with them.
- * [ended] if the tests have ended, and the tester was not shown that yet.
+ * [ended] if the tests have ended, and the tester was not shown that yet. [soFar] is what there is of the drive, in seconds.
  */
-internal data class Count(val all: Int, val done: Int, val skipped: Int, val tests: Int = 0, val testsDone: Int = 0, val ended: Boolean = false)
+internal data class Count(val all: Int, val done: Int, val skipped: Int, val tests: Int = 0, val testsDone: Int = 0, val ended: Boolean = false, val soFar: Int = 0)
 
 /** Which screen is shown. */
 internal sealed interface Place {
@@ -504,7 +504,8 @@ internal class Flow(
         // What a stop leaves undone is not going to be done any more.
         val tested = all.filter { tests.settled(s, it, round) || tests.stopped(s) }
         val skipped = (done + tested).count { saved(s, it.id)?.outcome == Outcome.SKIPPED }
-        return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size, ended = all.isNotEmpty() && tests.mustShow(s))
+        val soFar = saved(s, Step.Drive.id)?.answers?.get(DriveFlow.SECONDS)?.toIntOrNull() ?: 0
+        return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size, all.isNotEmpty() && tests.mustShow(s), soFar)
     }
 
     private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round ->

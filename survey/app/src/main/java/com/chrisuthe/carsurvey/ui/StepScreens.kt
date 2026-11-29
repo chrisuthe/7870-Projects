@@ -188,7 +188,7 @@ internal class SoundScreen(host: MainActivity, place: Place.AtStep) : StepScreen
         if (run.tone == null) return super.asked(run)
         return super.asked(run) + listOfNotNull(
             audio.problem?.let { Para(Words.noSound(it), Style.WARN) },
-            Para(Words.level(audio.level)),
+            Para(Words.level(audio.level, audio.playing)),
         )
     }
 
@@ -199,7 +199,7 @@ internal class SoundScreen(host: MainActivity, place: Place.AtStep) : StepScreen
         return listOf(
             btn("QUIETER", look(audio.level > 1)) { flow.quieter() },
             btn("LOUDER", look(audio.level < AudioFlow.MAX_LEVEL)) { flow.louder() },
-            btn("PLAY", if (audio.playing) Look.GREY else Look.PRIMARY) { flow.play() },
+            primary("PLAY") { flow.play() }, // It looks the same while it plays: another look would not take a tap for a moment.
             choose(),
         )
     }

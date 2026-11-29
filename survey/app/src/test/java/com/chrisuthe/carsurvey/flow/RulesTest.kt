@@ -268,8 +268,10 @@ class RulesTest {
     }
 
     /** Everything that the survey asks, of every step. */
-    private val texts: List<String> = Survey(Profiles.ALL.first(), emptyList()).steps(SectionId.CURRENT, null)
-        .flatMap { Words.script(it) }.map { it.text } +
+    private val texts: List<String> = Survey(Profiles.ALL.first(), emptyList())
+        .run { sections().flatMap { steps(it, null) } }.flatMap { Words.script(it) }.map { it.text } +
+        listOf(SectionId.AUDIO, SectionId.RADIO, SectionId.DRIVE).flatMap { s -> Words.begin(s).map { it.text } } +
+        NoSound.entries.map { Words.noSound(it) } + listOf(Words.NOTES, Words.ALL_NAMES, Words.PASSENGER) +
         StartView.entries.flatMap { v -> Kind.entries.flatMap { Words.start(v, it, "X", "", Note.WRITE) } } +
         Refusal.entries.map { Words.refusal(it) } +
         listOf(Words.RAW, Words.STOPPED, Words.HELD, Words.KEEP_OPEN, Words.BLUETOOTH, Words.NO_ENGINE, Words.INTERRUPTED, Words.LEFT,

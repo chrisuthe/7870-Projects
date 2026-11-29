@@ -127,6 +127,7 @@ internal object Words {
 
     /** What a run has so far, as Home says it. The tests count apart. */
     fun progress(c: Count): String = when {
+        c.done == 0 && c.soFar > 0 -> "${clock(c.soFar)} recorded so far"
         c.done == 0 -> "not started"
         c.ended && c.done == c.all -> "tests ended"
         c.done < c.all || c.testsDone < c.tests ->
@@ -295,7 +296,7 @@ internal object Words {
 
     fun drove(seconds: Int): String = "Recorded for ${clock(seconds)}."
 
-    fun level(level: Int): String = "Level $level of ${AudioFlow.MAX_LEVEL}"
+    fun level(level: Int, playing: Boolean): String = "Level $level of ${AudioFlow.MAX_LEVEL}" + if (playing) ". Playing..." else ""
 
     /** Why no tone was heard, or not all of it. */
     fun noSound(why: NoSound): String = when (why) {

@@ -75,6 +75,12 @@ class MainActivity : Activity() {
         main.post(ticker)
     }
 
+    /** Something else comes to the screen: no tone goes on there. Being stopped comes a moment later. */
+    override fun onPause() {
+        super.onPause()
+        if (!isChangingConfigurations) flow.audio.stop()
+    }
+
     override fun onStop() {
         super.onStop()
         main.removeCallbacks(ticker)

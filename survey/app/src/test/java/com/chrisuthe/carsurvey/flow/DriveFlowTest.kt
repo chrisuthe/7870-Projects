@@ -166,7 +166,7 @@ class DriveFlowTest : FlowRig() {
         assertEquals("not done with that", Outcome.SKIPPED, progress.outcome(drive, "drive"))
         val next = another()
         assertEquals(drive, next.resumable())
-        assertEquals("not started", Words.progress(next.count(drive)).substringBefore(','))
+        assertEquals("1:05 recorded so far", Words.progress(next.count(drive)))
         next.resume(drive); next.resumeNow()
         assertEquals("drive", (next.place as Place.AtStep).step.id)
         assertFalse(next.drive.ticked)
