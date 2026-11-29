@@ -21,8 +21,26 @@ object AnswerKeys {
     const val ANSWER = "answer"
     const val UNDO = "undo"
     const val UNDO_MOVED = "undoMoved"
+
+    /** The bus reported an error for the press: it may not have arrived. */
+    const val SEND_FAILED = "sendFailed"
+
+    /** It is not known whether the undo arrived. */
+    const val UNDO_MAYBE = "undoMaybe"
+
+    /** Why a step is as it is, in the app's words; more than one is separated by ", ". */
+    const val WHY = "why"
     const val HEARD = "heard"
     const val CAMERA = "camera"
+}
+
+/** The [AnswerKeys.WHY] with which it is not known whether a press of a touch test arrived. */
+object Unseen {
+    const val BEING_WATCHED = "being watched"
+    const val INTERRUPTED = "interrupted"
+    const val NOT_WATCHED = "not watched"
+    const val KILLED = "killed in the watch"
+    val ALL = setOf(BEING_WATCHED, INTERRUPTED, NOT_WATCHED, KILLED)
 }
 
 /** How the tester put a setting back after a run that changed it. */

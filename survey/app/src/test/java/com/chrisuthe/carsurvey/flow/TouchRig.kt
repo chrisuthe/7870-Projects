@@ -81,7 +81,7 @@ abstract class TouchRig : FlowRig() {
         before: Int?, after: Int?, stop: StopReason? = null, cut: Boolean = false, undo: Boolean = false, test: String = tests[0],
     ) {
         now += 5_000
-        said(TouchEvent.Finished(step(test), undo, result(before, after, stop), cut, no))
+        said(TouchEvent.Finished(step(test), undo, result(before, after, stop), cut, false, no))
     }
 
     internal fun allowUndo(id: String? = tests[0]) {

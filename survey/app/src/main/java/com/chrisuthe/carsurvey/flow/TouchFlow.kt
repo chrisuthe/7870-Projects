@@ -156,7 +156,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
                 saves.setRecord(v.section, saves.record(v.section).copy(watching = v.test.key))
                 // They left before the undo was accepted, and will not answer any more.
                 if (p.isUndo && v !== visit && !v.saved) saves.saveDone(v)
-                saves.keep(v, TouchSaves.WATCHED_NOW)
+                saves.keep(v, if (p.isUndo) TouchSaves.UNDO_WATCHED else TouchSaves.WATCHED_NOW)
             }
             is TouchEvent.NotSent -> {
                 p.over = true

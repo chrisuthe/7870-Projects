@@ -65,6 +65,10 @@ internal class Touches(
         var handedOverMs = 0L
         var finishing = false
         var watchCut = false
+
+        /** The bus came back from the press without throwing. Until then nobody knows whether it arrived. */
+        @Volatile
+        var returned = false
         var undoLost = false
 
         /** Not to be pressed any more. Means nothing once it has been handed over. */
@@ -148,10 +152,12 @@ internal class Touches(
     /** What the sequencer sends through. It throws what the bus throws, and nothing else. */
     val sink = object : CommandSink {
         override fun send(command: GatedCommand) {
+            val p = pending.takeIf { command.value == 1 }
             if (command.value == 1) thread.guard { handOver() }
             thread.guard { pressLine("n=${command.n} value=${command.value}") }
             try {
                 bus.send(command)
+                p?.returned = true
             } catch (t: Throwable) {
                 thread.guard { pressLine("n=${command.n} value=${command.value} threw ${t.javaClass.name}") }
                 throw t
@@ -233,7 +239,7 @@ internal class Touches(
         memory.stopped.add(p.section)
         undoAllowed = null
         step(p.test, StepKind.SIGNAL, if (p.isUndo) "undo, sent, not watched" else "sent, not watched")
-        emit(TouchEvent.NotWatched(p.test, p.isUndo, p.tap.no))
+        emit(TouchEvent.NotWatched(p.test, p.isUndo, !p.returned, p.tap.no))
     }
 
     private fun finish(p: Pending, now: Long) {
@@ -248,7 +254,7 @@ internal class Touches(
         val cut = if (p.watchCut) ", cut short" else ""
         val change = "${r.before ?: "?"} > ${r.after ?: "?"}, stop ${r.stop ?: "none"}$cut"
         step(p.test, StepKind.SIGNAL, if (p.isUndo) "undo, $change" else change)
-        emit(TouchEvent.Finished(p.test, p.isUndo, r, p.watchCut, p.tap.no))
+        emit(TouchEvent.Finished(p.test, p.isUndo, r, p.watchCut, !p.returned, p.tap.no))
     }
 
     private companion object {

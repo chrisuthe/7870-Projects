@@ -163,6 +163,73 @@ class ReportTest {
         assertTrue(unknown, "? > ?" in unknown && "undo sent, signal did not move" in unknown)
     }
 
+    private fun touched(outcome: Outcome, vararg extra: Pair<String, String>): String {
+        val p = withSeenCts(progress())
+        p.mark(cur, "touch:temp_up", outcome, mapOf(AnswerKeys.SENT to "true") + extra)
+        return touchLine(p)
+    }
+
+    private val moved = arrayOf(AnswerKeys.BEFORE to "270", AnswerKeys.AFTER to "275", AnswerKeys.MOVED to "true")
+
+    @Test fun `a press that may not have arrived is said as that, and is never NOTHING`() {
+        val still = arrayOf(AnswerKeys.BEFORE to "270", AnswerKeys.MOVED to "false")
+        val sent = "Temperature up | sent, error: may not have arrived"
+        assertEquals(
+            "UNSURE: $sent | 270 > ? | answered NO | stop none | no undo",
+            touched(Outcome.DONE, *still, AnswerKeys.ANSWER to "NO", AnswerKeys.SEND_FAILED to "true"),
+        )
+        assertEquals(
+            "WORKED: $sent | 270 > 275 | answered YES | stop none | no undo",
+            touched(Outcome.DONE, *moved, AnswerKeys.ANSWER to "YES", AnswerKeys.SEND_FAILED to "true"),
+        )
+        assertEquals(
+            "UNSURE: $sent | ? > ? | no answer | stop none | no undo why: not answered",
+            touched(Outcome.SKIPPED, AnswerKeys.SEND_FAILED to "true", AnswerKeys.WHY to "not answered"),
+        )
+        assertEquals(
+            "NOTHING: Temperature up | sent | 270 > ? | answered NO | stop none | no undo",
+            touched(Outcome.DONE, *still, AnswerKeys.ANSWER to "NO", AnswerKeys.SEND_FAILED to "false"),
+        )
+    }
+
+    @Test fun `what nobody saw may have been sent`() {
+        for (why in listOf("interrupted", "not watched", "killed in the watch", "being watched")) {
+            assertEquals(
+                "UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo why: $why",
+                touched(Outcome.DONE, AnswerKeys.WHY to why),
+            )
+            assertEquals(
+                "also if it was skipped later",
+                "UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo why: $why, skipped",
+                touched(Outcome.SKIPPED, AnswerKeys.WHY to "$why, skipped"),
+            )
+            assertTrue(touched(Outcome.DONE, *moved, AnswerKeys.ANSWER to "YES", AnswerKeys.WHY to why).startsWith("UNSURE: "))
+            assertTrue(
+                "the error says more",
+                "sent, error: may not have arrived" in touched(Outcome.DONE, AnswerKeys.WHY to why, AnswerKeys.SEND_FAILED to "true"),
+            )
+        }
+        for (why in listOf("not answered", "skipped", "stopped", "skipped all", "no effect")) {
+            assertEquals(
+                "UNSURE: Temperature up | sent | ? > ? | no answer | stop none | no undo why: $why",
+                touched(Outcome.SKIPPED, AnswerKeys.WHY to why),
+            )
+        }
+    }
+
+    @Test fun `an undo that may have been sent is said as that`() {
+        val all = arrayOf(*moved, AnswerKeys.ANSWER to "YES", AnswerKeys.UNDO to "true")
+        assertEquals(
+            "WORKED: Temperature up | sent | 270 > 275 | answered YES | stop none | undo may have been sent",
+            touched(Outcome.DONE, *all, AnswerKeys.UNDO_MAYBE to "true"),
+        )
+        assertEquals(
+            "WORKED: Temperature up | sent | 270 > 275 | answered YES | stop none | undo may have been sent, signal moved",
+            touched(Outcome.DONE, *all, AnswerKeys.UNDO_MAYBE to "true", AnswerKeys.UNDO_MOVED to "true"),
+        )
+        assertTrue(touched(Outcome.DONE, *all, AnswerKeys.UNDO_MAYBE to "false").endsWith("undo sent"))
+    }
+
     @Test fun `touch tests are those of the profile of an id seen in the run`() {
         val p = progress()
         touch(p, "temp_up", true, true, "YES")

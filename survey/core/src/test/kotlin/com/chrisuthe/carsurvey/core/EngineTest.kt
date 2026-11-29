@@ -1017,7 +1017,7 @@ class EngineTest {
         assertFalse(r.state.touching)
         assertTrue(r.state.stopped)
         assertNull(r.state.undoAllowed)
-        assertEquals(TouchEvent.NotWatched(tempUp, false, 0), r.touches.poll())
+        assertEquals(TouchEvent.NotWatched(tempUp, false, false, 0), r.touches.poll())
         assertEquals(emptyList<TouchEvent>(), r.touches.toList())
         r.tick(2_000)
         assertEquals(r.refused(Refusal.STOPPED), r.touch())
@@ -1043,7 +1043,7 @@ class EngineTest {
         r.section()
         assertTrue(r.state.stopped)
         assertNull(r.state.undoAllowed)
-        assertEquals(listOf(TouchEvent.NotWatched(tempUp, true, 0)), r.touches.toList())
+        assertEquals(listOf(TouchEvent.NotWatched(tempUp, true, true, 0)), r.touches.toList())
         b.open()
         r.closed()
         r.down()
@@ -1174,7 +1174,7 @@ class EngineTest {
         r.value(27, 220)
         r.tick(5_000)
         assertEquals(
-            TouchEvent.Finished(tempUp, true, TouchWatch.Result(225, 220, true, null, true), false, 0), r.next(),
+            TouchEvent.Finished(tempUp, true, TouchWatch.Result(225, 220, true, null, true), false, false, 0), r.next(),
         )
         assertNull(r.state.undoAllowed)
         assertEquals(r.refused(Refusal.NOT_ON_LIST, undo = true), r.undo())
@@ -1366,7 +1366,7 @@ class EngineTest {
         clock.onElapsed = {}
         r.closed()
         r.tick(5_000)
-        assertEquals(TouchEvent.NotWatched(tempUp, false, 22), r.next())
+        assertEquals(TouchEvent.NotWatched(tempUp, false, false, 22), r.next())
         assertTrue(r.state.stopped)
     }
 
@@ -1383,6 +1383,57 @@ class EngineTest {
             r.tick(5_000)
             assertEquals(name, name != "not", (r.next() as TouchEvent.Finished).cut)
         }
+    }
+
+    @Test fun `what is finished says whether the bus threw for the press`() {
+        val r = Rig().ready()
+        r.bus.onSend = { if (it.value == 1) throw IOException("no") }
+        r.pressed()
+        r.tick(5_000)
+        assertTrue((r.next() as TouchEvent.Finished).sendFailed)
+        r.bus.onSend = {}
+        r.pressed()
+        r.tick(5_000)
+        assertFalse("the next one is another", (r.next() as TouchEvent.Finished).sendFailed)
+        r.bus.onSend = { if (it.n == 2 && it.value == 1) throw IllegalStateException() }
+        assertEquals(TouchEvent.Accepted(tempUp, true, 0), r.undo())
+        r.closed()
+        r.tick(5_000)
+        assertTrue("an undo says it too", (r.next() as TouchEvent.Finished).sendFailed)
+    }
+
+    @Test fun `a release that threw says nothing about the press`() {
+        val r = Rig().ready()
+        var thrown = false
+        r.bus.onSend = { if (it.value == 0 && !thrown) { thrown = true; throw IOException("no") } }
+        r.pressed()
+        r.tick(5_000)
+        assertTrue(thrown)
+        assertFalse((r.next() as TouchEvent.Finished).sendFailed)
+    }
+
+    @Test fun `a press that has not come back may not have arrived either`() {
+        val r = Rig(QUICK_DOG.copy(recoverWithinMs = 60_000)).ready()
+        val b = block()
+        r.bus.onSend = { if (it.value == 1) b() }
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
+        b.awaitEntered()
+        r.tick(5_000)
+        assertTrue((r.next() as TouchEvent.Finished).sendFailed)
+        b.open()
+        r.closed()
+    }
+
+    @Test fun `a press that threw and was not watched says both`() {
+        val r = Rig().ready()
+        noWatch()
+        r.bus.onSend = { if (it.value == 1) throw IOException("no") }
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
+        eventually("released") { r.bus.sent() == listOf(press, release) }
+        clock.onElapsed = {}
+        r.closed()
+        r.tick(5_000)
+        assertEquals(TouchEvent.NotWatched(tempUp, false, true, 0), r.next())
     }
 
     @Test fun `an undo is refused if it names another test than the one that may be undone`() {

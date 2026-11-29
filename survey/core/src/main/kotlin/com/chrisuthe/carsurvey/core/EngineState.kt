@@ -18,14 +18,19 @@ sealed interface TouchEvent {
     /** It was accepted, but the press never went to the bus. */
     data class NotSent(override val test: TouchTest, override val isUndo: Boolean, override val no: Long) : TouchEvent
 
-    /** [cut] if the connection or the id changed meanwhile: the [result] is only of what came before. */
+    /**
+     * [cut] if the connection or the id changed meanwhile: the [result] is only of what came before. [sendFailed] if
+     * the bus threw for the press, or has not come back from it: nobody knows whether the press arrived.
+     */
     data class Finished(
         override val test: TouchTest, override val isUndo: Boolean, val result: TouchWatch.Result, val cut: Boolean,
-        override val no: Long,
+        val sendFailed: Boolean, override val no: Long,
     ) : TouchEvent
 
-    /** It was sent, but nothing looked at what the car did. That counts as a stop. */
-    data class NotWatched(override val test: TouchTest, override val isUndo: Boolean, override val no: Long) : TouchEvent
+    /** It was handed to the bus, but nothing looked at what the car did. That counts as a stop. [sendFailed] as above. */
+    data class NotWatched(
+        override val test: TouchTest, override val isUndo: Boolean, val sendFailed: Boolean, override val no: Long,
+    ) : TouchEvent
 }
 
 /**

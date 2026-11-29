@@ -5,6 +5,7 @@ import com.chrisuthe.carsurvey.core.Outcome
 import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
+import com.chrisuthe.carsurvey.core.Unseen
 
 /** What is saved of the touch tests. It decides nothing of what is shown or sent. */
 internal class TouchSaves(private val flow: Flow) {
@@ -102,23 +103,24 @@ internal class TouchSaves(private val flow: Flow) {
         /** The saved step that says how the tests of a run stand. */
         const val TESTS = "tests"
         private const val WATCHING = "watching"
-        const val WHY = "why"
+        const val WHY = AnswerKeys.WHY
 
         /** Why, where there is no more to be said than this. */
         const val STOPPED = "stopped"
-        const val NOT_WATCHED = "not watched"
-        const val KILLED = "killed in the watch"
+        const val NOT_WATCHED = Unseen.NOT_WATCHED
+        const val KILLED = Unseen.KILLED
         const val NO_EFFECT = "no effect"
         const val SKIPPED = "skipped"
         const val SKIPPED_ALL = "skipped all"
 
-        const val WATCHED_NOW = "being watched"
+        const val WATCHED_NOW = Unseen.BEING_WATCHED
+        const val UNDO_WATCHED = "undo being watched"
         const val NOT_ANSWERED = "not answered"
-        const val INTERRUPTED = "interrupted"
+        const val INTERRUPTED = Unseen.INTERRUPTED
         const val NOT_SENT = "not sent"
 
         /** With these the test is still to be done. */
-        private val OPEN = setOf(WATCHED_NOW, NOT_ANSWERED, INTERRUPTED, NOT_SENT)
+        private val OPEN = setOf(WATCHED_NOW, UNDO_WATCHED, NOT_ANSWERED, INTERRUPTED, NOT_SENT)
 
         /** Whether what is saved of a touch test is an outcome, and not only what is known of a press. */
         fun isOutcome(saved: Saved): Boolean = saved.outcome != Outcome.SKIPPED || saved.answers[WHY] !in OPEN

@@ -52,9 +52,9 @@ class TouchReportTest : TouchRig() {
 
     @Test fun `in the watch, and HOME in it`() {
         atTest(); press()
-        assertEquals("UNSURE: Temperature up | sent | ? > ? | no answer | stop none | no undo id: $l why: being watched", line())
+        assertEquals("UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo id: $l why: being watched", line())
         flow.home()
-        assertEquals("UNSURE: Temperature up | sent | ? > ? | no answer | stop none | no undo id: $l why: being watched", line())
+        assertEquals("UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo id: $l why: being watched", line())
         finish(220, 225)
         assertEquals("UNSURE: $sent | no answer | stop none | no undo id: $l why: not answered", line())
     }
@@ -70,7 +70,7 @@ class TouchReportTest : TouchRig() {
     @Test fun `undone before the answer`() {
         atTest(); press(); finish(220, 225); allowUndo()
         t.takeBack(); accepted(undo = true)
-        assertEquals("UNSURE: $sent | no answer | stop none | undo sent id: $l why: being watched", line())
+        assertEquals("UNSURE: $sent | no answer | stop none | undo sent id: $l why: undo being watched", line())
         finish(225, null, undo = true)
         assertEquals("UNSURE: $sent | no answer | stop none | undo sent, signal did not move id: $l why: not answered", line())
         t.answer(Answer.YES)
@@ -86,7 +86,7 @@ class TouchReportTest : TouchRig() {
 
     @Test fun `cut, and cut with a stop`() {
         atTest(); press(); finish(220, null, cut = true)
-        assertEquals("UNSURE: Temperature up | sent | 220 > ? | no answer | stop none | no undo id: $l why: interrupted", line())
+        assertEquals("UNSURE: Temperature up | may have been sent | 220 > ? | no answer | stop none | no undo id: $l why: interrupted", line())
         t.again(); confirmed0()
         press(); finish(220, 225, StopReason.DEFROST, cut = true)
         assertEquals("UNSURE: $sent | no answer | stop DEFROST | no undo id: $l", line())
@@ -97,16 +97,16 @@ class TouchReportTest : TouchRig() {
 
     @Test fun `not watched`() {
         atTest(); press()
-        said(TouchEvent.NotWatched(test, false, no))
-        assertEquals("UNSURE: Temperature up | sent | ? > ? | no answer | stop none | no undo id: $l why: not watched", line())
+        said(TouchEvent.NotWatched(test, false, false, no))
+        assertEquals("UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo id: $l why: not watched", line())
     }
 
     @Test fun `killed in the watch, before and after it was opened again`() {
         atTest(); press()
         val next = another()
-        assertTrue(line(rig = next).startsWith("UNSURE: Temperature up | sent"))
+        assertTrue(line(rig = next).startsWith("UNSURE: Temperature up | may have been sent"))
         next.resume()
-        val expected = "UNSURE: Temperature up | sent | ? > ? | no answer | stop none | no undo id: $l why: killed in the watch"
+        val expected = "UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo id: $l why: killed in the watch"
         assertEquals(expected, line(rig = next))
         assertEquals("NOT SENT: Temperature down | skipped id: $l why: stopped", line("Temperature down", next))
         assertTrue(report(next).any { "stopped: killed in the watch" in it })
@@ -116,11 +116,11 @@ class TouchReportTest : TouchRig() {
         atTest(); press()
         val next = another { p -> p.mark(cur, "touch:temp_up", com.chrisuthe.carsurvey.core.Outcome.SKIPPED, emptyMap()) }
         next.resume()
-        assertTrue(line(rig = next), line(rig = next).startsWith("UNSURE: Temperature up | sent | ? > ?"))
+        assertTrue(line(rig = next), line(rig = next).startsWith("UNSURE: Temperature up | may have been sent | ? > ?"))
         // And with nothing saved of it at all, which only the order of two saves decides.
         val none = another { it.forget("touch:temp_up") }
         none.resume()
-        assertEquals("UNSURE: Temperature up | sent | ? > ? | no answer | stop none | no undo id: $l why: killed in the watch", line(rig = none))
+        assertEquals("UNSURE: Temperature up | may have been sent | ? > ? | no answer | stop none | no undo id: $l why: killed in the watch", line(rig = none))
     }
 
     @Test fun `killed in the watch of the undo`() {
@@ -128,7 +128,7 @@ class TouchReportTest : TouchRig() {
         t.takeBack(); accepted(undo = true)
         val next = another()
         next.resume()
-        assertEquals("UNSURE: $sent | no answer | stop none | undo sent id: $l why: killed in the watch", line(rig = next))
+        assertEquals("UNSURE: Temperature up | may have been sent | 220 > 225 | no answer | stop none | undo sent id: $l why: killed in the watch", line(rig = next))
     }
 
     @Test fun `skipped later, one way or the other`() {
@@ -181,7 +181,7 @@ class TouchReportTest : TouchRig() {
         atTest(); press(); finish(220, 225)
         flow.home(); resume(); confirmed()
         press()
-        assertTrue(line().startsWith("UNSURE: Temperature up | sent | ? > ?"))
+        assertTrue(line().startsWith("UNSURE: Temperature up | may have been sent | ? > ?"))
         said(TouchEvent.NotSent(test, false, no))
         assertEquals("UNSURE: $sent | no answer | stop none | no undo id: $l why: not answered", line())
     }

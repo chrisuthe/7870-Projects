@@ -215,7 +215,7 @@ object Report {
 
     private val TOUCH_KEYS = setOf(
         AnswerKeys.SENT, AnswerKeys.MOVED, AnswerKeys.ANSWER, AnswerKeys.BEFORE, AnswerKeys.AFTER,
-        AnswerKeys.STOP, AnswerKeys.UNDO, AnswerKeys.UNDO_MOVED,
+        AnswerKeys.STOP, AnswerKeys.UNDO, AnswerKeys.UNDO_MOVED, AnswerKeys.SEND_FAILED, AnswerKeys.UNDO_MAYBE,
     )
 
     private fun Doc.touchLine(progress: Progress, s: SectionId, step: Step.Touch) {
@@ -223,24 +223,27 @@ object Report {
         val sent = a[AnswerKeys.SENT] == "true"
         val moved = a[AnswerKeys.MOVED]?.let { if (it == "true") true else if (it == "false") false else null }
         val answer = a[AnswerKeys.ANSWER]?.let { n -> Answer.entries.firstOrNull { it.name == n } }
+        val failed = a[AnswerKeys.SEND_FAILED] == "true"
+        val unseen = a[AnswerKeys.WHY].orEmpty().split(", ").any { it in Unseen.ALL }
         val verdict = when {
             !sent -> "NOT SENT"
-            moved == null || answer == null || answer == Answer.NOT_SURE -> "UNSURE"
+            unseen || moved == null || answer == null || answer == Answer.NOT_SURE -> "UNSURE"
             moved && answer == Answer.YES -> "WORKED"
             moved -> "SIGNAL ONLY (signal moved, car did not)"
             answer == Answer.YES -> "CAR ONLY (car moved, no signal)"
+            failed -> "UNSURE" // That it did nothing says nothing.
             else -> "NOTHING"
         }
         val parts = mutableListOf(step.label)
         if (!sent) {
             parts += outcomeText(progress.outcome(s, step.id)!!).let { if (it == "done") "not sent" else it }
         } else {
-            parts += "sent"
+            parts += if (failed) "sent, error: may not have arrived" else if (unseen) "may have been sent" else "sent"
             parts += "${a[AnswerKeys.BEFORE] ?: "?"} > ${a[AnswerKeys.AFTER] ?: "?"}"
             parts += a[AnswerKeys.ANSWER]?.let { "answered $it" } ?: "no answer"
             parts += "stop ${a[AnswerKeys.STOP] ?: "none"}"
             parts += if (a[AnswerKeys.UNDO] == "true") {
-                "undo sent" + when (a[AnswerKeys.UNDO_MOVED]) {
+                (if (a[AnswerKeys.UNDO_MAYBE] == "true") "undo may have been sent" else "undo sent") + when (a[AnswerKeys.UNDO_MOVED]) {
                     "true" -> ", signal moved"
                     "false" -> ", signal did not move"
                     else -> ""
