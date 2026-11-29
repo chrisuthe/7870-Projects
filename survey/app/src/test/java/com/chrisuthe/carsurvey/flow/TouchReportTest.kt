@@ -280,6 +280,15 @@ class TouchReportTest : TouchRig() {
         assertEquals("NOT SENT: Fan up | skipped id: $l why: stopped", line("Fan up", next))
     }
 
+    @Test fun `a repeated press that was left at its question is not missing`() {
+        atTest(); press(); finish(220, 225); t.answer(Answer.YES)
+        t.again(); press(); finish(225, 230)
+        flow.home()
+        assertEquals("WORKED: $sent | answered YES | stop none | no undo againMaybe: true id: $l", line())
+        resume(); flow.back(); t.again(); confirmed(); press(); finish(230, 235); t.answer(Answer.YES)
+        assertEquals("WORKED: Temperature up | sent | 230 > 235 | answered YES | stop none | no undo id: $l", line())
+    }
+
     @Test fun `with the answers of an earlier round it still says that`() {
         atTest(); press(); finish(220, 225); t.answer(Answer.YES); t.next()
         repeat(5) { t.skip() }

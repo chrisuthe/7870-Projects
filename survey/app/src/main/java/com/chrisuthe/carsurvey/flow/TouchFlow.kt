@@ -166,6 +166,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
                 if (!p.isUndo) v.before = flow.saved(v.section, v.step.id)
                 v.accepted(p.isUndo, atMs)
                 saves.watch(v, p.isUndo)
+                saves.repeated(v)
                 // They left before the undo was accepted, and will not answer any more.
                 if (p.isUndo && v !== visit && !v.saved) saves.saveDone(v)
                 saves.keep(v, if (p.isUndo) TouchSaves.UNDO_WATCHED else TouchSaves.WATCHED_NOW)

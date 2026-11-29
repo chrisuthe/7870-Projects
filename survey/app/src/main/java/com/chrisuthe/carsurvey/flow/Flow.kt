@@ -296,7 +296,7 @@ internal class Flow(
         noticeId(id)
         // What a process before this one left, before any page can show or count it. It is asked of the store whether
         // this process did it already: what is watched in this one was not killed.
-        if (snap.loaded && SETTLED.add(store)) tests.settleKills()
+        if (snap.read && SETTLED.add(store)) tests.settleKills()
         if (place == Place.Loading) enter()
         if (s != null && s.fullRaw && s.id != null && s.id != tickedFor) car.fullRaw(false) // Given for another id than it fell on.
         logRaw(s)
@@ -470,7 +470,7 @@ internal class Flow(
         // What a stop leaves undone is not going to be done any more.
         val tested = all.filter { tests.settled(s, it, round) || tests.stopped(s) }
         val skipped = (done + tested).count { saved(s, it.id)?.outcome == Outcome.SKIPPED }
-        return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size, ended = tests.mustShow(s))
+        return Count(stepsOf(s).size, done.size, skipped, all.size, tested.size, ended = all.isNotEmpty() && tests.mustShow(s))
     }
 
     private fun firstLeft(s: SectionId): Step? = startOf(s).again.let { round ->

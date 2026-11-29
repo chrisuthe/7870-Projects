@@ -15,6 +15,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The touch tests as the tester goes through them. The car is faked at the line to the engine. */
 class TouchFlowTest : TouchRig() {
@@ -1653,6 +1654,123 @@ class TouchFlowTest : TouchRig() {
         assertEquals("killed in the watch", done.answers("tests")["stopped"])
         assertEquals("true", done.answers("touch:recirc")["againMaybe"])
         half.tmp.delete()
+    }
+
+    @Test fun `settling that is killed itself with open tests leaves none without an outcome`() {
+        atTest()
+        press()
+        var k = 0
+        while (true) {
+            val half = Again()
+            half.slow = true
+            half.disk(this, {})
+            if (k > half.queue.size) break
+            repeat(k) { half.queue.removeFirst().run() }
+            val next = half.another()
+            val at = "killed after $k of ${k + half.queue.size}"
+            assertEquals(at, "killed in the watch", next.answers("tests")["stopped"])
+            assertFalse(at, "watching" in next.answers("tests"))
+            assertEquals(at, "killed in the watch", next.answers("touch:temp_up")["why"])
+            for (other in tests.drop(1)) assertEquals("$at, $other", "stopped", next.answers(other)["why"])
+            next.resume(); next.t.send()
+            assertEquals(at, 0, next.car.sent.size)
+            assertEquals(at, listOf(cur), next.car.kept)
+            half.tmp.delete()
+            k++
+        }
+        assertTrue("$k", k >= 7)
+    }
+
+    @Test fun `what a kill left is settled once it was really read`() {
+        atTest()
+        press()
+        val dir = tmp.newFolder()
+        File(tmp.root, "progress").copyTo(File(dir, "progress"))
+        val store = ProgressStore(dir, { it.run() })
+        val second = Flow(car, store, permissions) { now }
+        second.isHeadUnit = true
+        second.shown(true)
+        Thread.currentThread().interrupt()
+        store.refresh() // Which is interrupted before there is anything.
+        assertTrue("there is a snapshot", store.snapshot.loaded)
+        assertEquals("with nothing in it", emptyMap<Any, Any>(), store.snapshot.outcomes)
+        second.update()
+        store.load()
+        second.update()
+        assertEquals("killed in the watch", second.saved(cur, "tests")!!.answers["stopped"])
+        assertEquals("true", second.saved(cur, "touch:temp_up")!!.answers["sent"])
+    }
+
+    @Test fun `tests that a run has no more have not ended`() {
+        atTest()
+        press()
+        val next = another()
+        next.flow.open(cur); next.id(strange); next.settle()
+        next.flow.proceed(); next.flow.startAgain()
+        (next.flow.place as? Place.Raw)?.let { next.flow.rawDone() }
+        next.skipSteps()
+        val c = next.flow.count(cur)
+        assertEquals(0, c.tests)
+        assertFalse("there is no page that says it", c.ended)
+        assertEquals("✓ done, 32 skipped", Words.progress(c))
+        val without = another()
+        without.flow.open(cur)
+        without.id(null, connected = false)
+        without.carryOn()
+        assertFalse(without.flow.count(cur).let { it.ended && it.tests == 0 })
+    }
+
+    @Test fun `a press that repeats an answered one says so from Accepted on`() {
+        lastAnswered()
+        val answered = answers("touch:recirc")
+        t.again(); later(2_000)
+        t.send()
+        said(TouchEvent.Refused(step("recirc"), false, Refusal.MOVING, no))
+        assertEquals("refused", answered, answers("touch:recirc"))
+        later(2_000)
+        t.send(); accepted("touch:recirc")
+        assertEquals("accepted", answered + ("againMaybe" to "true"), answers("touch:recirc"))
+        assertEquals("killed", "true", another().answers("touch:recirc")["againMaybe"])
+        said(TouchEvent.NotSent(step("recirc"), false, no))
+        assertEquals("not sent", answered, answers("touch:recirc"))
+
+        press("recirc"); finish(1, 0, test = "touch:recirc")
+        assertEquals("finished", answered + ("againMaybe" to "true"), answers("touch:recirc"))
+        assertEquals("killed at the question", "true", another().answers("touch:recirc")["againMaybe"])
+        flow.home()
+        assertEquals("left at the question", answered + ("againMaybe" to "true"), answers("touch:recirc"))
+        assertEquals(Outcome.DONE, progress.outcome(cur, "touch:recirc"))
+    }
+
+    @Test fun `so does its undo, and its own answers take that back`() {
+        lastAnswered()
+        val answered = answers("touch:recirc")
+        t.again(); press("recirc"); finish(1, 0, test = "touch:recirc"); allowUndo("touch:recirc")
+        later(2_000)
+        t.takeBack(); accepted("touch:recirc", undo = true)
+        assertEquals("true", answers("touch:recirc")["againMaybe"])
+        said(TouchEvent.NotSent(step("recirc"), true, no))
+        assertEquals("the press was sent all the same", answered + ("againMaybe" to "true"), answers("touch:recirc"))
+        later(2_000)
+        t.takeBack(); accepted("touch:recirc", undo = true); finish(0, 1, undo = true, test = "touch:recirc")
+        assertEquals("not answered", answered + ("againMaybe" to "true"), answers("touch:recirc"))
+        t.answer(Answer.NO)
+        assertEquals("NO", answers("touch:recirc")["answer"])
+        assertFalse("${answers("touch:recirc")}", "againMaybe" in answers("touch:recirc"))
+        t.next()
+    }
+
+    @Test fun `an unanswered repeat that another one follows is not forgotten by a press that was not sent`() {
+        lastAnswered()
+        val answered = answers("touch:recirc")
+        t.again(); press("recirc"); finish(1, 0, test = "touch:recirc")
+        flow.home()
+        flow.open(cur); flow.lookThrough(); repeat(37) { flow.next() }
+        assertEquals("touch:recirc", (flow.place as Place.Look).step.id)
+        flow.redo(); flow.proceed(); settle(); confirmed()
+        press("recirc")
+        said(TouchEvent.NotSent(step("recirc"), false, no))
+        assertEquals(answered + ("againMaybe" to "true"), answers("touch:recirc"))
     }
 
     @Test fun `Home says that the tests have ended until it was shown`() {

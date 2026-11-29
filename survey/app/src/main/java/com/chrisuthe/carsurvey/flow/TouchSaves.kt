@@ -100,11 +100,17 @@ internal class TouchSaves(private val flow: Flow) {
         }
     }
 
+    /** A press that repeats an answered one is under way, or its undo. The old answers stay until it has its own. */
+    fun repeated(v: TouchRun) {
+        val old = flow.saved(v.section, v.step.id) ?: return
+        if (!v.saved && old.outcome == Outcome.DONE) flow.mark(v.section, v.step.id, Outcome.DONE, old.answers + (AGAIN_MAYBE to "true"))
+    }
+
     /** It was not sent after all. What an earlier press left is said again. */
     fun forgetPress(v: TouchRun) {
         val old = v.before
         if (old == null) return keep(v, NOT_SENT)
-        if (old.outcome != Outcome.DONE) flow.mark(v.section, v.step.id, old.outcome, old.answers)
+        flow.mark(v.section, v.step.id, old.outcome, old.answers)
     }
 
     /** Never instead of answers, and what is known of a press stays. */
@@ -153,8 +159,8 @@ internal class TouchSaves(private val flow: Flow) {
         }
         val why = if (r.undo) KILLED_UNDO else KILLED
         val unseen = r.undoUnseen || (r.undo && r.stopped != null && r.stopped != KILLED_UNDO)
+        skipRest(s, flow.startOf(s).again, STOPPED, except = id) // Before the watch is over: until then a kill has it done again.
         setRecord(s, r.over().copy(stopped = r.stopped ?: why, shown = false, undoUnseen = unseen))
-        skipRest(s, flow.startOf(s).again, STOPPED, except = id)
     }
 
     /** The tests of a run, by the id that it was begun with. None if it was carried on without them. */

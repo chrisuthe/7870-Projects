@@ -14,6 +14,9 @@ import java.util.concurrent.FutureTask
 /** What the screens know of the saved progress. Never changes. */
 internal data class Snap(
     val loaded: Boolean = false,
+
+    /** It is of the progress. A snapshot that could not be made is [loaded] all the same. */
+    val read: Boolean = false,
     val outcomes: Map<SectionId, Map<String, Outcome>> = emptyMap(),
     val answers: Map<SectionId, Map<String, Map<String, String>>> = emptyMap(),
     val originalId: Int? = null,
@@ -186,6 +189,7 @@ internal class ProgressStore(
         val known = (surveyOf(key, added).sections() + recorded).distinct()
         return Snap(
             loaded = true,
+            read = true,
             outcomes = recorded.associateWith { s -> p.recorded(s).associateWith { checkNotNull(p.outcome(s, it)) } },
             answers = recorded.associateWith { s -> p.recorded(s).associateWith { p.answers(s, it) } },
             originalId = p.originalId,
