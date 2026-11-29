@@ -4,6 +4,7 @@ import com.chrisuthe.carsurvey.StartOutcome
 import com.chrisuthe.carsurvey.core.Answer
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.GateResult
+import com.chrisuthe.carsurvey.core.LiveSignal
 import com.chrisuthe.carsurvey.core.Outcome
 import com.chrisuthe.carsurvey.core.PressStatus
 import com.chrisuthe.carsurvey.core.Refusal
@@ -1424,6 +1425,88 @@ class TouchFlowTest : TouchRig() {
         assertFalse("cycled" in car.did)
         t.askCycled(); t.cycled(true)
         assertTrue("cycled" in car.did)
+    }
+
+    // YES, and the press has not come back
+
+    @Test fun `if YES changes nothing it is said why, and what to do`() {
+        atTest()
+        press()
+        car.state = car.state!!.copy(open = true, touching = false, lockedOut = true); later(1)
+        assertFalse(t.stuck)
+        t.askCycled(); t.cycled(false)
+        later(5_000)
+        assertFalse("NO is no reason", t.stuck)
+        t.askCycled(); t.cycled(true)
+        assertTrue("cycled" in car.did)
+        later(999)
+        assertFalse("the engine may still be at it", t.stuck || Words.STUCK in text())
+        later(1)
+        assertTrue(t.stuck)
+        assertEquals(TestPage.LOCKOUT, t.page)
+        for (part in listOf("has not come back", "restart the unit itself", "may only put it to sleep", "need not be uninstalled")) assertTrue(text(), part in text())
+        assertTrue("it can be said again", run { t.askCycled(); t.asksCycled })
+        t.cycled(false)
+        val locked = car.state!!
+        flow.home()
+        car.state = locked.copy(section = null)
+        assertTrue("on other pages too", t.stuck)
+        car.state = car.state!!.copy(open = false, lockedOut = false); later(1)
+        assertFalse(t.stuck)
+        car.state = car.state!!.copy(open = true, lockedOut = true); later(5_000)
+        assertFalse("another one", t.stuck)
+    }
+
+    @Test fun `if YES is enough nothing is said`() {
+        atTest()
+        press()
+        car.state = car.state!!.copy(open = true, touching = false, lockedOut = true); later(1)
+        t.askCycled(); t.cycled(true)
+        car.state = car.state!!.copy(open = false, lockedOut = false)
+        repeat(20) { later(100); assertFalse(t.stuck) }
+    }
+
+    // A refusal by a signal
+
+    private fun refusedBy(why: Refusal, undo: Boolean = false, signal: LiveSignal?) =
+        said(TouchEvent.Refused(test, undo, why, no).also { it.signal = signal })
+
+    @Test fun `a refusal by a signal names it, on the page and in the steps`() {
+        atTest()
+        for ((why, signal, words) in listOf(
+            Triple(Refusal.VETO_AUTO, LiveSignal(49, 1), "Signal 49 is 1."),
+            Triple(Refusal.VETO_FAN, LiveSignal(21, 7), "Signal 21 is 7."),
+            Triple(Refusal.MOVING, LiveSignal(1031, null), "Signal 1031 is unknown."),
+        )) {
+            later(2_000)
+            t.send()
+            refusedBy(why, signal = signal)
+            assertTrue(text(), text().lines().contains(Words.refusal(why) + " " + words))
+            assertEquals("touch:temp_up SIGNAL refused: ${why.name}, " + words.replaceFirstChar { 's' }.trimEnd('.'), said.last { "refused: ${why.name}" in it })
+        }
+        later(2_000)
+        t.send()
+        refusedBy(Refusal.MOVING, signal = null)
+        assertTrue(text(), text().lines().contains(Words.refusal(Refusal.MOVING)))
+        assertFalse("not the one before", "Signal 1031" in text())
+        assertEquals("touch:temp_up SIGNAL refused: MOVING", said.last { "refused" in it })
+    }
+
+    @Test fun `so does one of an undo`() {
+        atTest()
+        press(); finish(220, 225); allowUndo()
+        later(2_000)
+        t.takeBack()
+        refusedBy(Refusal.VETO_POWER, undo = true, signal = LiveSignal(10, 0))
+        assertTrue(text(), "The undo was not sent. " + Words.refusal(Refusal.VETO_POWER) + " Signal 10 is 0." in text())
+    }
+
+    @Test fun `it goes with the next thing that happens`() {
+        atTest()
+        later(2_000); t.send()
+        refusedBy(Refusal.VETO_AUTO, signal = LiveSignal(49, 1))
+        press()
+        assertFalse(text(), "Signal 49" in text())
     }
 
     // Going through them

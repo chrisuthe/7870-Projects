@@ -68,6 +68,47 @@ class SendGateTest {
         assertTrue(names.none { it.startsWith("copy") || it.startsWith("component") })
     }
 
+    // What a refusal names
+
+    private fun signal(result: GateResult) = (result as GateResult.Refused).signal
+
+    @Test fun `a refusal by a live signal names it and what it was, for press and undo`() {
+        val cases = listOf(
+            Triple(VETO_AUTO, 49, 1), Triple(VETO_FAN, 21, 7), Triple(VETO_TEMP, 27, 300), Triple(VETO_TEMP, 27, -1),
+            Triple(VETO_POWER, 10, 0), Triple(MOVING, 1031, 5), Triple(MOVING, 1031, -1),
+        )
+        for ((why, code, value) in cases) {
+            val r = rig { live(code, value) }
+            assertRefused(why, r)
+            assertEquals("$why", LiveSignal(code, value), signal(r.press()))
+            val undo = r.undo()
+            if (why == VETO_FAN || why == VETO_TEMP) allowed(undo) else {
+                assertRefused(why, undo)
+                assertEquals("$why", LiveSignal(code, value), signal(undo))
+            }
+        }
+    }
+
+    @Test fun `of more than one it names the one that decided`() {
+        val r = rig { live(49, 1); live(21, 7); live(10, 0) }
+        assertRefused(VETO_AUTO, r)
+        assertEquals(LiveSignal(49, 1), signal(r.press()))
+        r.live(1031, 60)
+        assertRefused(MOVING, r)
+        assertEquals(LiveSignal(1031, 60), signal(r.press()))
+    }
+
+    @Test fun `every other refusal names none`() {
+        val none = listOf(
+            connectedNoId().press(), withId(25).press(), Rig(car = "other").press(), ready().press(fan_up.copy(n = 23)), ready().undo(status = idle),
+            ready().press(status = idle.copy(open = true)), ready().press(status = idle.copy(lockedOut = true)), ready().press(status = idle.copy(stopped = true)),
+            confirmedAllBut(Confirm.PARKED).press(), ready().press(status = idle.copy(lastPressAtMs = NOW)), rig { state.onGps(5f, NOW) }.press(),
+        )
+        for (r in none) assertEquals("$r", null, signal(r))
+        val both = rig { state.onGps(5f, NOW); live(1031, 60) }
+        assertEquals("the speed of GPS decided", null, signal(both.press()))
+    }
+
     // Connection and id
 
     @Test fun `never connected and disconnected are refused`() {

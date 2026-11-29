@@ -16,7 +16,7 @@ internal class DriveScreen(host: MainActivity, place: Place.AtStep) : RunScreen(
         warnings() + said(drive.page()),
         ticks = listOf(Tick(Words.PASSENGER, drive.ticked, true) { drive.tick() }),
         primary = listOf(if (drive.ticked && !drive.blocked) primary("START") { drive.start() } else btn("START", Look.GREY) {}),
-        others = listOf(btn("SKIP") { drive.skip() }, btn("BACK") { flow.back() }, btn("HOME") { flow.home() }),
+        others = listOf(btn("SKIP") { drive.skip() }, btn("BACK") { flow.back() }, btn("HOME") { flow.home() }) + allow(),
         status = status(section),
         slow = true,
     )

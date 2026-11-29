@@ -52,6 +52,9 @@ class Engine internal constructor(
     /** Only to see that one changes: what is in here is not given on. No code is in both. */
     private val maskedValues = HashMap<Int, Int>()
     private var valuesCopy: Map<Int, Int>? = null
+
+    /** In this connection. */
+    private var lastAcc: Int? = null
     @Volatile // Only read elsewhere, by the sender.
     private var section: SectionId? = null
     private var lastTapMs = 0L
@@ -222,6 +225,7 @@ class Engine internal constructor(
     private val listener = object : BusListener {
         override fun onConnected() = post {
             vehicle.onConnected()
+            lastAcc = null
             thread.guard { sequencer.onConnected(null) }
             disconnected()
             thread.guard { log.newSection() }
@@ -262,12 +266,19 @@ class Engine internal constructor(
         val idBefore = vehicle.id
         if (ints != null) vehicle.onValue(module, code, ints)
         val id = vehicle.id
-        if (module == MAIN && code == ACC && (first == 0 || first == 1)) thread.guard { sequencer.onAcc(first == 1) }
+        if (module == MAIN && code == ACC && (first == 0 || first == 1)) accessory(first, now)
         if (id != null && id != idBefore) newId(id)
         val shown = module == Registration.CANBUS && first != null && shows(code, first)
         if (first != null && shown) touches.onValue(code, first, now)
         if (section != null) record { filter.onEvent(module, code, ints, floats, strings, now) }
         if (first != null && shown) if (filter.masks(module, code, ints.size)) masked(code, first) else value(code, first)
+    }
+
+    /** When it goes off, what was confirmed of the car need not be so any more. */
+    private fun accessory(value: Int, now: Long) {
+        if (value == 0 && lastAcc != 0) gate.confirm(emptySet(), now)
+        lastAcc = value
+        thread.guard { sequencer.onAcc(value == 1) }
     }
 
     private fun newId(id: Int) {

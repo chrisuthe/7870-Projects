@@ -2,6 +2,7 @@ package com.chrisuthe.carsurvey.flow
 
 import com.chrisuthe.carsurvey.core.Answer
 import com.chrisuthe.carsurvey.core.AnswerKeys
+import com.chrisuthe.carsurvey.core.LiveSignal
 import com.chrisuthe.carsurvey.core.Refusal
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
@@ -36,6 +37,10 @@ internal class TouchRun(
 
     /** The last thing that was tapped was refused for this, until something else happens. */
     var refusal: Refusal? = null
+        private set
+
+    /** The signal for which it was refused, if it was for one. */
+    var refusedBy: LiveSignal? = null
         private set
 
     /** [refusal] and [notSent] are about the undo. */
@@ -99,9 +104,10 @@ internal class TouchRun(
 
     private var back = Phase.READY
 
-    fun refused(isUndo: Boolean, why: Refusal) {
+    fun refused(isUndo: Boolean, why: Refusal, signal: LiveSignal? = null) {
         clear()
         refusal = why
+        refusedBy = signal
         ofUndo = isUndo
         needsConfirm = isUndo && why == Refusal.NOT_CONFIRMED
         phase = if (isUndo) back else Phase.READY
@@ -174,6 +180,7 @@ internal class TouchRun(
 
     fun clear() {
         refusal = null
+        refusedBy = null
         notSent = false
         notTaken = null
         needsConfirm = false

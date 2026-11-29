@@ -1,6 +1,5 @@
 package com.chrisuthe.carsurvey.ui
 
-import android.Manifest
 import com.chrisuthe.carsurvey.MainActivity
 import com.chrisuthe.carsurvey.core.Profiles
 import com.chrisuthe.carsurvey.flow.Flow
@@ -57,9 +56,7 @@ internal class LocationScreen(host: MainActivity) : PageScreen(host) {
             Para("You can say no. Everything else works without it."),
         ),
         primary = listOf(
-            primary("ALLOW") {
-                host.ask(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-            },
+            primary("ALLOW") { host.ask(MainActivity.LOCATION) },
             btn("NOT NOW") { flow.permissionAnswered() },
         ),
     )

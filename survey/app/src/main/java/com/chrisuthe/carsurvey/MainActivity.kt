@@ -1,5 +1,6 @@
 package com.chrisuthe.carsurvey
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
@@ -226,10 +227,11 @@ class MainActivity : Activity() {
         else -> LoadingScreen(this)
     }
 
-    private companion object {
-        const val TICK_MS = 200L
-        const val PERMISSIONS = 1
-        const val PLACE = 2
-        val STARTING = Any()
+    internal companion object {
+        val LOCATION = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        private const val TICK_MS = 200L
+        private const val PERMISSIONS = 1
+        private const val PLACE = 2
+        private val STARTING = Any()
     }
 }

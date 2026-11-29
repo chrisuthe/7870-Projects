@@ -20,7 +20,11 @@ internal class DriveFlow(private val flow: Flow, private val car: Car, private v
     /** What was recorded before a kill, in seconds. */
     private var earlier = 0
     private var savedAt = 0
+    private var logged: String? = null
     val driving: Boolean get() = startedMs != null
+
+    /** What there is of the speed. Null where it is not to be said: while driving, and until something is recorded. */
+    val speed: SpeedState? get() = if (driving || flow.state?.section == null) null else flow.gps.state
 
     /** Since START, and not after the recording has ended. */
     val seconds: Int get() = startedMs?.let { (((endedMs ?: nowMs()) - it) / 1000).toInt() } ?: 0
@@ -33,6 +37,7 @@ internal class DriveFlow(private val flow: Flow, private val car: Car, private v
     /** The page before it. */
     fun enter() {
         reset()
+        flow.updateGps() // So that nothing is said of it that is not so any more in a moment.
         car.step(Step.Drive.id, StepKind.START, Step.Drive.label)
         logPage()
     }
@@ -41,6 +46,7 @@ internal class DriveFlow(private val flow: Flow, private val car: Car, private v
         ticked = false
         startedMs = null
         endedMs = null
+        logged = null
     }
 
     /** The app is not on the screen any more. */
@@ -64,6 +70,7 @@ internal class DriveFlow(private val flow: Flow, private val car: Car, private v
     }
 
     fun update() {
+        if (here && flow.recording && !flow.moved) logPage()
         if (!driving) return
         if (endedMs == null && !flow.recording) endedMs = nowMs()
         if (seconds - savedAt >= SAVE_EVERY_S) saveSoFar()
@@ -113,7 +120,13 @@ internal class DriveFlow(private val flow: Flow, private val car: Car, private v
     /** What the page says. */
     fun page(): List<Said> = Words.drive(this, flow.recording)
 
-    private fun logPage() = car.step(Step.Drive.id, StepKind.PROMPT, page().joinToString(" ") { it.text })
+    /** Once for each thing that it says. */
+    private fun logPage() {
+        val text = page().joinToString(" ") { it.text }
+        if (text == logged) return
+        logged = text
+        car.step(Step.Drive.id, StepKind.PROMPT, text)
+    }
 
     companion object {
         const val SECONDS = "seconds"

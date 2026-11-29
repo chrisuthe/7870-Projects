@@ -15,11 +15,11 @@ internal class Gps(private val app: Context, private val problem: (String) -> Un
     private var listener: LocationListener? = null
     private val manager: LocationManager get() = app.getSystemService(LocationManager::class.java)
 
+    override val allowed: Boolean
+        get() = guarded(false) { app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED }
+
     override val ready: Boolean
-        get() = guarded(false) {
-            app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
-                manager.isProviderEnabled(LocationManager.GPS_PROVIDER) // False if there is none.
-        }
+        get() = allowed && guarded(false) { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) } // False if there is none.
 
     override fun start(onSpeed: (mps: Float, accuracyM: Float?) -> Unit): Boolean {
         val l = Listener(onSpeed)

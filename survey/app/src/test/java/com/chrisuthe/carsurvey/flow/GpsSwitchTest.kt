@@ -178,4 +178,159 @@ class GpsSwitchTest : TouchRig() {
         val words = Words.refusal(Refusal.MOVING)
         assertTrue(words, "wait a moment and tap again" in words)
     }
+
+    // What it may not be used for
+
+    private val unchecked = ", so the app cannot check that the car is standing still. Make sure that it is."
+
+    @Test fun `what is not allowed is not off`() {
+        gps.allowed = false
+        assertEquals(SpeedState.NOT_ALLOWED, switch.state)
+        switch.update(onScreen = true, section = true)
+        assertEquals(SpeedState.NOT_ALLOWED, switch.state)
+        gps.allowed = true
+        assertEquals("allowed, and switched off or not there", SpeedState.OFF, switch.state)
+        gps.ready = true
+        switch.update(onScreen = true, section = true)
+        assertEquals(SpeedState.NO_SIGNAL, switch.state)
+        gps.allowed = false; gps.ready = false
+        switch.update(onScreen = true, section = true)
+        assertEquals("it was taken away", SpeedState.NOT_ALLOWED, switch.state)
+    }
+
+    @Test fun `the introduction of the touch tests says which of the three it is`() {
+        gps.allowed = false
+        atTests()
+        val notAllowed = "The app may not use the speed from GPS$unchecked"
+        val off = "GPS is off$unchecked"
+        val noSignal = "GPS has no signal yet$unchecked"
+        fun says(line: String) = assertEquals(text(), listOf(line), listOf(notAllowed, off, noSignal).filter { it in text() })
+        says(notAllowed)
+        gps.allowed = true; flow.update()
+        says(off)
+        gps.ready = true; flow.update()
+        says(noSignal)
+        gps.allowed = false; gps.ready = false; flow.update()
+        says(notAllowed)
+        assertEquals(TestPage.INTRO, t.page)
+        t.begin()
+        assertEquals("and it goes on all the same", TestPage.CONFIRM, t.page)
+    }
+
+    @Test fun `the passenger's page says so too, and that the drive is worth less, not that it cannot be done`() {
+        fun text() = flow.drive.page().joinToString("\n") { it.text }
+        val less = "the drive is worth less: there is nothing to compare the car's own speed with. Record it all the same if you like."
+        val all = listOf("The app may not use the speed from GPS, so $less", "GPS is off, so $less", "GPS has no signal yet. Without it $less")
+        fun says(line: String?) {
+            assertEquals(text(), listOfNotNull(line), all.filter { it in text() })
+            assertEquals(text(), line != null, less in text())
+        }
+        gps.allowed = false
+        atHome()
+        flow.open(SectionId.DRIVE); flow.beginSection()
+        says(all[0])
+        assertTrue("it is recorded as it is shown", said.any { it.startsWith("drive PROMPT") && all[0] in it && less in it })
+        gps.allowed = true; flow.update()
+        says(all[1])
+        gps.ready = true; flow.update()
+        says(all[2])
+        gps.out!!(0f, 3f)
+        says(null)
+        later(5_000)
+        says(all[2])
+        gps.ready = false; gps.allowed = false; flow.update()
+        flow.drive.tick(); flow.drive.start()
+        assertTrue(flow.drive.driving)
+        says(null)
+        assertTrue("on the driving page nothing new", "Tap STOP when you are done." in text())
+    }
+
+    @Test fun `what it says is never what it was before it was asked`() {
+        gps.ready = true
+        atHome()
+        flow.open(SectionId.DRIVE); flow.beginSection()
+        assertFalse("$said", said.any { "GPS is off" in it })
+        assertTrue("$said", said.any { it.startsWith("drive PROMPT") && "GPS has no signal yet" in it })
+    }
+
+    @Test fun `each thing that the passenger's page says is recorded once`() {
+        gps.ready = true
+        atHome()
+        flow.open(SectionId.DRIVE); flow.beginSection()
+        repeat(5) { flow.update() }
+        assertEquals(1, said.count { it.startsWith("drive PROMPT") })
+        gps.out!!(0f, 3f); repeat(5) { flow.update() }
+        assertEquals(2, said.count { it.startsWith("drive PROMPT") })
+        flow.drive.tick(); flow.drive.start(); repeat(5) { flow.update() }
+        assertEquals(3, said.count { it.startsWith("drive PROMPT") })
+        later(60_000)
+        assertEquals("not while driving", 3, said.count { it.startsWith("drive PROMPT") })
+    }
+
+    @Test fun `the answer to ALLOW there changes nothing else`() {
+        gps.allowed = false
+        atTests()
+        val place = flow.place
+        flow.update()
+        assertEquals(place, flow.place); assertEquals(TestPage.INTRO, t.page)
+        assertEquals(0, car.sent.size); assertEquals(0, car.confirmed.size)
+    }
+
+    // The unit's own service does not answer
+
+    private fun noAnswer(after: Long) { later(after - 1); assertFalse(flow.noAnswer); later(1); assertTrue(flow.noAnswer) }
+
+    @Test fun `after a minute without a connection in a section it is said, and the waiting goes on`() {
+        for (open in listOf<() -> Unit>(
+            { flow.open(cur); flow.proceed() },
+            { flow.open(SectionId.AUDIO); flow.beginSection() },
+            { flow.open(SectionId.RADIO); flow.beginSection() },
+            { flow.open(SectionId.DRIVE); flow.beginSection() },
+        )) {
+            atHome()
+            open()
+            assertTrue("$place", flow.recording)
+            val at = flow.place
+            id(null, connected = false)
+            noAnswer(60_000)
+            assertEquals(at, flow.place)
+            assertTrue(flow.recording)
+            id(l)
+            assertFalse("it is back", flow.noAnswer)
+            id(null, connected = false)
+            assertFalse(flow.noAnswer)
+            noAnswer(60_000)
+            flow.home()
+            assertFalse("at Home there is no section", flow.noAnswer)
+            id(l); settle()
+        }
+    }
+
+    private val place get() = flow.place
+
+    @Test fun `it counts from the begin of the section`() {
+        atHome()
+        id(null, connected = false)
+        later(300_000)
+        assertFalse(flow.noAnswer)
+        flow.open(SectionId.AUDIO); flow.beginSection()
+        id(null, connected = false) // The rig's car connects with the start.
+        noAnswer(60_000)
+    }
+
+    @Test fun `without an engine it is no different, and nobody who drives is told`() {
+        atHome()
+        flow.open(SectionId.DRIVE); flow.beginSection()
+        id(null, connected = false)
+        later(60_000)
+        assertTrue(flow.noAnswer)
+        flow.drive.tick(); flow.drive.start()
+        assertTrue(flow.drive.driving)
+        assertFalse(flow.noAnswer)
+        later(60_000)
+        assertFalse(flow.noAnswer)
+        assertEquals(
+            "The unit's own service does not answer. Restart the unit, or tap HOME and export what there is.", Words.NO_ANSWER,
+        )
+    }
 }

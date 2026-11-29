@@ -30,7 +30,7 @@ internal class TouchScreen(host: MainActivity, private val place: Place.AtStep) 
     override fun running(): Page = when (tests.page) {
         TestPage.LOCKOUT -> lockout()
         TestPage.INTRO -> page(
-            "Touch tests", listOf(primary("CONTINUE") { tests.begin() }), listOf(btn("SKIP ALL TESTS") { tests.skipAll() }, back, home),
+            "Touch tests", listOf(primary("CONTINUE") { tests.begin() }), listOf(btn("SKIP ALL TESTS") { tests.skipAll() }, back, home) + allow(),
         )
         TestPage.WAITING -> page(numbered, emptyList(), listOf(back, home))
         TestPage.CONFIRM -> confirm()

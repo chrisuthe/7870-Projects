@@ -92,6 +92,7 @@ abstract class FlowRig {
         var out: ((Float, Float?) -> Unit)? = null
         var on = false
         val did = ArrayList<String>()
+        override var allowed = true
         override var ready = false
             get() { asked++; return field }
 

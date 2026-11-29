@@ -11,7 +11,10 @@ sealed interface TouchEvent {
 
     data class Refused(
         override val test: TouchTest, override val isUndo: Boolean, val why: Refusal, override val no: Long,
-    ) : TouchEvent
+    ) : TouchEvent {
+        /** The live signal because of which it was refused, if it was for one. */
+        var signal: LiveSignal? = null
+    }
 
     data class Accepted(override val test: TouchTest, override val isUndo: Boolean, override val no: Long) : TouchEvent
 

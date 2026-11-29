@@ -105,7 +105,8 @@ internal class Touches(
 
     private fun ask(test: TouchTest, isUndo: Boolean, section: SectionId?, tap: Tap, tappedMs: Long) {
         val now = clock.elapsedMs()
-        fun refuse(why: Refusal) = emit(TouchEvent.Refused(test, isUndo, why, tap.no))
+        fun refuse(why: Refusal, by: LiveSignal? = null) =
+            emit(TouchEvent.Refused(test, isUndo, why, tap.no).also { it.signal = by?.let(::sayable) })
         if (closing) return refuse(Refusal.LOCKED_OUT)
         if (section == null || section != tap.section) return refuse(Refusal.NOT_CONFIRMED)
         if (vehicle.connected && vehicle.id != tap.id) return refuse(Refusal.WRONG_ID)
@@ -115,7 +116,7 @@ internal class Touches(
             sequencer.open, sequencer.lockedOut, stopped(section), undoAllowed, memory.lastPressAtMs,
         )
         val allowed = when (val result = askGate(test, isUndo, status, now)) {
-            is GateResult.Refused -> return refuse(result.why)
+            is GateResult.Refused -> return refuse(result.why, result.signal)
             is GateResult.Allowed -> result
         }
         pending = Pending(allowed, status, section, tap, tappedMs, now) // Before the submit: the sender may ask at once.
@@ -128,6 +129,9 @@ internal class Touches(
         step(test, StepKind.SENT, if (isUndo) "undo accepted" else "accepted")
         emit(TouchEvent.Accepted(test, isUndo, tap.no))
     }
+
+    /** The gate looks at values that may not be written, too: what those are is not said. */
+    private fun sayable(s: LiveSignal) = if (values()[s.code] == s.value) s else s.copy(value = null)
 
     private fun askGate(test: TouchTest, isUndo: Boolean, status: PressStatus, now: Long): GateResult =
         if (isUndo) gate.undo(test, status, now) else gate.press(test, status, now)

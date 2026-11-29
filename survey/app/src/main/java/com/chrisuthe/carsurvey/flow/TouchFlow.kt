@@ -53,6 +53,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     /** Where "Did you switch the ignition off, and on again?" was asked for. */
     private var askedAt: Place? = null
 
+    /** When YES was said to that. */
+    private var cycledMs: Long? = null
+
     private val state: EngineState? get() = flow.state
 
     // ---- which page ----
@@ -62,6 +65,9 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
 
     /** Whether it is asked now. Another screen does not ask it. */
     val asksCycled: Boolean get() = askedAt != null && askedAt == flow.place && state?.lockedOut == true
+
+    /** YES was said, and it is locked out all the same: the press has not come back, so that nothing can be cleared. */
+    val stuck: Boolean get() = state?.lockedOut == true && cycledMs?.let { nowMs() - it >= CYCLED_MS } ?: false
 
     /** Null if no touch test is shown, or if the run's own pages are: it has stopped, or the setting is another one. */
     val page: TestPage?
@@ -158,10 +164,10 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             is TouchEvent.Refused -> {
                 if (p.over) return
                 p.over = true
-                v.refused(p.isUndo, e.why)
+                v.refused(p.isUndo, e.why, e.signal)
                 saves.watched(v)
                 if (e.why == Refusal.NOT_CONFIRMED) dropConfirmation()
-                log(v, StepKind.SIGNAL, (if (p.isUndo) "undo " else "") + "refused: ${e.why.name}")
+                log(v, StepKind.SIGNAL, (if (p.isUndo) "undo " else "") + "refused: ${e.why.name}" + e.signal?.let { ", " + Words.signalIs(it) }.orEmpty())
             }
             is TouchEvent.Accepted -> {
                 p.over = false
@@ -224,6 +230,7 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
             visit?.let { if (it.pressed) it.heldUp = true }
         }
         if (!asksCycled) askedAt = null
+        if (state?.lockedOut != true) cycledMs = null
         val s = flow.run?.section
         if (s != null && state?.section == s && state?.stopped == true && saves.record(s).stopped == null && presses.values.none { !it.over }) {
             saves.setRecord(s, saves.record(s).copy(stopped = TouchSaves.STOPPED))
@@ -464,7 +471,10 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
     }
 
     fun cycled(yes: Boolean) {
-        if (asksCycled && yes) car.powerCycled()
+        if (asksCycled && yes) {
+            cycledMs = nowMs()
+            car.powerCycled()
+        }
         askedAt = null
     }
 
@@ -493,5 +503,8 @@ internal class TouchFlow(private val flow: Flow, private val car: Car, private v
         const val SPACING_MS = 2_000L
         const val NO_ANSWER_MS = 10_000L
         const val WATCH_MS = 5_000L
+
+        /** How long what YES does may take. */
+        const val CYCLED_MS = 1_000L
     }
 }

@@ -10,6 +10,7 @@ import com.chrisuthe.carsurvey.flow.Finger
 import com.chrisuthe.carsurvey.flow.Flow
 import com.chrisuthe.carsurvey.flow.Line
 import com.chrisuthe.carsurvey.flow.Said
+import com.chrisuthe.carsurvey.flow.SpeedState
 import com.chrisuthe.carsurvey.flow.Words
 
 /** One thing that the activity shows. */
@@ -110,6 +111,7 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
     /** What is said on every screen of a run. */
     protected fun warnings(): List<Para> =
         lines(flow.troubles(home = false)) +
+            listOfNotNull(Para(Words.NO_ANSWER, Style.WARN).takeIf { flow.noAnswer }) +
             listOfNotNull(Para(Words.KEEP_OPEN, Style.WARN).takeIf { flow.recording && flow.run?.noService == true })
 
     private fun notice(): PageView.Notice? {
@@ -121,10 +123,14 @@ internal abstract class PageScreen(host: MainActivity) : Screen(host) {
                 Words.CYCLED, listOf(btn("YES") { tests.cycled(true) }, btn("NO") { tests.cycled(false) }),
             )
             flow.state?.lockedOut == true ->
-                PageView.Notice(Words.HELD, listOf(btn("I SWITCHED THE CAR OFF AND ON") { tests.askCycled() }))
+                PageView.Notice(if (tests.stuck) Words.STUCK else Words.HELD, listOf(btn("I SWITCHED THE CAR OFF AND ON") { tests.askCycled() }))
             else -> PageView.Notice(Words.HELD, emptyList())
         }
     }
+
+    /** Beside the sentence that the speed from GPS may not be used. What Android answers is seen in that sentence alone. */
+    protected fun allow(): List<Btn> =
+        listOf(btn("ALLOW") { host.ask(MainActivity.LOCATION) }).filter { flow.gps.state == SpeedState.NOT_ALLOWED }
 
     /** Whether the screen does not say itself that a press may be held. */
     protected open val notices: Boolean get() = true

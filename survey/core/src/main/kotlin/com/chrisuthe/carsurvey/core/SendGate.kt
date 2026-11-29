@@ -30,8 +30,15 @@ sealed interface GateResult {
         internal val consumed = AtomicBoolean()
     }
 
-    data class Refused(val why: Refusal) : GateResult
+    data class Refused(val why: Refusal) : GateResult {
+        /** The signal because of which it was refused, and what it was then. Null if it was not for one. */
+        var signal: LiveSignal? = null
+            internal set
+    }
 }
+
+/** A signal of module 7. [value] is null if it may not be said, or is not known. */
+data class LiveSignal(val code: Int, val value: Int?)
 
 /**
  * Decides whether one button press may be sent now. Anything it cannot be sure of is refused, and a
@@ -79,11 +86,13 @@ class SendGate(private val state: VehicleState, private val chosenCar: () -> Str
             status.stopped && !isUndo -> Refusal.STOPPED
             !confirmed(profile, epoch, nowMs) -> Refusal.NOT_CONFIRMED
             tooSoon(status.lastPressAtMs, nowMs) -> Refusal.TOO_SOON
-            movingByGps(gpsSpeed, gpsAtMs, nowMs) || movingByBus(profile) -> Refusal.MOVING
-            else -> veto(profile, isUndo)
+            movingByGps(gpsSpeed, gpsAtMs, nowMs) -> Refusal.MOVING
+            else -> return movingByBus(profile) ?: veto(profile, isUndo) ?: GateResult.Allowed(profile, test, isUndo, id)
         }
-        return if (why == null) GateResult.Allowed(profile, test, isUndo, id) else GateResult.Refused(why)
+        return GateResult.Refused(why)
     }
+
+    private fun refused(why: Refusal, code: Int, value: Int) = GateResult.Refused(why).also { it.signal = LiveSignal(code, value) }
 
     private fun confirmed(profile: CarProfile, epoch: Int, nowMs: Long): Boolean {
         val c = confirmation ?: return false
@@ -98,24 +107,27 @@ class SendGate(private val state: VehicleState, private val chosenCar: () -> Str
         return !(speedMps >= 0f && speedMps < GPS_LIMIT_MPS) // so that NaN is moving
     }
 
-    private fun movingByBus(profile: CarProfile): Boolean {
-        val speed = state.live(profile.speedCode) ?: return false
-        return speed >= profile.speedLimit || speed < 0
+    private fun movingByBus(profile: CarProfile): GateResult.Refused? {
+        val speed = state.live(profile.speedCode) ?: return null
+        return if (speed >= profile.speedLimit || speed < 0) refused(Refusal.MOVING, profile.speedCode, speed) else null
     }
 
-    private fun veto(profile: CarProfile, isUndo: Boolean): Refusal? {
-        val broken = profile.limits.firstOrNull { limit ->
-            val skipped = isUndo && (limit.veto == Veto.FAN || limit.veto == Veto.TEMP)
-            !skipped && state.live(limit.code)?.let { limit.refuses(it, profile.sentinels) } == true
+    private fun veto(profile: CarProfile, isUndo: Boolean): GateResult.Refused? {
+        for (limit in profile.limits) {
+            if (isUndo && (limit.veto == Veto.FAN || limit.veto == Veto.TEMP)) continue
+            val value = state.live(limit.code) ?: continue
+            if (limit.refuses(value, profile.sentinels)) return refused(limit.veto.refusal, limit.code, value)
         }
-        return when (broken?.veto) {
-            null -> null
+        return null
+    }
+
+    private val Veto.refusal: Refusal
+        get() = when (this) {
             Veto.AUTO -> Refusal.VETO_AUTO
             Veto.FAN -> Refusal.VETO_FAN
             Veto.TEMP -> Refusal.VETO_TEMP
             Veto.POWER -> Refusal.VETO_POWER
         }
-    }
 
     private companion object {
         const val CONFIRMED_FOR_MS = 600_000L

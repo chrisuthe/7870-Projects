@@ -5,6 +5,7 @@ import com.chrisuthe.carsurvey.core.AnswerKeys
 import com.chrisuthe.carsurvey.core.Balance
 import com.chrisuthe.carsurvey.core.Confirm
 import com.chrisuthe.carsurvey.core.EngineState
+import com.chrisuthe.carsurvey.core.LiveSignal
 import com.chrisuthe.carsurvey.core.Refusal
 import com.chrisuthe.carsurvey.core.SectionId
 import com.chrisuthe.carsurvey.core.Step
@@ -26,6 +27,10 @@ internal object Words {
     const val KEEP_OPEN = "Keep this app open while recording. If you leave it, the recording may stop."
     const val STOPPED = "Recording has stopped."
     const val WAITING = "Waiting for the car…"
+    const val NO_ANSWER = "The unit's own service does not answer. Restart the unit, or tap HOME and export what there is."
+    const val STUCK = "That is noted, but the unit's own service has not come back from the last press. If this stays, restart the " +
+        "unit itself, with its reset button or by taking its power away: switching the car off may only put it to sleep. " +
+        "Nothing that was recorded is lost, and the app need not be uninstalled."
     const val NO_ENGINE = "The recording could not be started. Switch the head unit off and on, then try again."
     const val HELD =
         "A button press from before may not have been let go. Switch the car off and on."
@@ -258,8 +263,18 @@ internal object Words {
             Said("Drive as usual for about 5 minutes: some stops, some faster road. After START there is nothing but STOP."),
             Said("A button press from before may not have been let go, so the drive is not started. Switch the car off and on.", warn = true)
                 .takeIf { d.blocked },
+            when (d.speed) {
+                SpeedState.NOT_ALLOWED -> Said("$GPS_NOT_ALLOWED, so $WORTH_LESS", warn = true)
+                SpeedState.OFF -> Said("GPS is off, so $WORTH_LESS", warn = true)
+                SpeedState.NO_SIGNAL -> Said("GPS has no signal yet. Without it $WORTH_LESS", warn = true)
+                SpeedState.SEEN, null -> null
+            },
         )
     }
+
+    private const val GPS_NOT_ALLOWED = "The app may not use the speed from GPS"
+    private const val WORTH_LESS =
+        "the drive is worth less: there is nothing to compare the car's own speed with. Record it all the same if you like."
 
     /** The page of Apps and restarts. */
     fun apps(a: AppsFlow): List<Said> = listOfNotNull(
@@ -479,7 +494,10 @@ internal object Words {
         val label = v.test.label
         val undo = tests.undoLabel(v.test)
         if (tests.hasButton) v.notTaken?.let { add(Said(it.text, warn = true)) }
-        v.refusal?.let { add(Said(if (v.ofUndo) "$UNDO_NOT_SENT " + undoRefusal(it) else refusal(it), warn = true)) }
+        v.refusal?.let { why ->
+            val by = v.refusedBy?.let { " S" + signalIs(it).drop(1) + "." }.orEmpty()
+            add(Said((if (v.ofUndo) "$UNDO_NOT_SENT " + undoRefusal(why) else refusal(why)) + by, warn = true))
+        }
         if (v.notSent) add(Said(if (v.ofUndo) UNDO_NOT_SENT else "It was not sent.", warn = true))
         val result = v.result
         when (page) {
@@ -487,6 +505,7 @@ internal object Words {
                 tests.asksCycled -> add(Said(CYCLED, strong = true))
                 state?.lockedOut == true -> {
                     add(Said("A button press may not have been let go: switch the car off and on before continuing.", strong = true))
+                    if (tests.stuck) add(Said(STUCK, warn = true))
                     add(Said("Until then nothing more is pressed."))
                 }
                 // Nothing is ever sent on another id than the press was.
@@ -500,6 +519,7 @@ internal object Words {
                 add(Said("Next come the touch tests. The app can press a few climate buttons for you, one tap each, and you say what the car did."))
                 add(Said("This has never been tried on this car.", strong = true))
                 when (tests.speed) {
+                    SpeedState.NOT_ALLOWED -> add(Said("$GPS_NOT_ALLOWED, $UNCHECKED", warn = true))
                     SpeedState.OFF -> add(Said("GPS is off, $UNCHECKED", warn = true))
                     SpeedState.NO_SIGNAL -> add(Said("GPS has no signal yet, $UNCHECKED", warn = true))
                     SpeedState.SEEN -> Unit
@@ -569,6 +589,9 @@ internal object Words {
         }
         addAll(undone(v))
     }
+
+    /** For the record; on the page it is a sentence. */
+    fun signalIs(s: LiveSignal): String = "signal ${s.code} is ${s.value ?: "unknown"}"
 
     /** Why a touch test was not done, in one plain sentence. */
     fun refusal(why: Refusal): String = when (why) {

@@ -228,6 +228,101 @@ class EngineTest {
         assertEquals(listOf("problem SIGNAL engine: IllegalStateException"), r.steps())
     }
 
+    // What a refusal names
+
+    private fun Rig.refusedBy(test: TouchTest = fanUp) = (touch(test) as TouchEvent.Refused).signal
+
+    @Test fun `a refusal by a live signal says which, and what it was for the gate`() {
+        val r = Rig().ready()
+        r.value(49, 1)
+        assertEquals(r.refused(Refusal.VETO_AUTO, fanUp), r.touch(fanUp))
+        assertEquals(LiveSignal(49, 1), r.refusedBy())
+        r.value(49, 0)
+        r.value(1031, 7)
+        assertEquals(LiveSignal(1031, 7), r.refusedBy())
+        r.value(1031, 0)
+        r.value(10, 1); r.value(10, 0)
+        assertEquals(LiveSignal(10, 0), r.refusedBy())
+        r.engine.confirm(emptySet())
+        assertEquals("none of them decided", null, r.refusedBy())
+    }
+
+    @Test fun `of one that came in an array that is masked it says that it is not known`() {
+        val r = Rig().ready()
+        r.bus.event(7, 1031, 70, 1, 2, 3, 4, 5); r.sync()
+        val e = r.touch(fanUp)
+        assertEquals("the gate looks at it all the same", r.refused(Refusal.MOVING, fanUp), e)
+        assertEquals(LiveSignal(1031, null), (e as TouchEvent.Refused).signal)
+        r.bus.event(7, 1031, 7); r.sync()
+        assertEquals("short again", LiveSignal(1031, 7), r.refusedBy())
+    }
+
+    // Confirmations, and the accessory power
+
+    @Test fun `confirmations end when the accessory power goes off on a connection that survives`() {
+        val r = Rig().ready()
+        r.bus.event(0, 50, 1); r.sync()
+        r.pressed(); r.finish()
+        clock.advance(3_000)
+        r.bus.event(0, 50, 0); r.sync()
+        assertEquals(r.refused(Refusal.NOT_CONFIRMED, fanUp), r.touch(fanUp))
+        assertEquals("nor can what there is be undone", r.refused(Refusal.NOT_CONFIRMED, undo = true), r.undo())
+        r.bus.event(0, 50, 1); r.sync()
+        assertEquals("on again is not a confirmation", r.refused(Refusal.NOT_CONFIRMED, fanUp), r.touch(fanUp))
+        r.confirm()
+        r.pressed(fanUp)
+        assertEquals(listOf(press, release, 10 to 1, 10 to 0), r.bus.sent())
+    }
+
+    @Test fun `also if it was never seen on`() {
+        val r = Rig().ready()
+        r.bus.event(0, 50, 0); r.sync()
+        assertEquals(r.refused(Refusal.NOT_CONFIRMED), r.touch())
+        r.confirm()
+        r.bus.event(0, 50, 0); r.sync()
+        r.pressed()
+    }
+
+    @Test fun `nothing else of it ends them`() {
+        val r = Rig().ready()
+        r.bus.event(0, 50, 1); r.bus.event(0, 50, 1); r.bus.event(0, 12, 0); r.bus.event(1, 50, 0); r.bus.event(0, 49, 0)
+        r.bus.on { onEvent(0, 50, null, null, null); onEvent(0, 50, intArrayOf(), null, null) }
+        r.sync()
+        r.pressed()
+    }
+
+    @Test fun `an accepted press that has not gone out when it goes off does not go out`() {
+        val r = Rig().ready()
+        r.bus.event(0, 50, 1); r.sync()
+        val b = block()
+        r.journal.hook = { if (Thread.currentThread().name == "press-sender") b() }
+        assertEquals(TouchEvent.Accepted(tempUp, false, 0), r.touch())
+        b.awaitEntered()
+        r.bus.event(0, 50, 0); r.sync()
+        b.open()
+        r.closed()
+        r.tick(5_000)
+        assertEquals(TouchEvent.NotSent(tempUp, false, 0), r.next())
+        assertEquals(0, r.bus.sends.size)
+    }
+
+    @Test fun `a press that is out is let go when it goes off`() {
+        val r = Rig().ready()
+        r.bus.event(0, 50, 1); r.sync()
+        r.bus.onSend = { if (it.value == 1) r.bus.later { onEvent(0, 50, intArrayOf(0), null, null) } }
+        r.pressed()
+        assertEquals(listOf(press, release), r.bus.sent())
+    }
+
+    @Test fun `after a new connection it is seen anew`() {
+        val r = Rig().ready()
+        r.bus.event(0, 50, 0); r.sync()
+        r.bus.disconnect(); r.connect()
+        r.value(27, 220); r.confirm()
+        r.bus.event(0, 50, 0); r.sync()
+        assertEquals(r.refused(Refusal.NOT_CONFIRMED), r.touch())
+    }
+
     // Rule 1 and 14: threads and observers
 
     @Test fun `everything runs on one named daemon thread`() {

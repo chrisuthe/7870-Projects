@@ -232,6 +232,9 @@ internal class Flow(
     private var changedFrom: Int? = null
     private var breakMs = nowMs()
     private var lastLive: Int? = null
+
+    /** Since when there is no connection. */
+    private var goneMs: Long? = nowMs()
     private val hadTrouble = HashSet<Trouble>()
 
     /** The car or the details are changed, from Home. */
@@ -302,7 +305,15 @@ internal class Flow(
         updateGps()
     }
 
-    private fun updateGps() = gps.update(onScreen, state?.section != null)
+    fun updateGps() = gps.update(onScreen, state?.section != null)
+
+    /** Whether the unit's own service has not answered for so long that the tester is to be told. Nobody who drives is. */
+    val noAnswer: Boolean
+        get() {
+            val r = run ?: return false
+            val since = maxOf(goneMs ?: return false, r.sinceMs)
+            return recording && !drive.driving && nowMs() - since >= NO_ANSWER_MS
+        }
 
     private fun noticeId(id: Int?) {
         if (id != lastLive) breakMs = nowMs()
@@ -347,6 +358,7 @@ internal class Flow(
         val s = state
         val id = s?.takeIf { it.connected }?.id
         noticeId(id)
+        goneMs = if (s?.connected == true) null else goneMs ?: nowMs()
         updateGps()
         if (!recording) audio.stop()
         drive.update()
@@ -1312,6 +1324,9 @@ internal class Flow(
 
         /** How long it must be connected, with the same id, before anything is watched. */
         const val STEADY_MS = 2_000L
+
+        /** How long there may be no connection in a section before it is said. */
+        const val NO_ANSWER_MS = 60_000L
 
         /** How long a tick may take to be saved. */
         const val SAVED_MS = 3_000L
