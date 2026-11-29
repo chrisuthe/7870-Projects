@@ -273,7 +273,7 @@ class AppsNotesTest : FlowRig() {
         assertEquals(
             listOf(
                 """{"t":5,"type":1,"pkg":"app1"}""", """{"t":7,"reason":3,"status":9,"importance":100}""",
-                """{"boot":600,"uptime":400,"read":1000,"access":true,"events":1,"cut":false}""", "",
+                """{"boot":600,"uptime":400,"read":1000,"access":true,"events":1,"cut":false,"allNames":false}""", "",
             ),
             written()!!.split("\n"),
         )

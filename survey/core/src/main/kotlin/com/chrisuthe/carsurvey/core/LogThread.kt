@@ -92,7 +92,7 @@ class LogThread(private val log: EventLog, private val clock: Clock, private val
     }
 
     /** Whether everything given so far has been written and flushed in time; when closing, whether it is closed. */
-    internal fun drained(timeoutMs: Long): Boolean {
+    fun drained(timeoutMs: Long): Boolean {
         val done = CountDownLatch(1)
         val given = give(Kind.ORDER) { sync(this); done.countDown() }
         return (if (given) done else closed).within(timeoutMs)

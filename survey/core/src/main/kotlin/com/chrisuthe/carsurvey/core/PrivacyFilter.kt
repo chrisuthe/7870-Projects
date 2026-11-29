@@ -96,6 +96,12 @@ class PrivacyFilter {
         return lower.split('.', '_').none { it in PRIVATE_WORDS }
     }
 
+    /** [value] as it may be written: one that can be a person's, a phone's or a car's is masked. */
+    fun propertyValue(value: String): String {
+        val car = CAR_CHARACTERS.findAll(value).any { run -> run.value.any { it in '0'..'9' } && run.value.any { it !in '0'..'9' } }
+        return if (car || ADDRESS in value || MANY_DIGITS in value) MASKED else value
+    }
+
     private fun string(module: Int, code: Int, s: String?): String = when {
         s == null -> "<null>"
         (module to code) in KEPT_STRINGS -> s
@@ -174,6 +180,12 @@ class PrivacyFilter {
     }
 
     private companion object {
+        val ADDRESS = Regex("([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}")
+        val MANY_DIGITS = Regex("[0-9]{15}")
+
+        /** What a car's number (VIN) is written with, at least as many as it has. */
+        val CAR_CHARACTERS = Regex("[A-HJ-NPR-Za-hj-npr-z0-9]{17,}")
+
         /** Module 7: a phone number, and a handler's other text. */
         val DROPPED = setOf(115, 202)
 

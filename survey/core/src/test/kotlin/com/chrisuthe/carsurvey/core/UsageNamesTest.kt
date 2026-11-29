@@ -37,7 +37,7 @@ class UsageNamesTest {
                 """{"t":7,"type":23,"pkg":"com.syu.ms"}""",
                 """{"t":8,"type":15,"pkg":"app2"}""",
                 """{"t":9,"type":26}""",
-                """{"boot":10,"uptime":20,"read":30,"access":true,"events":5,"cut":false}""",
+                """{"boot":10,"uptime":20,"read":30,"access":true,"events":5,"cut":false,"allNames":false}""",
             ),
             u.text(),
         )
@@ -61,6 +61,7 @@ class UsageNamesTest {
         val shown = lines(showAll = true)
         shown.event(1, 1, "private.one")
         assertTrue("\"pkg\":\"private.one\"" in shown.text().first())
+        assertTrue(shown.text().last(), shown.text().last().endsWith(",\"allNames\":true}"))
     }
 
     @Test fun `of too many only the newest, and it says so`() {
@@ -73,7 +74,7 @@ class UsageNamesTest {
         assertEquals(
             listOf(
                 """{"t":2,"type":1,"pkg":"app1"}""", """{"t":3,"type":1,"pkg":"app2"}""", """{"t":4,"type":1,"pkg":"app3"}""",
-                """{"boot":10,"uptime":20,"read":30,"access":true,"events":3,"cut":true}""",
+                """{"boot":10,"uptime":20,"read":30,"access":true,"events":3,"cut":true,"allNames":false}""",
             ),
             u.text(),
         )
@@ -88,7 +89,7 @@ class UsageNamesTest {
             listOf(
                 """{"t":5,"reason":3,"status":9,"importance":100}""",
                 """{"t":6,"reason":10,"status":0,"importance":400}""",
-                """{"boot":10,"uptime":20,"read":30,"access":false,"events":0,"cut":false}""",
+                """{"boot":10,"uptime":20,"read":30,"access":false,"events":0,"cut":false,"allNames":false}""",
             ),
             u.lines(bootMs = 10, uptimeMs = 20, readMs = 30, access = false).toList(),
         )

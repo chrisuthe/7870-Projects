@@ -13,7 +13,7 @@ class UsageNames(private val showAll: Boolean) {
 }
 
 /** What usage.jsonl says. It gets numbers and package names only, and keeps the [max] newest events. */
-class UsageLines(showAll: Boolean, private val own: String, private val max: Int = MAX) {
+class UsageLines(private val showAll: Boolean, private val own: String, private val max: Int = MAX) {
     private class Event(val t: Long, val type: Int, val pkg: String?)
 
     private val names = UsageNames(showAll)
@@ -47,7 +47,10 @@ class UsageLines(showAll: Boolean, private val own: String, private val max: Int
             Json.write(line)
         } + exits.asSequence().map { Json.write(it) } + sequenceOf(
             Json.write(
-                linkedMapOf("boot" to bootMs, "uptime" to uptimeMs, "read" to readMs, "access" to access, "events" to events, "cut" to cut),
+                linkedMapOf(
+                    "boot" to bootMs, "uptime" to uptimeMs, "read" to readMs, "access" to access, "events" to events, "cut" to cut,
+                    "allNames" to showAll,
+                ),
             ),
         )
 
