@@ -22,7 +22,10 @@ internal class LastFile(dir: File, private val readText: (File) -> String = { it
     private val file = File(dir, NAME)
     private val part = File(dir, "$NAME.tmp")
 
-    /** A complete file that was not moved into place any more is the newest there is. [names] is what there is in the directory. */
+    /**
+     * The file comes first. What it does not have, and a file that was not moved into place any more has, counts too.
+     * [names] is what there is in the directory.
+     */
     fun read(names: Collection<String>): Read {
         val there = listOf(file, part).filter { it.name in names || it.exists() }
         val texts = there.mapNotNull { f ->
@@ -32,11 +35,13 @@ internal class LastFile(dir: File, private val readText: (File) -> String = { it
                 null
             }
         }
-        val content = texts.firstNotNullOfOrNull(::parse)
+        val all = texts.mapNotNull(::parse)
+        val first = all.firstOrNull()
+        val content = first?.copy(original = all.firstNotNullOfOrNull { it.original })
         val old = texts.firstNotNullOfOrNull { t -> t.trim().takeIf { OLD.matches(it) } }
         return Read(
             content ?: old?.let { Content(SectionId(it), null) },
-            current = content != null,
+            current = content != null && content == first,
             unreadable = texts.size < there.size || texts.any { parse(it) == null && !OLD.matches(it.trim()) },
         )
     }

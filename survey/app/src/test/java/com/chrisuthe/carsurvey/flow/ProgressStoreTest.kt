@@ -446,6 +446,35 @@ class ProgressStoreTest {
         assertNone("none yet")
     }
 
+    /** What [LastFile] writes for it. */
+    private fun lastBytes(id: Int?): ByteArray {
+        val d = tmp.newFolder("made${made++}")
+        LastFile(d).write(LastFile.Content(s, id))
+        return File(d, "last").readBytes()
+    }
+
+    @Test fun `a last file without an id does not hide the one in its temp file`() {
+        withoutId()
+        file("last").writeBytes(lastBytes(null))
+        file("last.tmp").writeBytes(lastBytes(1507707))
+        assertKnown("not moved", 1507707)
+        withoutId()
+        file("last").writeBytes(lastBytes(1507707))
+        file("last.tmp").writeBytes(lastBytes(1573243))
+        assertKnown("the last file itself wins", 1507707)
+        withoutId()
+        file("last").writeBytes(lastBytes(null))
+        file("last.tmp").writeBytes(lastBytes(null))
+        assertNone("neither has one")
+    }
+
+    @Test fun `a last file that cannot be moved into place leaves its temp file, complete`() {
+        val d = tmp.newFolder("blocked")
+        assertTrue(File(d, "last/x").mkdirs())
+        assertTrue(runCatching { LastFile(d).write(LastFile.Content(s, 1507707)) }.isFailure)
+        assertEquals(1507707, LastFile(d).read(listOf("last", "last.tmp")).content?.original)
+    }
+
     @Test fun `a kill at any point of a save does not lose an id that is known`() {
         fun known() { empty(); used(); store().setProfile("other") }
         val next = bytes(1507707)
