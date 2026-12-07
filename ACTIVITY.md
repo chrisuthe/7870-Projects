@@ -12,7 +12,7 @@ work is done, delete it.
 
 | Project | State | Owner / agent | Since | Note |
 |---|---|---|---|---|
-| _(none)_ | | | | |
+| wk2DashCam | active | cc-session-dashcam | 2026-12-07 | Clip upload server and longer retention; wk2DashCam#1 open, not yet run in the truck |
 
 ## How to use it
 
