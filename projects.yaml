@@ -38,16 +38,6 @@ projects:
     tags: [app, launcher, ui]
     summary: Custom launcher / home UI for the head unit.
 
-  - id: fyt-cluster-bridge
-    title: "FYT → Jeep cluster bridge"
-    repo: https://github.com/chrisuthe/fyt-cluster-bridge
-    visibility: public
-    status: wip
-    owner: chris
-    tags: [app, canbus, cluster]
-    summary: >
-      Reads the vehicle cluster bus from an ordinary app via the SYU IRemoteModule/IRemoteToolkit
-      AIDL. Foundation for cluster media display.
 
   - id: 7870-bus-survey
     title: "7870 bus & hardware survey"
@@ -124,9 +114,12 @@ projects:
 
   - id: cluster-media-display
     title: "Cluster media display app"
-    repo: "unknown — may build on fyt-cluster-bridge"
+    repo: "none yet"
     visibility: unknown
     status: idea
     owner: unassigned
     tags: [app, cluster, media, unsure]
-    summary: Media display on the instrument cluster. Relationship to fyt-cluster-bridge TBD.
+    summary: >
+      Track title and artist on the instrument cluster. Blocked on a CAN access point: on the WK2 the
+      XP CAN box behind com.syu.ms relays only the source label (16-source × 8-mode sweep), so a
+      com.syu.ms bridge cannot carry the text. The bridge experiment was retired.
