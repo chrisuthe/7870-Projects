@@ -95,12 +95,15 @@ projects:
 
   - id: wk2DashCam
     title: "WK2 dash cam"
-    repo: "unknown — not located"
-    visibility: unknown
-    status: idea
-    owner: unassigned
-    tags: [app, camera, unsure]
-    summary: Mentioned but not yet located/cloned. Needs its own public/private manifest pass.
+    repo: https://github.com/chrisuthe/wk2DashCam
+    visibility: public
+    status: wip
+    owner: chris
+    tags: [app, camera, dvr, server]
+    summary: >
+      Multi-camera dash cam and reverse view: up to four Camera2 cameras including the
+      factory rear camera, a loop recorder writing crash-safe fragmented MP4, a floating
+      reverse view driven by SyuBridge, and clip upload to a self-hosted Docker server.
 
   - id: cluster-media-display
     title: "Cluster media display app"

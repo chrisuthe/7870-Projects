@@ -55,6 +55,11 @@ I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#work
 - **[car-survey-truck](https://github.com/chrisuthe/car-survey-truck)** — tester tooling and a
   step-by-step checklist for the Car Survey capture app (released on this repo's Releases).
 
+- **[wk2DashCam](https://github.com/chrisuthe/wk2DashCam)** — a multi-camera dash cam and reverse
+  view. Records up to four Camera2 cameras, including the factory rear camera on the TP9963, as
+  crash-safe fragmented MP4, shows a floating reverse view driven by SyuBridge, and uploads clips
+  to a self-hosted Docker server. Clip upload and the longer retention are not yet run in the truck.
+
 ### Reverse-engineering — private
 
 - **fyt-vendor** (`gitea: registry.home.chrisuthe.com/chris/fyt-vendor`) — the deep vendor RE the
@@ -66,7 +71,6 @@ I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#work
 
 ### Ideas
 
-- **wk2DashCam** — a dash-cam app. Not started in the index yet; needs its own public/private pass.
 - **cluster-media-display** — track title and artist on the instrument cluster. Blocked on a CAN
   access point: on the WK2 the XP CAN box behind `com.syu.ms` relays only the source label (a
   16-source × 8-mode sweep showed it), so a `com.syu.ms` bridge cannot carry the text.
