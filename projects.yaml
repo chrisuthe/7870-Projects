@@ -29,16 +29,6 @@ projects:
       No-root app that reads and writes the vehicle climate bus (temp, fan, A/C, seat
       heaters) via the SYU toolkit. (jeepHVAC is a clone of this repo.)
 
-  - id: openCarLauncher
-    title: "openCarLauncher"
-    repo: https://github.com/chrisuthe/openCarLauncher
-    visibility: public
-    status: wip
-    owner: chris
-    tags: [app, launcher, ui]
-    summary: Custom launcher / home UI for the head unit.
-
-
   - id: 7870-bus-survey
     title: "7870 bus & hardware survey"
     repo: https://github.com/chrisuthe/7870-bus-survey

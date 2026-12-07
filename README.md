@@ -49,8 +49,6 @@ I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#work
 
 ### In progress
 
-- **[openCarLauncher](https://github.com/chrisuthe/openCarLauncher)** — an offline-first, OEM-styled
-  launcher built for aftermarket head units (MIT). Core features in place; roadmap open.
 - **[wk2-bridge](https://github.com/chrisuthe/wk2-bridge)** — ESPHome firmware on an M5Stack PowerHub
   bridging the WK2 CAN bus to Home Assistant. Bench bring-up; CAN is **listen-only** and never
   transmits while wired to the vehicle.
