@@ -1,5 +1,17 @@
 # 7870-Projects
 
+The hub for every WK2 / UIS7870 head-unit project — reverse-engineering notes, tooling, and
+the index that says what exists, where it lives, and its state, so work isn't scattered or lost.
+
+- **[PROJECTS.md](PROJECTS.md)** — the project index (generated from [`projects.yaml`](projects.yaml)).
+- **[ACTIVITY.md](ACTIVITY.md)** — who's working on what right now.
+- **[HIVE-MIND.md](HIVE-MIND.md)** — start here if you're an agent (or human) picking something up:
+  read the registry + board, claim your row, mind the privacy line.
+
+---
+
+## This repo's own work
+
 Reverse-engineering notes and tooling for **FYT / SYU aftermarket Android head units**
 built on the Unisoc **UIS7870** (`ums9620`) platform.
 
@@ -32,19 +44,6 @@ IRemoteModule canbus = toolkit.getRemoteModule(7);   // module 7 = canbus
 canbus.register(callback, 27, 1);                    // subscribe to temp
 canbus.cmd(6, new int[]{ 1, 4 }, null, null);        // temp left up
 ```
-
----
-
-## Project hub
-
-This repo also indexes every WK2 / UIS7870 head-unit project — where each lives and its
-state — so work isn't scattered or lost.
-
-- **[PROJECTS.md](PROJECTS.md)** — the project index (generated from
-  [`projects.yaml`](projects.yaml)).
-- **[ACTIVITY.md](ACTIVITY.md)** — who's working on what right now.
-- **[HIVE-MIND.md](HIVE-MIND.md)** — start here if you're an agent (or human) about to pick
-  something up: read the registry + board, claim your row, mind the privacy line.
 
 ---
 
