@@ -46,10 +46,6 @@ I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#work
 - **[fyt-vendor-dsp](https://github.com/chrisuthe/fyt-vendor-dsp)** — an AK7738 **room-correction
   app**: log-sweep measurement → biquad band-fit across the chip's 36 PEQ bands, applied over the
   vendor bus, no root. Ships with the audio-platform findings and the AK7738 / CAN protocol docs.
-- **[fyt-cluster-bridge](https://github.com/chrisuthe/fyt-cluster-bridge)** — forwards any app's
-  "now playing" text toward the instrument cluster through `com.syu.ms`, no root. On the WK2 the CAN
-  box only relays a *source label*, not title/artist, so full track text doesn't reach the cluster
-  yet — documented, with a 16-source × 8-mode sweep behind the finding.
 
 ### In progress
 
@@ -73,7 +69,9 @@ I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#work
 ### Ideas
 
 - **wk2DashCam** — a dash-cam app. Not started in the index yet; needs its own public/private pass.
-- **cluster-media-display** — media on the instrument cluster, likely building on fyt-cluster-bridge.
+- **cluster-media-display** — track title and artist on the instrument cluster. Blocked on a CAN
+  access point: on the WK2 the XP CAN box behind `com.syu.ms` relays only the source label (a
+  16-source × 8-mode sweep showed it), so a `com.syu.ms` bridge cannot carry the text.
 
 ## This repo — the RE reference
 
