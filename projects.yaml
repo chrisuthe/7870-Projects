@@ -1,0 +1,120 @@
+# WK2 / 7870 head-unit project registry.
+# The single source of truth for what exists, where it lives, and its state.
+# PROJECTS.md is generated from this file by scripts/gen-index.py — edit here, not there.
+#
+# status: idea | wip | working | paused | archived
+# visibility: public | private
+# owner: current human/agent responsible, or "unassigned". Live work goes in ACTIVITY.md.
+
+projects:
+  - id: 7870-Projects
+    title: "7870-Projects (this hub)"
+    repo: https://github.com/chrisuthe/7870-Projects
+    visibility: public
+    status: working
+    owner: chris
+    tags: [hub, docs, reverse-engineering]
+    summary: >
+      Reverse-engineering notes, hardware map, and the index + activity board for all
+      WK2/UIS7870 head-unit work.
+
+  - id: wk2-climate
+    title: "WK2 climate-bus app"
+    repo: https://github.com/chrisuthe/wk2-climate
+    visibility: public
+    status: working
+    owner: chris
+    tags: [app, canbus, climate]
+    summary: >
+      No-root app that reads and writes the vehicle climate bus (temp, fan, A/C, seat
+      heaters) via the SYU toolkit. (jeepHVAC is a clone of this repo.)
+
+  - id: openCarLauncher
+    title: "openCarLauncher"
+    repo: https://github.com/chrisuthe/openCarLauncher
+    visibility: public
+    status: wip
+    owner: chris
+    tags: [app, launcher, ui]
+    summary: Custom launcher / home UI for the head unit.
+
+  - id: fyt-cluster-bridge
+    title: "FYT → Jeep cluster bridge"
+    repo: https://github.com/chrisuthe/fyt-cluster-bridge
+    visibility: public
+    status: wip
+    owner: chris
+    tags: [app, canbus, cluster]
+    summary: >
+      Reads the vehicle cluster bus from an ordinary app via the SYU IRemoteModule/IRemoteToolkit
+      AIDL. Foundation for cluster media display.
+
+  - id: 7870-bus-survey
+    title: "7870 bus & hardware survey"
+    repo: https://github.com/chrisuthe/7870-bus-survey
+    visibility: public
+    status: working
+    owner: chris
+    tags: [reverse-engineering, survey, tooling]
+    summary: >
+      Enumeration scripts + hardware map for the UIS7870 platform. Raw on-device dumps are
+      kept private (device identifiers).
+
+  - id: wk2-bridge
+    title: "WK2 ESPHome bridge"
+    repo: https://github.com/chrisuthe/wk2-bridge
+    visibility: public
+    status: wip
+    owner: chris
+    tags: [esphome, canbus, hardware]
+    summary: ESPHome device bridging vehicle signals. Secrets kept local (!secret / secrets.yaml).
+
+  - id: car-survey-truck
+    title: "car-survey tester tooling"
+    repo: https://github.com/chrisuthe/car-survey-truck
+    visibility: public
+    status: wip
+    owner: chris
+    tags: [survey, tooling]
+    summary: Checklist + helper scripts for the car-survey app; app releases ship on 7870-Projects.
+
+  - id: fyt-vendor
+    title: "FYT/SYU vendor RE (private)"
+    repo: "gitea: registry.home.chrisuthe.com/chris/fyt-vendor"
+    visibility: private
+    status: wip
+    owner: chris
+    tags: [reverse-engineering, dsp, vendor, private]
+    summary: >
+      Deep vendor RE: the hudsp AK7738 DSP room-correction app + audio-platform findings, plus
+      decompiled vendor binaries, APKs, device backups and dumps. Private — ask Chris.
+      A scrubbed public export of the shareable subset (hudsp + findings) is planned.
+
+  - id: 7870-cellular-debug
+    title: "7870 cellular/modem debug (private)"
+    repo: "local/private"
+    visibility: private
+    status: wip
+    owner: chris
+    tags: [modem, radio, logs, private]
+    summary: >
+      Modem/RIL failure investigation. 200+ MB of radio/dmesg/ramoops logs carry device + SIM
+      identifiers, so the logs stay private; findings may be summarized publicly.
+
+  - id: wk2DashCam
+    title: "WK2 dash cam"
+    repo: "unknown — not located"
+    visibility: unknown
+    status: idea
+    owner: unassigned
+    tags: [app, camera, unsure]
+    summary: Mentioned but not yet located/cloned. Needs its own public/private manifest pass.
+
+  - id: cluster-media-display
+    title: "Cluster media display app"
+    repo: "unknown — may build on fyt-cluster-bridge"
+    visibility: unknown
+    status: idea
+    owner: unassigned
+    tags: [app, cluster, media, unsure]
+    summary: Media display on the instrument cluster. Relationship to fyt-cluster-bridge TBD.

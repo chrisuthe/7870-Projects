@@ -35,6 +35,19 @@ canbus.cmd(6, new int[]{ 1, 4 }, null, null);        // temp left up
 
 ---
 
+## Project hub
+
+This repo also indexes every WK2 / UIS7870 head-unit project — where each lives and its
+state — so work isn't scattered or lost.
+
+- **[PROJECTS.md](PROJECTS.md)** — the project index (generated from
+  [`projects.yaml`](projects.yaml)).
+- **[ACTIVITY.md](ACTIVITY.md)** — who's working on what right now.
+- **[HIVE-MIND.md](HIVE-MIND.md)** — start here if you're an agent (or human) about to pick
+  something up: read the registry + board, claim your row, mind the privacy line.
+
+---
+
 ## Built with this
 
 **[chrisuthe/wk2-climate](https://github.com/chrisuthe/wk2-climate)** — a
