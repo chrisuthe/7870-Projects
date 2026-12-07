@@ -78,6 +78,18 @@ projects:
     tags: [survey, tooling]
     summary: Checklist + helper scripts for the car-survey app; app releases ship on 7870-Projects.
 
+  - id: fyt-vendor-dsp
+    title: "FYT AK7738 DSP + audio/CAN RE"
+    repo: https://github.com/chrisuthe/fyt-vendor-dsp
+    visibility: public
+    status: wip
+    owner: chris
+    tags: [app, dsp, audio, canbus, reverse-engineering]
+    summary: >
+      The shareable slice of the vendor RE: the hudsp AK7738 room-correction app, the
+      audio-platform findings, the AK7738 and CAN-bus protocol docs, the SYU LSPosed bridge,
+      and the analysis scripts. Scrubbed fresh-history export of fyt-vendor's public subset.
+
   - id: fyt-vendor
     title: "FYT/SYU vendor RE (private)"
     repo: "gitea: registry.home.chrisuthe.com/chris/fyt-vendor"
@@ -86,9 +98,9 @@ projects:
     owner: chris
     tags: [reverse-engineering, dsp, vendor, private]
     summary: >
-      Deep vendor RE: the hudsp AK7738 DSP room-correction app + audio-platform findings, plus
-      decompiled vendor binaries, APKs, device backups and dumps. Private — ask Chris.
-      A scrubbed public export of the shareable subset (hudsp + findings) is planned.
+      Deep vendor RE: decompiled vendor binaries, APKs, device backups, OTA payloads and dumps.
+      Private — ask Chris. The shareable subset (hudsp + findings) is public at
+      chrisuthe/fyt-vendor-dsp.
 
   - id: 7870-cellular-debug
     title: "7870 cellular/modem debug (private)"
