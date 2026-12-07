@@ -58,7 +58,11 @@ I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#work
 - **[wk2DashCam](https://github.com/chrisuthe/wk2DashCam)** — a multi-camera dash cam and reverse
   view. Records up to four Camera2 cameras, including the factory rear camera on the TP9963, as
   crash-safe fragmented MP4, shows a floating reverse view driven by SyuBridge, and uploads clips
-  to a self-hosted Docker server. Clip upload and the longer retention are not yet run in the truck.
+  to dashcam-clip-server. An optional TeslaCam format lets the usual TeslaCam viewers open the
+  clips. Clip upload, the longer retention and the TeslaCam format are not yet run in the truck.
+- **[dashcam-clip-server](https://github.com/chrisuthe/dashcam-clip-server)** — the Docker container
+  the dash cam uploads to: resumable chunked uploads behind a TLS reverse proxy, stored as a plain
+  or TeslaCam-style tree a viewer can read. Not yet deployed.
 
 ### Reverse-engineering — private
 

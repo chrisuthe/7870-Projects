@@ -103,7 +103,19 @@ projects:
     summary: >
       Multi-camera dash cam and reverse view: up to four Camera2 cameras including the
       factory rear camera, a loop recorder writing crash-safe fragmented MP4, a floating
-      reverse view driven by SyuBridge, and clip upload to a self-hosted Docker server.
+      reverse view driven by SyuBridge, an optional TeslaCam clip format, and clip upload to
+      dashcam-clip-server.
+
+  - id: dashcam-clip-server
+    title: "Dash cam clip server"
+    repo: https://github.com/chrisuthe/dashcam-clip-server
+    visibility: public
+    status: wip
+    owner: chris
+    tags: [server, docker, camera, dvr]
+    summary: >
+      Docker container that receives the dash cam's clips over HTTP in resumable chunks and
+      stores them in a plain or TeslaCam-style tree. Sits behind a TLS reverse proxy.
 
   - id: cluster-media-display
     title: "Cluster media display app"

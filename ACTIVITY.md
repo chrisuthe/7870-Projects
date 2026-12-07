@@ -12,7 +12,8 @@ work is done, delete it.
 
 | Project | State | Owner / agent | Since | Note |
 |---|---|---|---|---|
-| wk2DashCam | active | cc-session-dashcam | 2026-12-07 | Clip upload server and longer retention merged; not yet run in the truck or behind the proxy |
+| wk2DashCam | active | cc-session-dashcam | 2026-12-07 | Clip upload, longer retention and TeslaCam format merged; not yet run in the truck |
+| dashcam-clip-server | active | cc-session-dashcam | 2026-12-07 | Split out of wk2DashCam; not yet deployed in Docker or behind the proxy |
 
 ## How to use it
 
