@@ -1,43 +1,23 @@
 # 7870-Projects
 
-The hub for every WK2 / UIS7870 head-unit project — reverse-engineering notes, tooling, and
-the index that says what exists, where it lives, and its state, so work isn't scattered or lost.
+The home and index for everything built on **FYT / SYU aftermarket Android head units**
+(Unisoc **UIS7870** / `ums9620`) — the kind fitted to a **Jeep Grand Cherokee WK2** under the
+Phoenix Automotive brand. It spans no-root apps, a hardware bus map, a DSP room-correction tool,
+and the deep vendor reverse-engineering the public work is carved from. Everything here was
+**verified on live hardware**; where something is inferred rather than proven, it says so.
 
-- **[PROJECTS.md](PROJECTS.md)** — the project index (generated from [`projects.yaml`](projects.yaml)).
+- **[PROJECTS.md](PROJECTS.md)** — the full project index (generated from [`projects.yaml`](projects.yaml)).
 - **[ACTIVITY.md](ACTIVITY.md)** — who's working on what right now.
 - **[HIVE-MIND.md](HIVE-MIND.md)** — start here if you're an agent (or human) picking something up:
   read the registry + board, claim your row, mind the privacy line.
 
 ---
 
-## This repo's own work
+## The enabling discovery
 
-Reverse-engineering notes and tooling for **FYT / SYU aftermarket Android head units**
-built on the Unisoc **UIS7870** (`ums9620`) platform.
-
-The work here was done on a 13.6" vertical "Tesla style" unit fitted to a
-**Jeep Grand Cherokee WK2**, sold under the Phoenix Automotive brand. Most of it
-should apply to any FYT UIS7870 unit; the parts that are vehicle-specific are
-marked as such.
-
-Everything documented here was **verified on live hardware**. Where something is
-inferred rather than proven, it says so.
-
----
-
-## What was actually achieved
-
-| | Status |
-|---|---|
-| Full read access to the vehicle climate bus from an ordinary app | **working** |
-| Full write access — set temperature, fan, A/C, seat heaters, etc. | **working** |
-| Root required? | **no** |
-| Every control on the OEM bar mapped to its protocol codes | **done** |
-| Replace the OEM bottom bar with your own UI | **feasible, not built** |
-| Enlarge the space the bar occupies | **not possible without root** |
-
-The headline result: **the vendor's climate bus is reachable from a normal
-third-party app with no root, no special permissions, and no system signature.**
+The vendor service **`com.syu.ms`** exposes an **unguarded IPC "toolkit" bus** — bind it with
+`com.syu.ms.toolkit` and you reach the car's CAN modules from an ordinary third-party app, with
+**no root, no special permissions, and no system signature**:
 
 ```java
 IRemoteModule canbus = toolkit.getRemoteModule(7);   // module 7 = canbus
@@ -45,33 +25,64 @@ canbus.register(callback, 27, 1);                    // subscribe to temp
 canbus.cmd(6, new int[]{ 1, 4 }, null, null);        // temp left up
 ```
 
----
+That one fact is what makes the no-root apps below possible. The full physical picture — every
+I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#working)**.
 
-## Built with this
+## Where things stand
 
-**[chrisuthe/wk2-climate](https://github.com/chrisuthe/wk2-climate)** — a
-working replacement for the OEM `com.syu.air` bottom bar and a full climate
-page, running in a Jeep Grand Cherokee WK2. This repo is the protocol
-reference; that one is the app.
+### Running in the vehicle
 
-Using it on a real vehicle corrected several things inferred here — command 2
-(AUTO) is a toggle rather than set-only, `U_AIR_SYNC`'s polarity is DUAL (`1`
-= independent zones), command 15 also drives the fan to 7 and clears AUTO, and
-there is no cabin-temperature signal on this platform at all. The wiki pages
-carry the details.
+- **[wk2-climate](https://github.com/chrisuthe/wk2-climate)** — a no-root replacement for the OEM
+  `com.syu.air` climate bar plus a full climate page. **Built, reviewed, and running in the truck**;
+  both screens verified on hardware, 347 tests (267 bus, 68 UI, 12 tools). The flagship that proves
+  the bus access end-to-end.
 
-It also documents something that affects **any** long-running third-party app
-on these units, not just climate UIs: `com.syu.ms` force-stops 27 packages on
-sleep through a hidden `ActivityManager` API, skipping only names that match a
-regex compiled from an asset inside its own APK. `com.syu.air` is on that list.
-Yours will not be.
+### Working
 
-## Start here
+- **[7870-bus-survey](https://github.com/chrisuthe/7870-bus-survey)** — a complete physical bus map
+  of the unit, surveyed live: the AK7738 audio DSP (I²C4 @ `0x1C`), TP9963 video decoder, TDA7708
+  FM/AM tuner, GT9157 touch, the Nations **N32 vehicle MCU** carrying CAN-box frames on `ttyS2`,
+  a UC6226 GNSS receiver, and the Marlin3 Wi-Fi/BT/FM combo. Raw on-device dumps are kept private.
+- **[fyt-vendor-dsp](https://github.com/chrisuthe/fyt-vendor-dsp)** — an AK7738 **room-correction
+  app**: log-sweep measurement → biquad band-fit across the chip's 36 PEQ bands, applied over the
+  vendor bus, no root. Ships with the audio-platform findings and the AK7738 / CAN protocol docs.
+- **[fyt-cluster-bridge](https://github.com/chrisuthe/fyt-cluster-bridge)** — forwards any app's
+  "now playing" text toward the instrument cluster through `com.syu.ms`, no root. On the WK2 the CAN
+  box only relays a *source label*, not title/artist, so full track text doesn't reach the cluster
+  yet — documented, with a 16-source × 8-mode sweep behind the finding.
 
-**The full write-up is in the
-[project wiki](https://github.com/chrisuthe/7870-Projects/wiki).**
+### In progress
 
-It's written to be read in order, but each page stands alone:
+- **[openCarLauncher](https://github.com/chrisuthe/openCarLauncher)** — an offline-first, OEM-styled
+  launcher built for aftermarket head units (MIT). Core features in place; roadmap open.
+- **[wk2-bridge](https://github.com/chrisuthe/wk2-bridge)** — ESPHome firmware on an M5Stack PowerHub
+  bridging the WK2 CAN bus to Home Assistant. Bench bring-up; CAN is **listen-only** and never
+  transmits while wired to the vehicle.
+- **[car-survey-truck](https://github.com/chrisuthe/car-survey-truck)** — tester tooling and a
+  step-by-step checklist for the Car Survey capture app (released on this repo's Releases).
+
+### Reverse-engineering — private
+
+- **fyt-vendor** (`gitea: registry.home.chrisuthe.com/chris/fyt-vendor`) — the deep vendor RE the
+  public work is carved from: decompiled vendor apps, APKs, OTA payloads, device images and dumps.
+  Private — ask Chris.
+- **7870-cellular-debug** — chasing a modem-after-boot registration failure; Unisoc `ylog` + modem
+  PS-log capture enabled. The logs carry device and SIM identifiers, so they stay private; findings
+  may be summarized publicly.
+
+### Ideas
+
+- **wk2DashCam** — a dash-cam app. Not started in the index yet; needs its own public/private pass.
+- **cluster-media-display** — media on the instrument cluster, likely building on fyt-cluster-bridge.
+
+## This repo — the RE reference
+
+Beyond indexing, `7870-Projects` is itself the **protocol reference** for the climate bus and the
+SYU IPC framework the apps were built from. The deep AK7738 and CAN-frame protocol docs now live in
+[fyt-vendor-dsp](https://github.com/chrisuthe/fyt-vendor-dsp); the climate write-up is the wiki.
+
+**The full write-up is in the [project wiki](https://github.com/chrisuthe/7870-Projects/wiki)** —
+written to be read in order, but each page stands alone:
 
 | | |
 |---|---|
@@ -85,11 +96,18 @@ It's written to be read in order, but each page stands alone:
 | [8. Root](https://github.com/chrisuthe/7870-Projects/wiki/8-Root) | What it costs, what it buys |
 | [9. Method and mistakes](https://github.com/chrisuthe/7870-Projects/wiki/9-Method-and-Mistakes) | How this was found, including the wrong turns |
 
-## Repo layout
+### A gotcha that bites every long-running app
+
+`com.syu.ms` force-stops 27 packages on sleep through a hidden `ActivityManager` API, skipping only
+names that match a regex compiled from an asset inside its own APK. `com.syu.air` is on that list;
+yours will not be. Any third-party app that must survive sleep has to deal with this — it is not a
+climate-only concern.
+
+### Repo layout
 
 ```
-probe/      HU Probe - an Android app that reads and writes the climate bus
-survey/     Car Survey - a guided capture app for other cars (not tried on a car yet)
+probe/      HU Probe — an Android app that reads and writes the climate bus
+survey/     Car Survey — a guided capture app for other cars
 scripts/    shell helpers for driving a unit over ADB
 data/       extracted constant tables
 docs/       pointer to the wiki, which holds the write-up
@@ -101,7 +119,7 @@ The wiki is a git repo in its own right:
 git clone https://github.com/chrisuthe/7870-Projects.wiki.git
 ```
 
-## Quick start
+### Quick start
 
 ```bash
 # find the unit (wireless debugging must be on)
@@ -115,25 +133,29 @@ cd probe && ./build.sh
 adb logcat -s HUPROBE:V
 ```
 
-See [probe/README.md](probe/README.md) for the app, and
-[scripts/README.md](scripts/README.md) for the helpers.
+See [probe/README.md](probe/README.md) for the app, and [scripts/README.md](scripts/README.md) for
+the helpers.
 
 ## Scope and safety
 
-This touches the climate control of a moving vehicle. Everything here was done
-on a **stationary, parked car**. The probe app defaults to read-only; writes
-happen only when you explicitly send one.
+This touches the climate control of a moving vehicle. Everything here was done on a **stationary,
+parked car**. The probe app defaults to read-only; writes happen only when you explicitly send one.
 
 Two commands are worth knowing before you experiment:
 
-- `N=16` turns the climate system **off**. On a vehicle with no physical HVAC
-  controls, that leaves no way to change anything until you turn it back on.
-- `N=12` and `N=15` are macros that toggle into each other and force
-  recirculation on and temperatures to a minimum sentinel. Messy to unwind.
+- `N=16` turns the climate system **off**. On a vehicle with no physical HVAC controls, that leaves
+  no way to change anything until you turn it back on.
+- `N=12` and `N=15` are macros that toggle into each other and force recirculation on and
+  temperatures to a minimum sentinel. Messy to unwind.
+
+## Privacy
+
+Public here: source, docs, tooling, RE write-ups, surveys. Kept private, by design: decompiled
+vendor code, vendor APKs, OTA payloads, boot/partition images, raw modem/kernel logs, and anything
+carrying device or SIM identifiers. See [HIVE-MIND.md](HIVE-MIND.md) for the hard line.
 
 ## Licence
 
-Apache 2.0. See [LICENSE](LICENSE).
-
-Credit for the root procedure referenced in [wiki: Root](https://github.com/chrisuthe/7870-Projects/wiki/8-Root)
-belongs to the XDA and 4PDA communities; it is linked, not reproduced.
+Apache 2.0. See [LICENSE](LICENSE). Credit for the root procedure referenced in
+[wiki: Root](https://github.com/chrisuthe/7870-Projects/wiki/8-Root) belongs to the XDA and 4PDA
+communities; it is linked, not reproduced.
