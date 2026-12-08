@@ -69,9 +69,12 @@ I²C / UART / SDIO device on the unit — is mapped in **[7870-bus-survey](#work
 - **fyt-vendor** (`gitea: registry.home.chrisuthe.com/chris/fyt-vendor`) — the deep vendor RE the
   public work is carved from: decompiled vendor apps, APKs, OTA payloads, device images and dumps.
   Private — ask Chris.
-- **7870-cellular-debug** — chasing a modem-after-boot registration failure; Unisoc `ylog` + modem
-  PS-log capture enabled. The logs carry device and SIM identifiers, so they stay private; findings
-  may be summarized publicly.
+- **7870-cellular-debug** — why the cellular connection sometimes stays down until a reboot. Two
+  failures: after boot the modem can camp on another carrier when the home cell is weak, and the SIM
+  can be lost overnight in deep sleep. A modem restart recovers the second without a reboot, and a
+  root watchdog now does that automatically (not yet proven on a real failure). The logs carry device
+  and SIM identifiers, so they stay private; the summary, the NR warning and the watchdog are in
+  **[cellular/](cellular/README.md)**.
 
 ### Ideas
 
@@ -113,6 +116,7 @@ climate-only concern.
 probe/      HU Probe — an Android app that reads and writes the climate bus
 survey/     Car Survey — a guided capture app for other cars
 scripts/    shell helpers for driving a unit over ADB
+cellular/   modem findings and the SIM watchdog
 data/       extracted constant tables
 docs/       pointer to the wiki, which holds the write-up
 ```
