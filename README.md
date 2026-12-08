@@ -117,6 +117,7 @@ probe/      HU Probe — an Android app that reads and writes the climate bus
 survey/     Car Survey — a guided capture app for other cars
 scripts/    shell helpers for driving a unit over ADB
 cellular/   modem findings and the cellular watchdog
+sleep/      what the unit does when parked, and the knobs for running things then
 data/       extracted constant tables
 docs/       pointer to the wiki, which holds the write-up
 ```
