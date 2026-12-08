@@ -85,14 +85,21 @@ Turning the radio off (airplane mode, or the head unit's sleep) stops the modem 
 core stays up and keeps the SIM powered and in use: Android still shows the SIM as loaded in airplane mode. So the modem
 notices when the card stops answering, even overnight, and reports it like any other unsolicited event.
 
-## Still to confirm on the live unit
+## Live checks on the unit
 
-These need the unit online, and are read-only:
+Read-only, with the unit up for about 20 h:
 
-- The device-tree nodes behind `/dev/stty_nr*` and `/dev/slog_nr` (their SIPC `dst` and channel numbers), under
-  `/proc/device-tree/`. That would confirm channel 6 and identify channel 5.
-- `/proc/interrupts` for IRQ 85, and `/sys/kernel/irq/85/` (wake setting), to show the mailbox interrupt is wake-enabled.
-- `/sys/class/wakeup/` for `sipc-pscp-mpm-5` and its counters.
+- `/proc/interrupts`: IRQ 85 is `GICv3 76 Level 64600000.mailbox`, with about 2.4 million interrupts. Nearly all of them
+  arrive while the unit is awake. The mailbox carries all modem traffic, not only wake-ups.
+- `/sys/kernel/irq/85/wakeup` reads **`disabled`**, but this interrupt woke the unit 36 times in one night. So the wake does
+  not depend on Linux's wake flag for the IRQ. The likely explanation is that Unisoc's sleep firmware or power controller
+  wakes the AP on the mailbox by itself. That is not confirmed.
+- `/proc/device-tree` has no `stty`, `slog`, `sipc` or `sbuf` nodes. On this kernel the SIPC channel numbers are not in the
+  device tree, so this route does not identify channel 5.
+- `sipc-pscp-mpm-5` is not among the 30 entries in `/sys/class/wakeup/`, and debugfs `wakeup_sources` is not mounted, so
+  its counters cannot be read this way.
+
+Still open: what channel 5 carries, and what the sleep firmware does with the mailbox.
 
 ## How to repeat this
 

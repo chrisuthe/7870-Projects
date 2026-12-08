@@ -1,4 +1,4 @@
-# Cellular: why the modem sometimes stays offline, and a SIM watchdog
+# Cellular: why the modem sometimes stays offline, and a watchdog
 
 Field notes from chasing "no cellular after the truck starts, until a reboot (sometimes several)". The unit is a UIS7870
 head unit on Android 13 with Magisk root, modem firmware `5G_MODEM_V2_23A_W25.24.1`, and one SIM in slot index 1 (slot 0
@@ -58,19 +58,29 @@ So the card and its contacts work from a fresh modem start; what fails is the mo
 sleep. Likely causes, not yet told apart: the SIM supply or interface glitching in deep sleep (battery sag overnight, or a
 rail being cut), the card's contact in the tray (vibration, cold), or a worn card.
 
-### The watchdog
+## The watchdog
 
-[`90-sim-watchdog.sh`](90-sim-watchdog.sh) automates that recovery. Magisk runs it as root at boot from
-`/data/adb/service.d/`.
+[`90-sim-watchdog.sh`](90-sim-watchdog.sh) automates the modem restart for both failures. Magisk runs it as root at boot
+from `/data/adb/service.d/`.
 
-- After boot plus 120 s, it reads the SIM slot's state every 20 s. The loop pauses while the unit sleeps.
-- After 3 checks in a row with the slot ABSENT, it writes `AT+SPATASSERT=1` to `/dev/stty_nr30`, but only if
-  `persist.vendor.sys.modemreset` is 1 (otherwise the modem would stay down).
-- It waits up to 240 s for the SIM, then deletes the crash files that this restart wrote: `etb_*.log`, `md_*.dmp` and
-  `minidump_*.mem` that were not there before, about 600 MB per restart. It keeps the modem's running `md_*.log` files.
-- Limits: 30 min between restarts, and at most 3 restarts until a SIM loads again, so a removed or dead card does not
-  crash the modem forever.
+- After boot plus 120 s, it checks every 20 s. The loop pauses while the unit sleeps.
+- **Failure 2 (SIM lost):** 3 checks in a row (1 min) with the SIM slot ABSENT in `gsm.sim.state`.
+- **Failure 1 (limited service):** 9 checks in a row (3 min) with the SIM loaded and the slot's cellular packet
+  registration `NOT_REG*` or `DENIED`. It reads the `domain=PS transportType=WWAN registrationState=` entry of the slot in
+  `dumpsys telephony.registry`. The overall service state is no use here: with Wi-Fi calling, IWLAN reports IN_SERVICE
+  while the modem is in limited service. Airplane mode, a powered-off radio (`POWER_OFF`) and `UNKNOWN` (seen while the
+  radio powers on or off) are not counted.
+- Then it writes `AT+SPATASSERT=1` to `/dev/stty_nr30`, but only if `persist.vendor.sys.modemreset` is 1 (otherwise the
+  modem would stay down). For Failure 1 the restart does what a reboot does: the modem runs its initial search again.
+- It waits up to 240 s for the SIM to load and register, then deletes the crash files that this restart wrote:
+  `etb_*.log`, `md_*.dmp` and `minidump_*.mem` that were not there before, about 600 MB per restart. It keeps the modem's
+  running `md_*.log` files.
+- Limits: 10 min between restarts, and at most 3 restarts until cellular registration is HOME or ROAMING again, so a
+  removed or dead card, or an area without the home carrier, does not crash the modem forever.
 - It logs to `/data/adb/sim-watchdog.log` and to logcat with tag `SimWatchdog`.
+
+Tradeoff: where the home carrier has no coverage but another carrier does, the state looks just like Failure 1. Driving
+through such an area costs up to 3 restarts (about a minute without service each), then the watchdog waits.
 
 `SIM_SLOT` and `AT_TTY` at the top of the script are specific to this unit; check yours (see the AT channel note below).
 
@@ -81,9 +91,15 @@ adb shell su -c 'sh /data/adb/service.d/90-sim-watchdog.sh'     # start now; oth
 adb shell su -c 'cat /data/adb/sim-watchdog.log'
 ```
 
-The logic is tested as dry runs on the unit through the test hooks in the script header (faked SIM state, fake dump folder,
-no modem writes): healthy SIM, SIM mid-restart, SIM lost (restart, clean-up, stop after 3) and SIM back (try count resets)
-all pass. The restart path itself was verified by hand. **The watchdog has not yet fired on a real overnight SIM loss.**
+Starting it by hand leaves the `adb shell` session open, because the loop holds its output. Closing the session does not
+stop the loop.
+
+The logic is tested as dry runs on the unit through the test hooks in the script header (faked SIM and registration
+states, fake dump folder, no modem writes). Nine cases pass: home and roaming service, modem mid-restart, airplane mode or
+radio off, `UNKNOWN`, a short search (no restart), a long search (restart after 3 min, clean-up, stop after 3), SIM lost
+(restart after 1 min), and registration back after a restart (try count resets). The registration parser read the live
+unit and the dump captured during a real Failure 1. The restart path itself was verified by hand. **The watchdog has not
+yet fired on a real failure.**
 
 ## Do not enable NR (5G) on this unit
 
