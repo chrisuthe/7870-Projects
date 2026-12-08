@@ -90,8 +90,10 @@ projects:
     owner: chris
     tags: [modem, radio, logs, private]
     summary: >
-      Modem/RIL failure investigation. 200+ MB of radio/dmesg/ramoops logs carry device + SIM
-      identifiers, so the logs stay private; findings may be summarized publicly.
+      Modem/RIL failure investigation. Two failures found: the modem camps on another carrier
+      after boot when the home cell is weak, and the SIM is lost overnight in deep sleep. The
+      logs carry device + SIM identifiers, so they stay private. The public summary and the SIM
+      watchdog (a Magisk boot script that restarts the modem) are in this hub's cellular/.
 
   - id: wk2DashCam
     title: "WK2 dash cam"
