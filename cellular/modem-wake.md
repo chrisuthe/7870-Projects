@@ -101,6 +101,43 @@ Read-only, with the unit up for about 20 h:
 
 Still open: what channel 5 carries, and what the sleep firmware does with the mailbox.
 
+## Incoming SMS: a way to wake the unit from outside
+
+A phone wakes for a text message through this same path, so a text could let another device (a phone, Home Assistant
+through an SMS gateway) wake the parked unit. Checked with the unit awake, not yet from sleep:
+
+- **Android does not discard incoming SMS.** `cmd overlay lookup android android:bool/config_sms_capable` gives `true`,
+  and `telephony.sms_receive` (a per-SIM override) is not set. On builds where it is `false`, telephony acknowledges each
+  SMS to the network and then drops it.
+- **A text from a phone was delivered in full.** `GsmInboundSmsHandler` took its wake lock, delivered `SMS_DELIVER` to
+  Google Messages (the default SMS app, 118 ms) and then broadcast `SMS_RECEIVED` (58 ms). Every app with `RECEIVE_SMS`
+  gets the second broadcast, so a wake listener does not have to be the default SMS app.
+- **The handler's wake lock lasts about 3 s** after the message. A listener must take its own wake lock within that time,
+  or the unit can suspend again.
+- No `ImsSmsDispatcher` lines appeared around the text, so it most likely came through the RIL rather than over IMS. Not
+  confirmed.
+- The carrier also sends visual voicemail notices as data SMS to port 1808. With no visual voicemail app installed,
+  telephony drops them (`Visual voicemail SMS dropped`). A data SMS to a port of your choice would be a quieter doorbell,
+  since it never appears in the messaging app, but most SMS gateways only send plain text.
+- The line number is not in the `siminfo` table (`number=NULL`), and `dumpsys isub` masks it. On this build,
+  `service call iphonesubinfo 16 i32 <subId> s16 android s16 null` run as uid 1000 (`su 1000 -c …`) returns it
+  (`getLine1NumberForSubscriber`). Transaction numbers change between Android versions.
+
+Not yet shown:
+
+- **That a text wakes the unit from sleep.** The radio is off while the truck is parked, so as things stand no text
+  reaches the unit then. What turns the radio off at sleep is not yet identified.
+- **That a listener survives sleep.** `com.syu.ms` force-stops apps when the unit sleeps (see the
+  [root README](../README.md)), and a force-stopped app receives no broadcasts.
+
+To see how Android handled a text, while the unit is awake:
+
+```sh
+adb logcat -b radio -d | grep -E "InboundSmsHandler|support receiving SMS"
+```
+
+The radio log carries phone numbers and SIM identifiers. Keep it private.
+
 ## How to repeat this
 
 In a ylog kernel log (`0-kernel.log` after decoding):
