@@ -38,7 +38,8 @@ logs of that night:
 1. The truck parks, the radio turns off and the unit suspends.
 2. About 7 hours later the **modem wakes the application processor through its mailbox interrupt** (the kernel's
    `[SPRD_PDBG] WAKEUP SCENE` names `64600000.mailbox`). With the radio off, the modem still powers and polls the SIM, the
-   way a phone does. When the card stops answering, it reports it, and that report is a wake source.
+   way a phone does. When the card stops answering, it reports it, and that report is a wake source. The full path,
+   from the modem through the mailbox interrupt to the RIL, is traced in [modem-wake.md](modem-wake.md).
 3. The modem logs a SIM error (`+SPERRLOG: 1,…`), and the RIL logs `onSimStatusChanged plug Out`; Android shows
    `CARDSTATE_ERROR`, then `ABSENT`.
 4. The modem re-detects the card every 10 s for two minutes, then backs off (30 s, 2 min, 10 min), then **gives up**. Each
