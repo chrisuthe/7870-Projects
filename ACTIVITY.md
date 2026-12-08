@@ -14,7 +14,7 @@ work is done, delete it.
 |---|---|---|---|---|
 | wk2DashCam | active | cc-session-dashcam | 2026-12-07 | Clip upload, longer retention and TeslaCam format merged; not yet run in the truck |
 | dashcam-clip-server | active | cc-session-dashcam | 2026-12-07 | Split out of wk2DashCam; not yet deployed in Docker or behind the proxy |
-| 7870-cellular-debug | active | cc-session-cellular | 2026-12-08 | SIM watchdog installed; waiting for a real overnight SIM loss |
+| 7870-cellular-debug | active | cc-session-cellular | 2026-12-08 | Watchdog covers SIM loss and limited service; waiting for a real failure |
 
 ## How to use it
 
