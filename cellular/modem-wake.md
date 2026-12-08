@@ -126,7 +126,8 @@ through an SMS gateway) wake the parked unit. Checked with the unit awake, not y
 Not yet shown:
 
 - **That a text wakes the unit from sleep.** The radio is off while the truck is parked, so as things stand no text
-  reaches the unit then. What turns the radio off at sleep is not yet identified.
+  reaches the unit then. The radio goes off because `com.syu.ms` turns on airplane mode at sleep, when its "sleep
+  airplane" setting is on (the default). MAIN command 48 switches that setting. See [../sleep/](../sleep/README.md).
 - **That a listener survives sleep.** `com.syu.ms` force-stops apps when the unit sleeps (see the
   [root README](../README.md)), and a force-stopped app receives no broadcasts.
 
