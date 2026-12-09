@@ -72,15 +72,17 @@ from `/data/adb/service.d/`.
   radio powers on or off) are not counted.
 - Then it writes `AT+SPATASSERT=1` to `/dev/stty_nr30`, but only if `persist.vendor.sys.modemreset` is 1 (otherwise the
   modem would stay down). For Failure 1 the restart does what a reboot does: the modem runs its initial search again.
-- It waits up to 240 s for the SIM to load and register, then deletes the crash files that this restart wrote:
+- It waits up to 150 s for the SIM to load and register, then deletes the crash files that this restart wrote:
   `etb_*.log`, `md_*.dmp` and `minidump_*.mem` that were not there before, about 600 MB per restart. It keeps the modem's
   running `md_*.log` files.
-- Limits: 10 min between restarts, and at most 3 restarts until cellular registration is HOME or ROAMING again, so a
-  removed or dead card, or an area without the home carrier, does not crash the modem forever.
+- Limits: at most 4 restarts until cellular registration is HOME or ROAMING again, so a removed or dead card, or an
+  area without the home carrier, does not crash the modem forever. For limited service, 10 min between restarts. For an
+  absent SIM, no cooldown: after a fresh start the modem reads the card once and never retries if that read fails, so
+  waiting between restarts does not help.
 - It logs to `/data/adb/sim-watchdog.log` and to logcat with tag `SimWatchdog`.
 
 Tradeoff: where the home carrier has no coverage but another carrier does, the state looks just like Failure 1. Driving
-through such an area costs up to 3 restarts (about a minute without service each), then the watchdog waits.
+through such an area costs up to 4 restarts (about a minute without service each), then the watchdog waits.
 
 `SIM_SLOT` and `AT_TTY` at the top of the script are specific to this unit; check yours (see the AT channel note below).
 
@@ -91,15 +93,25 @@ adb shell su -c 'sh /data/adb/service.d/90-sim-watchdog.sh'     # start now; oth
 adb shell su -c 'cat /data/adb/sim-watchdog.log'
 ```
 
-Starting it by hand leaves the `adb shell` session open, because the loop holds its output. Closing the session does not
-stop the loop.
+Start it by hand with its output detached (`sh … </dev/null >/dev/null 2>&1`), or the `adb shell` session stays open
+because the loop holds its output.
 
 The logic is tested as dry runs on the unit through the test hooks in the script header (faked SIM and registration
-states, fake dump folder, no modem writes). Nine cases pass: home and roaming service, modem mid-restart, airplane mode or
-radio off, `UNKNOWN`, a short search (no restart), a long search (restart after 3 min, clean-up, stop after 3), SIM lost
-(restart after 1 min), and registration back after a restart (try count resets). The registration parser read the live
-unit and the dump captured during a real Failure 1. The restart path itself was verified by hand. **The watchdog has not
-yet fired on a real failure.**
+states, fake dump folder, no modem writes). Eleven cases pass: home and roaming service, modem mid-restart, airplane mode
+or radio off, `UNKNOWN`, a short search (no restart), a long search (restart after 3 min, clean-up, stop after 4), SIM
+lost (restart after 1 min, and back-to-back restarts that ignore the cooldown), the cooldown for limited service, and
+registration back after a restart (try count resets). The registration parser read the live unit and the dump captured
+during a real Failure 1.
+
+### First real run
+
+The next morning the SIM failed again, 37 s after the truck started (the card had already glitched once overnight,
+about 7 h after parking, and recovered by itself in 7 s). The modem re-read the card every 10 s for 3 min and failed every
+time. The watchdog's first restart, 4 min after the start, did not help: the fresh modem read the card once, failed, and
+then never retried. Its second restart, 14 min after the start, read the card first time, and the unit was back in
+service. The previous day's manual restart, 10 min after the start, had also worked. So the card reads fine a few minutes
+after the start but not right away, which points at the SIM's supply or contact (hardware), not at the network or
+Android. The cooldown for an absent SIM was dropped after this run.
 
 ## Do not enable NR (5G) on this unit
 

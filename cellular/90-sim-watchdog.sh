@@ -28,9 +28,9 @@ LOG=${SIMWD_LOG:-/data/adb/sim-watchdog.log}
 INTERVAL=${SIMWD_INTERVAL:-20}           # seconds between checks (the loop pauses while the unit sleeps)
 ABSENT_CHECKS=3                          # consecutive checks with the SIM slot ABSENT before a restart
 NOREG_CHECKS=9                           # consecutive checks with the SIM loaded but not registered
-COOLDOWN=${SIMWD_COOLDOWN:-600}          # seconds between restarts
-MAX_TRIES=3                              # restarts until registration comes back, then wait
-RECOVER_WAIT=${SIMWD_RECOVER_WAIT:-240}  # seconds to wait for registration after a restart
+COOLDOWN=${SIMWD_COOLDOWN:-600}          # seconds between restarts for limited service (none for an absent SIM)
+MAX_TRIES=4                              # restarts until registration comes back, then wait
+RECOVER_WAIT=${SIMWD_RECOVER_WAIT:-150}  # seconds to wait for registration after a restart
 BOOT_GRACE=120                           # seconds of uptime before the first check
 
 log_msg() {
@@ -124,6 +124,9 @@ main() {
             ABSENT)
                 absent=$((absent + 1)); noreg=0
                 [ $absent -ge $ABSENT_CHECKS ] && reason="SIM slot $SIM_SLOT ABSENT for $absent checks"
+                # No cooldown: after a fresh modem start the modem reads the card once and does not
+                # retry when that read fails, so waiting longer does not help (2026-12-09).
+                wait_for=0
                 ;;
             LOADED)
                 absent=0
@@ -136,6 +139,7 @@ main() {
                     noreg=$((noreg + 1))
                     [ $noreg -ge $NOREG_CHECKS ] && \
                         reason="SIM loaded but cellular registration is $reg for $noreg checks"
+                    wait_for=$COOLDOWN
                 else
                     noreg=0     # radio off, airplane mode, or the state could not be read
                 fi
@@ -143,7 +147,7 @@ main() {
             *) absent=0; noreg=0 ;;
         esac
         now=$(date +%s)
-        if [ -n "$reason" ] && [ $tries -lt $MAX_TRIES ] && [ $((now - last_restart)) -ge "$COOLDOWN" ]; then
+        if [ -n "$reason" ] && [ $tries -lt $MAX_TRIES ] && [ $((now - last_restart)) -ge "$wait_for" ]; then
             tries=$((tries + 1))
             last_restart=$now
             restart_modem "$reason"
