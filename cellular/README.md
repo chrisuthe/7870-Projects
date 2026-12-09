@@ -75,10 +75,11 @@ from `/data/adb/service.d/`.
 - It waits up to 150 s for the SIM to load and register, then deletes the crash files that this restart wrote:
   `etb_*.log`, `md_*.dmp` and `minidump_*.mem` that were not there before, about 600 MB per restart. It keeps the modem's
   running `md_*.log` files.
-- Limits: at most 4 restarts until cellular registration is HOME or ROAMING again, so a removed or dead card, or an
-  area without the home carrier, does not crash the modem forever. For limited service, 10 min between restarts. For an
-  absent SIM, no cooldown: after a fresh start the modem reads the card once and never retries if that read fails, so
-  waiting between restarts does not help.
+- Limits for limited service: 10 min between restarts, and at most 4 restarts until cellular registration is HOME or
+  ROAMING again, so an area without the home carrier does not crash the modem forever.
+- Limits for an absent SIM: 4 quick restarts with no cooldown (after a fresh start the modem reads the card once and
+  never retries if that read fails), then one every 15 min while the SIM stays absent. The loop pauses while the unit
+  sleeps, so this never restarts the modem overnight while parked.
 - It logs to `/data/adb/sim-watchdog.log` and to logcat with tag `SimWatchdog`.
 
 Tradeoff: where the home carrier has no coverage but another carrier does, the state looks just like Failure 1. Driving
@@ -111,7 +112,10 @@ time. The watchdog's first restart, 4 min after the start, did not help: the fre
 then never retried. Its second restart, 14 min after the start, read the card first time, and the unit was back in
 service. The previous day's manual restart, 10 min after the start, had also worked. So the card reads fine a few minutes
 after the start but not right away, which points at the SIM's supply or contact (hardware), not at the network or
-Android. The cooldown for an absent SIM was dropped after this run.
+Android. The truck is a diesel and parks outside. The unit's logged CPU temperature was at its lowest whenever the card
+failed and had risen when it read again, so cold is a likely factor, with the intake heater's current draw after a cold
+start as a second candidate for the mornings (not for the overnight faults, engine off). After this run the watchdog
+dropped the cooldown for an absent SIM and kept retrying slowly after its quick tries.
 
 ## Do not enable NR (5G) on this unit
 

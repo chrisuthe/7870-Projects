@@ -18,7 +18,7 @@
 # Test hooks (environment): SIMWD_STATE_FILE and SIMWD_REG_FILE read the SIM state and the
 # registration state from files, SIMWD_DRY_RUN=1 logs the restart and the deletions instead
 # of doing them, SIMWD_DUMP_DIR and SIMWD_LOG replace the folders, SIMWD_FOREGROUND=1 keeps
-# the loop in the foreground, and SIMWD_INTERVAL, SIMWD_COOLDOWN and SIMWD_RECOVER_WAIT
+# the loop in the foreground, and SIMWD_INTERVAL, SIMWD_COOLDOWN, SIMWD_SLOW_RETRY and SIMWD_RECOVER_WAIT
 # shorten the timings.
 
 SIM_SLOT=1                       # index in gsm.sim.state and the telephony Phone Id; slot 0 is empty here
@@ -29,7 +29,8 @@ INTERVAL=${SIMWD_INTERVAL:-20}           # seconds between checks (the loop paus
 ABSENT_CHECKS=3                          # consecutive checks with the SIM slot ABSENT before a restart
 NOREG_CHECKS=9                           # consecutive checks with the SIM loaded but not registered
 COOLDOWN=${SIMWD_COOLDOWN:-600}          # seconds between restarts for limited service (none for an absent SIM)
-MAX_TRIES=4                              # restarts until registration comes back, then wait
+MAX_TRIES=4                              # quick restarts; then limited service waits for registration
+SLOW_RETRY=${SIMWD_SLOW_RETRY:-900}      # after MAX_TRIES, seconds between restarts while the SIM stays absent
 RECOVER_WAIT=${SIMWD_RECOVER_WAIT:-150}  # seconds to wait for registration after a restart
 BOOT_GRACE=120                           # seconds of uptime before the first check
 
@@ -81,7 +82,7 @@ restart_modem() {
         return 1
     fi
     before=$(dump_files)
-    log_msg "$1; restarting the modem (try $tries of $MAX_TRIES)"
+    log_msg "$1; restarting the modem (try $tries)"
     if [ "$SIMWD_DRY_RUN" = "1" ]; then
         log_msg "dry run: would write AT+SPATASSERT=1 to $AT_TTY"
     else
@@ -125,8 +126,11 @@ main() {
                 absent=$((absent + 1)); noreg=0
                 [ $absent -ge $ABSENT_CHECKS ] && reason="SIM slot $SIM_SLOT ABSENT for $absent checks"
                 # No cooldown: after a fresh modem start the modem reads the card once and does not
-                # retry when that read fails, so waiting longer does not help (2026-12-09).
+                # retry when that read fails, so waiting longer does not help (2026-12-09). The card
+                # reads again once it has warmed up, which can take longer than the quick tries, so
+                # keep trying slowly after them; the loop pauses while the unit sleeps.
                 wait_for=0
+                [ $tries -ge $MAX_TRIES ] && wait_for=$SLOW_RETRY
                 ;;
             LOADED)
                 absent=0
@@ -147,14 +151,20 @@ main() {
             *) absent=0; noreg=0 ;;
         esac
         now=$(date +%s)
-        if [ -n "$reason" ] && [ $tries -lt $MAX_TRIES ] && [ $((now - last_restart)) -ge "$wait_for" ]; then
+        if [ -n "$reason" ] && { [ $tries -lt $MAX_TRIES ] || [ "$state" = "ABSENT" ]; } && \
+                [ $((now - last_restart)) -ge "$wait_for" ]; then
             tries=$((tries + 1))
             last_restart=$now
             restart_modem "$reason"
             absent=0
             noreg=0
-            [ $tries -ge $MAX_TRIES ] && ! registered "$(wwan_reg)" && \
-                log_msg "$MAX_TRIES restarts did not help; no more until cellular registration comes back"
+            if [ $tries -eq $MAX_TRIES ] && ! registered "$(wwan_reg)"; then
+                if [ "$(sim_state)" = "ABSENT" ]; then
+                    log_msg "$MAX_TRIES restarts did not help; retrying every ${SLOW_RETRY}s while the SIM stays absent"
+                else
+                    log_msg "$MAX_TRIES restarts did not help; no more until cellular registration comes back"
+                fi
+            fi
         fi
         sleep "$INTERVAL"
     done
